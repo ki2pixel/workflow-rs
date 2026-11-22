@@ -2,9 +2,24 @@
 
 ## Tâche en cours
 
-**Reprise du déploiement des garde-fous Corpus 4 (D-082, en cours).** Les blocages A7/A2 du premier banc sont levés : normalisation des préfixes broadcast et matching Dice/Jaccard dans `a7.rs`, prior d'émission A2 avant triage avec protection `review_only` dans `a2.rs`, résolution d'émission en cascade fail-closed dans `run.rs`. Canaries A7 278/327/379/116 verts (116 applique `lmf.png` du lot 115), A2 31 UJUD avec `review_banner_apply`, A2 280 Les Marseillais avec `review_only` ; 279 reclassé *C'est la famille*. Validation : 221 tests `post::`, 739 tests workspace listés (737 exécutés + 2 ignorés), fmt, clippy et build release verts. Activation A7 → A1 → A2 et backfill missions en cours.
+**Déploiement des garde-fous Corpus 4 terminé (D-083, 2026-11-22).** Les cinq drapeaux sont activés dans `config/config.toml` : `a7_global_fallback`, `a1_native_ambiguous_guard`, `a1_66m_prior`, `a2_review_triage` et les priors A2 `"Un Jour Un Doc"` (`review_banner_apply`) / `"Les Marseillais"` (`review_only`). La base `runtime/email_missions.sqlite3` a été réalimentée à 104 missions (proxy complet, lot 115 inclus). Canaries production : A7 4/4 (278/327/379/116), A1 34/34 sur `363`, 58/58 sur `361`, 3/3 sur `101`, A2 UJUD 2 applies `review_banner_apply` et 280 `review_only` avec triage neutralisé ; 279 *C'est la famille* préservé. Rollback : remettre les cinq drapeaux à `false` et vider `a2_emission_priors`.
 
 ## Dernière session
+
+- [2026-11-22] **Activation production des garde-fous (D-083)** :
+  - `config/config.toml` : `a7_global_fallback = true`,
+    `a1_native_ambiguous_guard = true`, `a1_66m_prior = true`,
+    `a2_review_triage = true`, priors `"Un Jour Un Doc"` et
+    `"Les Marseillais"` déclarés en fin de table `[steps.step8.post]` ;
+  - backfill `email sync --limit 200` : 104 missions en base, lots 2–367,
+    lot 115 présent ;
+  - canaries A7 : 278 `noop` lot 209, 327 `les marseillais.png` lot 277,
+    379 `elodie poux.png` lot 185, 116 `lmf.png` lot 115 ;
+  - canaries A1 : 363 0 apply / 34 revues de garde, 361 58 applies / 0 revue,
+    101 3/3 rétrogradés `66 Minutes` ;
+  - canaries A2 : 31 deux applies `review_banner_apply` (206,6 % et 200,8 %),
+    280 revues `review_only` non noopées, 279 apply 210 % préservé ;
+  - build release serveur + CLI et `switch-rust.sh check` verts.
 
 - [2026-11-22] **Correctifs A7/A2 et reprise du déploiement (D-082)** :
   - `workflow-steps/post/a7.rs` : suppression des préfixes de régie (`M6 - `,

@@ -4,7 +4,7 @@ Ce document enregistre les décisions architecturales et techniques durables de
 workflow-rs. Les écarts de comportement legacy sont détaillés dans
 `parity/DRIFT.md`.
 
-> **Politique de conservation** : les décisions actives D-041 → D-081 restent
+> **Politique de conservation** : les décisions actives D-041 → D-083 restent
 > en texte intégral. L'historique de bootstrap, les audits d'octobre 2026, les
 > décisions fondatrices D-028 → D-040 et les brouillons D-058 sont conservés
 > dans
@@ -17,13 +17,28 @@ workflow-rs. Les écarts de comportement legacy sont détaillés dans
 
 | Bloc | Décisions | Emplacement |
 | --- | --- | --- |
-| Journal actif récent | D-082 → D-060 | ci-dessous |
+| Journal actif récent | D-083 → D-060 | ci-dessous |
 | Journal actif consolidé | D-058 → D-041 | ci-dessous |
 | Numéro réservé | D-059 (option C A1, non ouverte) | voir D-058 |
 | Fondations, QA et bypass | D-040 → D-028 | [archive](file:///home/kidpixel/workflow-rs/memory-bank/archives/decisionLog-archive-2026-10.md) |
 | Écarts legacy | D-027 → D-001 | tableau ci-dessous ; détail `parity/DRIFT.md` |
 | Bootstrap, migration et audits | 2026-10-22 → 2026-10-24 | archive |
 | Brouillons D-058 | calibration v2, proposition | archive |
+
+## 2026-11-22 — D-083 : activation en production des garde-fous post-STEP8 Corpus 4
+
+- **Contexte** : après la levée des réserves A7/A2 (D-082 et commit `b6ec066`), les canaries des trois phases ont été rejoués en configuration de production, avec la base `runtime/email_missions.sqlite3` réalimentée à 104 missions (proxy complet, lots 2–367, dont le lot 115).
+- **Décision** :
+  1. `steps.step8.post.a7_global_fallback = true`.
+  2. `steps.step8.post.a1_native_ambiguous_guard = true` et `a1_66m_prior = true`, avec `a1_refine_native = false` (le natif ne raffine que la bande ambiguë).
+  3. `steps.step8.post.a2_review_triage = true`, plus les priors `"Un Jour Un Doc"` (`review_banner_apply`) et `"Les Marseillais"` (`review_only`).
+  4. Les priors A2 sont déclarés en fin de table `[steps.step8.post]` pour ne pas capturer les clés suivantes dans un sous-tableau TOML.
+- **Validation (canaries production, `--report-only`)** :
+  - A7 : 278 `noop` `no_logo` (lot 209), 327 `les marseillais.png` (lot 277), 379 `elodie poux.png` (lot 185), 116 `lmf.png` (lot 115), tous en `match_source: global_fallback`.
+  - A1 : `363` 0 apply / 34 revues de garde, `361` 58 applies conservés / 0 revue de garde, `101` 3/3 applies `66 Minutes` rétrogradés avec `a1_emission_prior`.
+  - A2 : `31` deux applies à 206,6 % et 200,8 % avec `emission_prior_rule: review_banner_apply` ; `280` toutes les revues marquées `review_only` (dont la revue 788 px que le triage aurait noopée) ; `279` apply 210 % préservé sans prior.
+- **Rollback** : remettre les cinq drapeaux à `false` et vider `a2_emission_priors` dans `config/config.toml` ; aucun redémarrage ni migration.
+- **Références** : Commit `b6ec066`, `config/config.toml`, `docs/etudes/SHADOW-RUN-CORPUS4.md`, `docs/etudes/SPEC-RUST-CORPUS4-POST-STEP8.md`.
 
 ## 2026-11-22 — D-082 : intégration opt-in des garde-fous post-STEP8 Corpus 4
 

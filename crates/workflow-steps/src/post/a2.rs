@@ -436,6 +436,22 @@ fn triage_reviews(decisions: &mut [Decision], source_height: u32, comp_height: f
         if reason.starts_with("bande basse sombre (")
             && reason.contains("texte persistant confirmé")
         {
+            // Le motif textuel ne suffit pas : on revérifie la preuve OCR
+            // structurée avant de promouvoir une revue en apply.
+            let Some(ocr) = decision.details.get("ocr") else {
+                continue;
+            };
+            let ocr_confirmed = ocr
+                .get("text_persistence")
+                .and_then(Value::as_f64)
+                .unwrap_or(0.0)
+                >= 0.60
+                && ocr
+                    .get("dominant_ratio")
+                    .and_then(Value::as_f64)
+                    .unwrap_or(0.0)
+                    >= 0.80
+                && ocr.get("score").and_then(Value::as_f64).unwrap_or(0.0) >= 0.55;
             let scale = decision
                 .details
                 .get("scale_target")
@@ -451,7 +467,7 @@ fn triage_reviews(decisions: &mut [Decision], source_height: u32, comp_height: f
                 .get("height_std")
                 .and_then(Value::as_f64)
                 .unwrap_or(f64::INFINITY);
-            if scale <= 300.0 && center_std <= geom_std && height_std <= geom_std {
+            if ocr_confirmed && scale <= 300.0 && center_std <= geom_std && height_std <= geom_std {
                 let height = decision
                     .details
                     .get("height")
@@ -490,7 +506,9 @@ fn apply_emission_prior(decisions: &mut [Decision], prior: A2EmissionPrior, name
             decision.confidence = 0.4;
             continue;
         }
-        if prior.review_banner_apply && decision.action == Action::Review {
+        // `review_only` est prioritaire : une émission ne peut pas à la fois
+        // exiger une revue systématique et promouvoir ses bandeaux.
+        if prior.review_banner_apply && !prior.review_only && decision.action == Action::Review {
             let Some(ocr) = decision.details.get("ocr") else {
                 continue;
             };
@@ -2412,7 +2430,7 @@ mod tests {
                 "scale_target": 200.0,
                 "center_y_std": 2.0,
                 "height_std": 3.0,
-                "ocr": {"text_persistence": 1.0},
+                "ocr": {"text_persistence": 1.0, "dominant_ratio": 1.0, "score": 0.9},
             }),
         );
         let mut unstable = decision(
@@ -2423,13 +2441,64 @@ mod tests {
                 "scale_target": 200.0,
                 "center_y_std": 40.0,
                 "height_std": 3.0,
-                "ocr": {"text_persistence": 1.0},
+                "ocr": {"text_persistence": 1.0, "dominant_ratio": 1.0, "score": 0.9},
             }),
         );
         triage_reviews(std::slice::from_mut(&mut stable), 1080, 1920.0, 1.05);
         triage_reviews(std::slice::from_mut(&mut unstable), 1080, 1920.0, 1.05);
         assert_eq!(stable.action, Action::Apply);
         assert_eq!(unstable.action, Action::Review);
+    }
+
+    #[test]
+    fn triage_keeps_dark_banner_without_full_ocr_evidence() {
+        // Given: un motif de bande sombre confirmée mais une preuve OCR
+        // incomplète (ni dominant_ratio ni score).
+        // When:  le triage s'applique.
+        // Then:  la revue est conservée, jamais promue en apply.
+        let mut incomplete = decision(
+            Action::Review,
+            "bande basse sombre (104), texte persistant confirmé par OCR ; revue avec scale proposé",
+            json!({
+                "height": 104.0,
+                "scale_target": 200.0,
+                "center_y_std": 2.0,
+                "height_std": 3.0,
+                "ocr": {"text_persistence": 1.0},
+            }),
+        );
+        triage_reviews(std::slice::from_mut(&mut incomplete), 1080, 1920.0, 1.05);
+        assert_eq!(incomplete.action, Action::Review);
+    }
+
+    #[test]
+    fn emission_prior_review_only_wins_over_banner_promotion() {
+        // Given: les deux règles activées sur la même émission et une revue
+        // de bandeau confirmée.
+        // When:  le prior s'applique.
+        // Then:  `review_only` est prioritaire, la décision reste en revue.
+        let mut review = decision(
+            Action::Review,
+            "bande basse sombre (104), texte persistant confirmé par OCR ; revue avec scale proposé",
+            json!({
+                "height": 104.0,
+                "scale_target": 200.0,
+                "ocr": {
+                    "text_persistence": 1.0,
+                    "dominant_ratio": 1.0,
+                    "score": 0.9,
+                },
+            }),
+        );
+        apply_emission_prior(
+            std::slice::from_mut(&mut review),
+            A2EmissionPrior {
+                review_only: true,
+                review_banner_apply: true,
+            },
+            Some("Les Marseillais"),
+        );
+        assert_eq!(review.action, Action::Review);
     }
 
     #[test]

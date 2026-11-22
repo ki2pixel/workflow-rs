@@ -1496,6 +1496,20 @@ mod tests {
     }
 
     #[test]
+    fn a2_emission_prior_rejects_unknown_fields() {
+        // Given: un prior avec une clé inconnue.
+        // When:  la configuration est chargée.
+        // Then:  `deny_unknown_fields` rejette la faute explicitement.
+        let error = Config::from_toml(
+            "[steps.step8.post.a2_emission_priors.\"Les Marseillais\"]\n\
+             review_ony = true\n",
+        )
+        .unwrap_err();
+        let message = format!("{error}");
+        assert!(message.contains("unknown"), "{message}");
+    }
+
+    #[test]
     fn mission_template_flag_is_typed_and_opt_in() {
         // Given: un TOML explicite avec le déclenchement mission.
         // When:  la configuration est chargée.

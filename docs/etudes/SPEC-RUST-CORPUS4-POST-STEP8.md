@@ -12,9 +12,11 @@
 
 ## 1. Principes
 
-1. **Review-first** : aucun nouveau `apply` n'est créé par ces corrections ;
-   elles ne font que rétrograder des applies douteux ou récupérer des missions
-   manquées.
+1. **Review-first pour A1/A7** : A1 ne crée jamais d'`apply` (le natif ne fait
+   que confirmer ou rétrograder) et A7 ne fait que récupérer des missions
+   manquées. A2 est l'exception assumée : le triage peut promouvoir 13 revues
+   `bande sombre` confirmées par OCR, et `review_banner_apply` peut promouvoir
+   une revue de bandeau à ±8 pts de 200 %.
 2. **Pas de garde-fou géométrique aveugle** : la hauteur active seule ne
    distingue pas une scène sombre d'un vrai letterbox. Le cas 361
    (`TEVA_Incroyable embouteillage`) a 28 applies valides à `active_height=960`,
@@ -22,7 +24,8 @@
 3. **Natif comme second avis** : le détecteur `native_letterbox` existant est
    utilisé uniquement sur la bande ambiguë, pas sur tous les segments.
 4. **Traçabilité** : chaque décision modifiée porte un motif et un détail JSON
-   (`a1_ambiguous_native`, `a7_global_fallback`, etc.) pour l'audit.
+   (`a1_ambiguous_guard`, `a7_global_fallback`, `match_source`, etc.) pour
+   l'audit.
 
 ---
 
@@ -102,7 +105,7 @@ if options.native_ambiguous_guard
     // S'il n'a pas confirmé, on ne peut pas distinguer scène sombre et
     // letterbox : review.
     let mut details = decision.details.clone();
-    details["a1_ambiguous_native"] = json!(true);
+    details["a1_ambiguous_guard"] = json!(true);
     details["a1_ambiguous_reason"] = json!("native_not_confirmed");
     decision = Decision::review(
         "A1",
@@ -115,19 +118,12 @@ if options.native_ambiguous_guard
 }
 ```
 
-**Important** : `refine_native` actuel renvoie `None` aussi bien quand le natif
-ne trouve rien que quand le raffinement échoue aux vetos. Pour le garde-fou, il
-faut distinguer « natif indisponible » de « natif rejette » :
-
-```rust
-enum NativeVerdict {
-    Confirmed(Decision, Option<f64>),
-    Rejected,
-    Unavailable,
-}
-```
-
-`Rejected` et `Unavailable` -> `review`. `Confirmed` -> conserver l'apply.
+**Implémentation** : le natif n'est jamais rejoué. `decide_a1` mémorise
+`native_attempted` et `native_confirmed` ; si `refine_native` a déjà tenté le
+natif, le garde-fou utilise son verdict sans second appel ffmpeg. Quand le
+garde-fou est seul actif, le résultat natif n'est utilisé que comme booléen :
+la géométrie de l'apply `cropdetect` n'est pas réécrite. `Rejected` et
+`Unavailable` -> `review` ; `Confirmed` -> conserver l'apply.
 
 ### 2.3 Portée
 
@@ -210,7 +206,11 @@ Fichiers : `crates/workflow-core/src/config.rs`,
 2. **Fenêtre temporelle** : une mission n'est acceptée que si sa date est dans
    `[génération du projet − 30 j, génération du projet + 1 j]`. La borne basse
    est indispensable : sans elle, 35 des 38 revues et 312 des 313 candidats
-   correspondaient à des missions de janvier à juin 2026.
+   correspondaient à des missions de janvier à juin 2026. `received_at` prime
+   sur `stored_at` (repli) ; une mission sans horodatage RFC3339/RFC2822
+   exploitable est **refusée** dès qu'une borne est active. Si le `mtime` du
+   `.ecproj` est indisponible, le fallback global est désactivé (fail-closed)
+   et une alerte est journalisée.
 3. **Normalisation** : le fallback compare `filename_key`, `stem_key` et une
    clé dédiée qui retire le suffixe `_TAT_<chaîne>` (`COUPLE LIBRE_TAT_Téva`
    -> `couple libre`). Une variante par tokens (Jaccard ≥ 0,85, au moins
@@ -224,8 +224,10 @@ Fichiers : `crates/workflow-core/src/config.rs`,
      plus récente ; si les instructions divergent -> `ambiguous_global_video` ;
    - si la candidate a `no_logo` -> `noop no_logo` ;
    - si `logo_unresolved` -> `review logo_unresolved`.
-5. **Traçabilité** : le bloc `mission` contient `match_source`
-   (`lot` ou `global_fallback`).
+5. **Traçabilité** : lorsque `a7_global_fallback` est actif, le bloc `mission`
+   contient `match_source` (`lot` ou `global_fallback`). Le champ n'est pas
+   écrit quand le drapeau est désactivé, afin de préserver à l'octet près les
+   sidecars `_mission.json` et `post.json` antérieurs.
 
 ### 3.3 Tests
 
@@ -236,6 +238,8 @@ Fichiers : `crates/workflow-core/src/config.rs`,
 | `BA DIM PA` (mission de janvier, 299 j) | hors fenêtre, revue inchangée |
 | Deux missions même titre, instructions différentes | review `ambiguous_global_video` |
 | Mission postérieure au cutoff haut | ignorée |
+| Mission sans date exploitable | ignorée (fail-closed) |
+| `received_at` ancien + `stored_at` récent | ignorée : `received_at` prime |
 | Projets sans mission | décision inchangée |
 
 ### 3.4 Résultats du shadow run (fenêtre 30 j)
@@ -291,26 +295,35 @@ Fichier : `crates/workflow-steps/src/post/a2.rs`.
 3. **Signaux forts** : `bande sombre` avec OCR confirmé
    (`text_persistence ≥ 0,6`, `dominant_ratio ≥ 0,8`, `score ≥ 0,55`),
    géométrie stable (`center_y_std ≤ 12`, `height_std ≤ 12`) et
-   `scale ≤ 300 %` -> `apply`. Le shadow produit 13 applies, dont 12 confirmés
-   par `a2_missed` et 12 par une action humaine.
+   `scale ≤ 300 %` -> `apply`. Le code revérifie ces trois champs dans les
+   détails OCR structurés, et pas seulement le libellé du motif. Le shadow
+   produit 13 applies, dont 12 confirmés par `a2_missed` et 12 par une action
+   humaine.
 4. **`sous-titres`** : rester en `review` ; le texte change souvent et le
    shadow ne montre pas de gain sûr.
 5. **Priors par émission** : ne pas coder les noms d'émissions dans `a2.rs`.
-   Ajouter une section `post.a2.emission_priors` dans la config, chargée par
-   `run.rs`, avec :
-   ```json
-   {
-     "Un Jour, un Doc": {"review_banner_apply": true},
-     "L'Île de la tentation": {"review_banner_apply": true},
-     "M6 - Romance": {"review_banner_apply": true},
-     "PP - Postdiff/Prédiff": {"review_banner_apply": true},
-     "Les Marseillais": {"review_only": true},
-     "Piquantes !": {"review_only": true},
-     "Cauchemar en cuisine": {"review_only": true}
-   }
+   Ajouter une section `steps.step8.post.a2_emission_priors` dans la config,
+   chargée par `run.rs`, avec :
+   ```toml
+   [steps.step8.post.a2_emission_priors."Un Jour, un Doc"]
+   review_banner_apply = true
+   [steps.step8.post.a2_emission_priors."L'Île de la tentation"]
+   review_banner_apply = true
+   [steps.step8.post.a2_emission_priors."M6 - Romance"]
+   review_banner_apply = true
+   [steps.step8.post.a2_emission_priors."PP - Postdiff/Prédiff"]
+   review_banner_apply = true
+   [steps.step8.post.a2_emission_priors."Les Marseillais"]
+   review_only = true
+   [steps.step8.post.a2_emission_priors."Piquantes !"]
+   review_only = true
+   [steps.step8.post.a2_emission_priors."Cauchemar en cuisine"]
+   review_only = true
    ```
-   Le programme est déjà disponible dans le manifeste/`PostOptions` ; à défaut,
-   le prior ne s'applique pas.
+   Le nom d'émission est résolu par le registre `a2_logo_catalog` à partir du
+   fichier source ; à défaut, le prior ne s'applique pas. Une clé de prior qui
+   ne correspond à aucune émission du registre est silencieusement ignorée :
+   vérifier les noms lors de l'activation.
 6. **`bande animée`** : reste `review`, aucun apply automatique.
 
 ### 4.3 Tests
@@ -371,7 +384,7 @@ Fichier : `crates/workflow-steps/src/post/a2.rs`.
 | `a1_native_ambiguous_guard` | `false` | A1, bande 950–990 | shadow 93 segments (363 + 361 + autres) |
 | `a1_66m_prior` | `false` | A1, programme 66 Minutes | shadow 3/3 faux évités |
 | `a2_review_triage` | `false` | A2, `décor bas` hors 190–300 % | shadow 924 revues (14,2 % de noops) |
-| `a2_emission_priors` | `false` | A2, config | échantillon 100 projets |
+| `a2_emission_priors` | `{}` (vide) | A2, config | échantillon 100 projets |
 | `a7_global_fallback` | `false` | A7, fenêtre 30 j | shadow 3/38 + 1 candidat |
 | `a3_apply_pilot` | `false` | A3 | 100 projets |
 | `a4_cut_reconciliation` | `false` | A4 | 100 projets |
@@ -412,8 +425,8 @@ prior 66 Minutes), A2 (triage conservateur), puis A3/A4/A5. Chaque flag doit
 | `crates/workflow-steps/src/post/a7.rs` | `apply`, fallback global, `mission_block` |
 | `crates/workflow-steps/src/post/run.rs` | `run_a7`, cutoff, chargement des missions |
 | `crates/workflow-core/src/mission.rs` | `match_video`, index par titre, `lot_from_folder` |
-| `crates/workflow-cli/src/main.rs` | `load_missions_for_folders`, `load_recent_missions` |
-| `crates/workflow-cli/src/config.rs` | flags et priors d'émission |
+| `crates/workflow-cli/src/main.rs` | `load_missions_for_folders`, chargement global des missions |
+| `crates/workflow-core/src/config.rs` | flags et priors d'émission |
 
 ---
 

@@ -636,6 +636,11 @@ La spécification d'implémentation détaillée est dans
 `benchmark_corpus4/out/SPEC-RUST-CORPUS4.md` (copie :
 `workflow-rs/docs/etudes/SPEC-RUST-CORPUS4-POST-STEP8.md`).
 
+**État au 2026-11-22 (D-082)** : l'option 1 est exécutée (commit `7ae1375`
+puis corrections d'audit). Les cinq flags restent désactivés par défaut. Le
+rejeu du détecteur natif Rust exact sur les 93 segments A1 ambigus reste
+requis avant l'activation de `a1_native_ambiguous_guard`.
+
 ---
 
 

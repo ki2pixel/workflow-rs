@@ -603,7 +603,14 @@ a1_margin = 1.015
 a1_defer_on_a3 = false
 # D-058 option A : raffiner un apply A1 avec le natif v2 (désactivé par défaut).
 a1_refine_native = false
+# D-082 : garde natif sur la bande ambiguë 950-990 px et prior 66 Minutes.
+a1_native_ambiguous_guard = false
+a1_66m_prior = false
 a2_margin = 1.05
+# D-082 : triage conservateur des revues A2 et priors par émission.
+a2_review_triage = false
+# [steps.step8.post.a2_emission_priors."Les Marseillais"]
+# review_only = true
 # P2 validé sur copies (2026-11-08) : gap < 0,7 en revue pour amplitude >= 200 px (R6).
 a3_relaxed_gap = false
 # Gate OCR A2 (D-051), activé en production le 2026-11-08 (D-055).
@@ -615,6 +622,8 @@ a2_ocr_threads = 8
 # Registre spatial des logos source (D-052), annotation seule.
 a2_logo_prior = false
 a2_logo_catalog = "qa/source_logos.toml"
+# D-082 : fallback global A7 par titre, borné à [-30 j, +1 j].
+a7_global_fallback = false
 ```
 
 `template_prefixes` remplace le champ scalaire `template_prefix`, encore
@@ -622,6 +631,13 @@ accepté comme alias Serde pour les configurations existantes. `config check`
 refuse un préfixe vide et tout chevauchement entre préfixes de template ou
 avec `archive_only_prefixes`. `mission_template = false` désactive le second
 déclencheur et restaure le comportement strictement basé sur le nom (D-080).
+
+Les cinq garde-fous Corpus 4 (D-082) sont désactivés par défaut. Le fallback
+A7 exige une date de mission exploitable dans `[génération − 30 j,
+génération + 1 j]` ; `received_at` prime sur `stored_at` et une date absente
+ou invalide est refusée. Sans `mtime` de projet, le fallback est désactivé.
+`match_source` n'est ajouté au bloc `mission` que lorsque
+`a7_global_fallback = true`, pour ne pas modifier les sidecars par défaut.
 
 Le timeout `steps.step8.timeout_s` couvre EffectCraft **et** le
 post-traitement lorsque STEP8 est lancé par le serveur. Le coût mesuré du

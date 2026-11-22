@@ -595,6 +595,16 @@ atteint `arrondi(32 × hauteur_source / 1080)` (minimum 1 px) est rétrogradé e
 et les différés A3 conservent leur décision. Le schéma des artefacts reste
 `schema = 1` ; toutes les nouvelles clés sont additives.
 
+Depuis D-082, cinq garde-fous Corpus 4 sont disponibles mais désactivés par
+défaut : `a1_native_ambiguous_guard`, `a1_66m_prior`, `a2_review_triage`,
+`a2_emission_priors` (table vide) et `a7_global_fallback`. Le fallback A7
+n'accepte une mission que si `received_at` (ou, à défaut, `stored_at`) tombe
+dans `[génération − 30 j, génération + 1 j]` ; une date absente ou invalide est
+refusée et un `mtime` de projet indisponible désactive le fallback
+(fail-closed). Lorsque `a7_global_fallback = true`, le bloc `mission` gagne
+`match_source` (`lot` ou `global_fallback`) ; sans le drapeau, les sidecars
+`_mission.json` et `post.json` restent identiques aux sorties antérieures.
+
 After Effects : `scripts/after_effects/MediaSolution-CEP/` en ExtendScript ES3 appelle Python via `system.callSystem()`. Le contrat JSON `{ "status": "ok", "data": ... }` et le préfixe `[PY] Error:` sont conservés. Le remplacement par `workflow-bridge.exe` est abandonné (D-022) : la production cible Linux et le panneau CEP continue d'appeler Python.
 
 ## 8. Configuration unifiée

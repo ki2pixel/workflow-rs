@@ -218,6 +218,12 @@ désactivées par défaut. Le flag `a7_global_fallback` doit conserver la fenêt
 `[génération − 30 j, génération + 1 j]` ; le détecteur Rust exact doit être
 rejoué sur les 93 segments A1 ambigus avant activation.
 
+**Mise à jour 2026-11-22 (D-082)** : les flags sont implémentés derrière
+opt-in. Le fallback A7 rejette les missions sans date exploitable, privilégie
+`received_at` sur `stored_at` et se désactive si le `mtime` du projet est
+indisponible. `match_source` n'est écrit dans le sidecar que lorsque
+`a7_global_fallback = true`.
+
 ---
 
 *Shadow run généré à partir de `benchmark_corpus4/out/shadow/`. Les décisions

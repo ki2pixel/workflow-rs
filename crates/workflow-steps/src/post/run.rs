@@ -1144,6 +1144,15 @@ fn run_a7(
     } else {
         None
     };
+    // Fail-closed : sans date de génération, le fallback global ne peut pas
+    // borner la fenêtre et doit rester désactivé. Le lot direct continue.
+    if options.a7_global_fallback && cutoff_ts.is_none() {
+        tracing::warn!(
+            project = %project.display(),
+            "A7: fallback global désactivé, date de génération du projet indisponible"
+        );
+    }
+    let global_fallback = options.a7_global_fallback && cutoff_ts.is_some();
     let window_start_ts = cutoff_ts.map(|cutoff| cutoff - 86_400 - a7::GLOBAL_FALLBACK_MAX_AGE_S);
     let mut outcome = a7::apply(
         doc,
@@ -1159,15 +1168,20 @@ fn run_a7(
             mission_overlays: options.mission_overlays.as_deref(),
             end_card_max_s: options.mission_end_card_max_s,
             ffprobe: &options.ffprobe,
-            global_fallback: options.a7_global_fallback,
+            global_fallback,
             cutoff_ts,
             window_start_ts,
         },
     );
-    if let (Some(Value::Object(object)), Some(source)) =
-        (outcome.mission.as_mut(), outcome.match_source)
-    {
-        object.insert("match_source".into(), json!(source));
+    // `match_source` est additif et n'est écrit que lorsque le fallback global
+    // est demandé : sans le drapeau, les sidecars restent identiques à l'avant
+    // commit 7ae1375.
+    if options.a7_global_fallback {
+        if let (Some(Value::Object(object)), Some(source)) =
+            (outcome.mission.as_mut(), outcome.match_source)
+        {
+            object.insert("match_source".into(), json!(source));
+        }
     }
     outcome
 }
@@ -2256,6 +2270,72 @@ mod tests {
         let options = PostOptions::from_config(&config, "docs");
         assert!(options.a1_refine_native);
         assert!(!PostOptions::default().a1_refine_native);
+    }
+
+    #[test]
+    fn corpus4_flags_are_propagated_from_config() {
+        // Given: un TOML avec les garde-fous et un prior A2.
+        // When:  les options de post-traitement sont construites.
+        // Then:  les drapeaux et le prior sont propagés, les défauts restent off.
+        let config = workflow_core::config::Config::from_toml(
+            "[steps.step8.post]\n\
+             a1_native_ambiguous_guard = true\n\
+             a1_66m_prior = true\n\
+             a2_review_triage = true\n\
+             a7_global_fallback = true\n\
+             [steps.step8.post.a2_emission_priors.\"Les Marseillais\"]\n\
+             review_only = true\n",
+        )
+        .unwrap();
+        let options = PostOptions::from_config(&config, "docs");
+        assert!(options.a1_native_ambiguous_guard);
+        assert!(options.a1_66m_prior);
+        assert!(options.a2_review_triage);
+        assert!(options.a7_global_fallback);
+        assert!(options.a2_emission_priors["Les Marseillais"].review_only);
+        let defaults = PostOptions::default();
+        assert!(!defaults.a1_native_ambiguous_guard);
+        assert!(!defaults.a1_66m_prior);
+        assert!(!defaults.a2_review_triage);
+        assert!(!defaults.a7_global_fallback);
+        assert!(defaults.a2_emission_priors.is_empty());
+    }
+
+    #[test]
+    fn a7_match_source_is_written_only_when_global_fallback_is_enabled() {
+        // Given: un projet et une mission no_logo du même lot.
+        // When:  run_a7 est appelé avec puis sans le fallback global.
+        // Then:  le bloc mission ne gagne `match_source` que lorsque le
+        //        drapeau est actif, ce qui préserve la sortie par défaut.
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("1 Camille");
+        let project = folder.join("projets/clip_9x16.ecproj");
+        let docs = folder.join("docs");
+        fs::create_dir_all(project.parent().unwrap()).unwrap();
+        fs::create_dir_all(&docs).unwrap();
+        fs::write(&project, b"{}").unwrap();
+        let doc = project_doc();
+        let meta = comp_meta(&doc).unwrap();
+        let mission = ClientMission::from_body(
+            "recadrage_lot_1_20260101",
+            1,
+            "Lot 1",
+            "Recadrage à faire pour 10h00 :\n- clip.mp4 (Pas de logo)",
+        );
+        let mut options = PostOptions {
+            missions: vec![mission],
+            ..PostOptions::default()
+        };
+        let without = run_a7(&doc, &project, &docs, "clip", 10.0, &meta, &options);
+        assert!(without
+            .mission
+            .as_ref()
+            .unwrap()
+            .get("match_source")
+            .is_none());
+        options.a7_global_fallback = true;
+        let with = run_a7(&doc, &project, &docs, "clip", 10.0, &meta, &options);
+        assert_eq!(with.mission.as_ref().unwrap()["match_source"], "lot");
     }
 
     #[test]

@@ -67,7 +67,11 @@ impl Default for A1Options {
 /// La comparaison est insensible à la casse et aux accents.
 pub fn is_66_minutes(stem: &str) -> bool {
     let key = filename_key(stem);
-    key.starts_with("66m") || key.starts_with("66 minutes")
+    key == "66m"
+        || key.starts_with("66m ")
+        || key.starts_with("66m-")
+        || key.starts_with("66m_")
+        || key.starts_with("66 minutes")
 }
 
 /// Bande ambiguë validée par le shadow run : hauteur active normalisée
@@ -148,7 +152,9 @@ pub fn decide_a1(
         let (mut decision, mut delta) =
             decide_segment(segment, &crops, meta, source_width, source_height, options);
         let mut native_confirmed = false;
+        let mut native_attempted = false;
         if options.refine_native && decision.action == Action::Apply {
+            native_attempted = true;
             match refine_native(
                 segment,
                 &crops,
@@ -177,8 +183,16 @@ pub fn decide_a1(
             && decision.action == Action::Apply
             && ambiguous_letterbox(&decision.details)
         {
-            let confirmed = native_confirmed
-                || match refine_native(
+            // Le natif n'est jamais rejoué : si `refine_native` l'a déjà
+            // tenté, son verdict (confirmé ou non) est définitif. Quand le
+            // garde-fou est seul actif, le natif sert uniquement de second
+            // avis : il ne réécrit pas la géométrie de l'apply.
+            let confirmed = if native_confirmed {
+                true
+            } else if native_attempted {
+                false
+            } else {
+                match refine_native(
                     segment,
                     &crops,
                     &decision,
@@ -189,11 +203,7 @@ pub fn decide_a1(
                     source_height,
                     options,
                 ) {
-                    Ok(Some((refined, refined_delta))) => {
-                        decision = refined;
-                        delta = refined_delta;
-                        true
-                    }
+                    Ok(Some(_)) => true,
                     Ok(None) => false,
                     Err(error) => {
                         tracing::warn!(
@@ -203,7 +213,8 @@ pub fn decide_a1(
                         );
                         false
                     }
-                };
+                }
+            };
             if !confirmed {
                 if let Value::Object(object) = &mut decision.details {
                     object.insert("a1_ambiguous_guard".into(), json!(true));
@@ -1380,10 +1391,28 @@ mod tests {
     }
 
     #[test]
+    fn ambiguous_band_rejects_missing_or_zero_geometry() {
+        // Given: des détails sans active_height, sans bars, ou à total nul.
+        // When:  la bande ambiguë est évaluée.
+        // Then:  aucune division par zéro ni faux positif.
+        assert!(!ambiguous_letterbox(&json!({})));
+        assert!(!ambiguous_letterbox(&json!({
+            "active_height": 0,
+            "bars": {"top": 0, "bottom": 0},
+            "barred_frac": 0.0,
+        })));
+        assert!(!ambiguous_letterbox(&json!({
+            "active_height": 960,
+            "barred_frac": 0.0,
+        })));
+    }
+
+    #[test]
     fn sixty_six_minutes_prior_matches_known_prefixes() {
         assert!(is_66_minutes("66M - MAMIE BOITE DE NUIT_TAT_M6"));
         assert!(is_66_minutes("66 Minutes - Park la Brea"));
         assert!(!is_66_minutes("M6 - Capital - 66 minutes de reportage"));
+        assert!(!is_66_minutes("66merde sans delimiter"));
         assert!(!is_66_minutes("Les Marseillais"));
     }
 }

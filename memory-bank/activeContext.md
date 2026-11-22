@@ -2,18 +2,24 @@
 
 ## Tâche en cours
 
-**Correctif STEP8 `URIError` et erreur CLI (2026-11-19, terminé).** Le batch du
-2026-11-19 a échoué sur les 5 vidéos de `/mnt/cache/122 Camille` : `decodeURI`
-levait une `URIError` sur le CSV `… 92% …`, puis l'objet
-`{"error": "… (step 1)"}` de `effectcraft-cli` était confondu avec un refus de
-`scripting.allowScriptsWriteFiles`, ce qui empêchait l'écriture du rapport.
-D-081 protège le décodage (`safeDecodeURI` + repli sur le nom brut) et
-distingue l'erreur de l'étape 0 (bloquante) de l'étape 1 (rapport d'échec). Le
-driver publie `MS_BATCH_RESULT` via `$.writeln` pour que le détail des erreurs
-soit disponible. Reprise ciblée : 5/5 bruts et 5/5 `_assist.ecproj`, rapport
-`success: true`.
+**Audit et validation des garde-fous Corpus 4 post-STEP8 (2026-11-22, terminé).** Audit complet de l'implémentation du commit `7ae1375` (garde-fous opt-in A1, A2, A7) et corrections associées : fallback A7 fail-closed (`received_at` prioritaire, rejet des dates absentes/invalides, désactivation si `mtime` indisponible), natif A1 non rejoué et non réécrit par le garde-fou, triage A2 avec revérification OCR structurée, `review_only` prioritaire, `match_source` conditionné au drapeau. Validation de la non-régression par défaut, `cargo fmt`/`clippy`, 214 tests `post::`, 732 tests workspace listés (730 exécutés + 2 ignorés) et build release. Décision **D-082** enregistrée.
 
 ## Dernière session
+
+- [2026-11-22] **Garde-fous Corpus 4 post-STEP8 (D-082)** :
+  - `workflow-core/config.rs` : flags typés `a1_native_ambiguous_guard`,
+    `a1_66m_prior`, `a2_review_triage`, `a2_emission_priors` et
+    `a7_global_fallback`, tous désactivés par défaut ;
+  - `workflow-steps/post/a7.rs` : fallback global borné, `received_at`
+    prioritaire, rejet des dates absentes/invalides, `match_source` additif ;
+  - `workflow-steps/post/run.rs` : fallback désactivé si le `mtime` du projet
+    est indisponible et `match_source` écrit uniquement si le drapeau est actif ;
+  - `workflow-steps/post/a1.rs` : natif mémoïsé (pas de double ffmpeg) et
+    garde-fou utilisé comme veto, sans réécriture de géométrie ;
+  - `workflow-steps/post/a2.rs` : triage avec revérification OCR structurée et
+    `review_only` prioritaire sur `review_banner_apply` ;
+  - validation : 214 tests `post::`, 732 tests workspace listés (730 exécutés
+    + 2 ignorés), fmt, clippy `-D warnings` et build release verts.
 
 - [2026-11-19] **Correctif STEP8 `URIError` et erreur CLI (D-081)** :
   - `assets/effectcraft/MediaSolution.jsx` : `safeDecodeURI` avec `try/catch`,

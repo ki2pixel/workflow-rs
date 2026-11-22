@@ -17,13 +17,24 @@ workflow-rs. Les écarts de comportement legacy sont détaillés dans
 
 | Bloc | Décisions | Emplacement |
 | --- | --- | --- |
-| Journal actif récent | D-081 → D-060 | ci-dessous |
+| Journal actif récent | D-082 → D-060 | ci-dessous |
 | Journal actif consolidé | D-058 → D-041 | ci-dessous |
 | Numéro réservé | D-059 (option C A1, non ouverte) | voir D-058 |
 | Fondations, QA et bypass | D-040 → D-028 | [archive](file:///home/kidpixel/workflow-rs/memory-bank/archives/decisionLog-archive-2026-10.md) |
 | Écarts legacy | D-027 → D-001 | tableau ci-dessous ; détail `parity/DRIFT.md` |
 | Bootstrap, migration et audits | 2026-10-22 → 2026-10-24 | archive |
 | Brouillons D-058 | calibration v2, proposition | archive |
+
+## 2026-11-22 — D-082 : intégration opt-in des garde-fous post-STEP8 Corpus 4
+
+- **Contexte** : l'analyse de 1 203 projets du Corpus 4 a mis en évidence des axes d'amélioration pour les post-traitements A1, A2 et A7 (bandes ambiguës, priors d'émissions, triage des revues et fallback global de mission borné dans le temps).
+- **Décision** :
+  1. Introduction de drapeaux `opt-in` dans `PostConfig` et propagation via `PostOptions` et la CLI (`a1_native_ambiguous_guard`, `a1_66m_prior`, `a2_review_triage`, `a2_emission_priors`, `a7_global_fallback`).
+  2. Respect strict de la non-régression par défaut (valeurs à `false` dans `config/config.toml`). `match_source` n'est écrit dans le bloc `mission` que si `a7_global_fallback = true` ; sans le drapeau, les sidecars restent identiques.
+  3. Renforcement de la robustesse temporelle (fenêtre glissante de 30 jours, `received_at` prioritaire sur `stored_at`, rejet des horodatages absents ou invalides, fallback désactivé si le `mtime` du projet est indisponible, priorités de lots uniques).
+  4. Corrections d'audit : le natif A1 n'est jamais rejoué (mémoïsation `native_attempted`/`native_confirmed`) et le garde-fou seul ne réécrit pas la géométrie de l'apply ; le triage A2 revérifie `text_persistence`/`dominant_ratio`/`score` dans les détails OCR ; `review_only` est prioritaire sur `review_banner_apply`.
+- **Validation** : `cargo test --workspace` = 732 tests listés (730 exécutés + 2 ignorés, 0 échec), 214 tests `post::` et 29 tests `config::`, `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings` et build release CLI/serveur sans erreur.
+- **Références** : Commit `7ae1375`, `docs/etudes/SPEC-RUST-CORPUS4-POST-STEP8.md`, `docs/etudes/ETUDE-CORPUS4-POST-STEP8.md`, `docs/architecture/CONTRAT-ENVIRONNEMENT.md`, `docs/lots/LOT-9-POST-STEP8.md`.
 
 ## 2026-11-19 — D-081 : décodage URI tolérant et erreur CLI non confondue avec la préférence scripting
 

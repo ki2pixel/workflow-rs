@@ -733,21 +733,24 @@ fn token_set(value: &str) -> std::collections::HashSet<String> {
         .collect()
 }
 
+/// Vrai si la mission est datée dans la fenêtre.
+///
+/// Une mission sans horodatage exploitable est refusée dès qu'une borne est
+/// active : le fallback global ne doit jamais s'ouvrir sur une date inconnue.
+/// La date de réception prime ; `stored_at` n'est qu'un repli pour les entrées
+/// qui ne portent pas encore `received_at`.
 fn within_window(mission: &ClientMission, start: Option<i64>, end: Option<i64>) -> bool {
     if start.is_none() && end.is_none() {
         return true;
     }
     let Some(timestamp) = mission_timestamp(mission) else {
-        return true;
+        return false;
     };
     start.is_none_or(|start| timestamp >= start) && end.is_none_or(|end| timestamp <= end)
 }
 
 fn mission_timestamp(mission: &ClientMission) -> Option<i64> {
-    [mission.received_at.as_str(), mission.stored_at.as_str()]
-        .into_iter()
-        .filter_map(parse_timestamp)
-        .max()
+    parse_timestamp(&mission.received_at).or_else(|| parse_timestamp(&mission.stored_at))
 }
 
 fn parse_timestamp(value: &str) -> Option<i64> {
@@ -1816,6 +1819,32 @@ mod tests {
     }
 
     #[test]
+    fn global_fallback_ignores_undated_mission() {
+        // Given: une mission sans date et une fenêtre active.
+        // When:  le fallback global est activé.
+        // Then:  la mission est refusée, aucune décision n'est produite.
+        let doc = minimal_doc();
+        let meta = comp_meta(&doc).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let mission = ClientMission::from_body(
+            "recadrage_lot_2_20260101",
+            2,
+            "Lot 2",
+            "Recadrage à faire pour 10h00 :\n- clip.mp4 (Pas de logo)",
+        );
+        let missions = vec![mission];
+        let project = dir.path().join("projets/clip_assist.ecproj");
+        let docs = dir.path().join("docs");
+        let mut options = options(&project, &docs, &meta, &missions);
+        options.global_fallback = true;
+        options.window_start_ts = Some(1_600_000_000);
+        options.cutoff_ts = Some(1_700_000_000);
+        let outcome = apply(&doc, &options);
+        assert!(outcome.mission.is_none());
+        assert!(outcome.decisions.is_empty());
+    }
+
+    #[test]
     fn global_fallback_rejects_stale_mission() {
         // Given: une mission de janvier et un projet de novembre.
         // When:  la fenêtre basse est fixée à 30 jours avant le projet.
@@ -1848,6 +1877,68 @@ mod tests {
         let outcome = apply(&doc, &options);
         assert!(outcome.mission.is_none());
         assert!(outcome.decisions.is_empty());
+    }
+
+    #[test]
+    fn within_window_rejects_missing_timestamp_when_bounded() {
+        // Given: une mission sans received_at ni stored_at.
+        // When:  une borne de fenêtre est active.
+        // Then:  la mission est refusée ; sans borne, elle reste éligible.
+        let mission = ClientMission::default();
+        assert!(!within_window(&mission, Some(0), Some(100)));
+        assert!(!within_window(&mission, Some(0), None));
+        assert!(!within_window(&mission, None, Some(100)));
+        assert!(within_window(&mission, None, None));
+    }
+
+    #[test]
+    fn within_window_rejects_invalid_timestamps_when_bounded() {
+        // Given: des horodatages non RFC3339/RFC2822.
+        // When:  une fenêtre est appliquée.
+        // Then:  aucune date exploitable ne laisse passer la mission.
+        let mission = ClientMission {
+            received_at: "pas une date".into(),
+            stored_at: "2026-11-20".into(),
+            ..ClientMission::default()
+        };
+        assert!(!within_window(&mission, Some(0), Some(i64::MAX)));
+    }
+
+    #[test]
+    fn within_window_prefers_received_at_over_recent_stored_at() {
+        // Given: une mission de janvier stockée en novembre.
+        // When:  la fenêtre du projet est octobre-novembre.
+        // Then:  la date de réception prime et la mission reste hors fenêtre.
+        let mission = ClientMission {
+            received_at: "2026-01-15T10:00:00+00:00".into(),
+            stored_at: "2026-11-20T10:00:00+00:00".into(),
+            ..ClientMission::default()
+        };
+        let start = chrono::DateTime::parse_from_rfc3339("2026-10-21T00:00:00+00:00")
+            .unwrap()
+            .timestamp();
+        let end = chrono::DateTime::parse_from_rfc3339("2026-11-21T00:00:00+00:00")
+            .unwrap()
+            .timestamp();
+        assert!(!within_window(&mission, Some(start), Some(end)));
+    }
+
+    #[test]
+    fn within_window_falls_back_to_stored_at_without_received_at() {
+        // Given: une mission sans received_at mais avec un stored_at valide.
+        // When:  la fenêtre contient cette date.
+        // Then:  le repli documenté sur stored_at est accepté.
+        let mission = ClientMission {
+            stored_at: "2026-11-20T10:00:00+00:00".into(),
+            ..ClientMission::default()
+        };
+        let start = chrono::DateTime::parse_from_rfc3339("2026-10-21T00:00:00+00:00")
+            .unwrap()
+            .timestamp();
+        let end = chrono::DateTime::parse_from_rfc3339("2026-11-21T00:00:00+00:00")
+            .unwrap()
+            .timestamp();
+        assert!(within_window(&mission, Some(start), Some(end)));
     }
 
     #[test]

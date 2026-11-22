@@ -685,22 +685,59 @@ fn exact_instructions<'a>(mission: &'a ClientMission, stem: &str) -> Vec<&'a Vid
 }
 
 /// Clé de comparaison du fallback : `filename_key` sans extension et sans
-/// suffixe `_TAT_<chaîne>` (nommage interne des médias de mission).
+/// suffixe `_TAT_<chaîne>` (nommage interne des médias de mission), puis sans
+/// préfixe de diffusion.
 fn fallback_key(value: &str) -> String {
     let key = filename_key(value);
     let key = strip_video_extension(&key);
-    let Some(index) = key.rfind("_tat_") else {
-        return key.trim().to_string();
+    let key = match key.rfind("_tat_") {
+        Some(index) => {
+            let suffix = &key[index + 5..];
+            if !suffix.is_empty() && suffix.chars().all(|character| character.is_alphanumeric()) {
+                key[..index].trim().to_string()
+            } else {
+                key.trim().to_string()
+            }
+        }
+        None => key.trim().to_string(),
     };
-    let suffix = &key[index + 5..];
-    if !suffix.is_empty() && suffix.chars().all(|character| character.is_alphanumeric()) {
-        key[..index].trim().to_string()
-    } else {
-        key.trim().to_string()
-    }
+    strip_broadcast_prefix(&key).trim().to_string()
 }
 
-/// Variante d'ordre des mots : mêmes tokens (Jaccard ≥ 0,85).
+/// Retire le préfixe de régie que le titre projet porte souvent alors que
+/// l'intitulé mission client commence directement par le programme.
+///
+/// La liste reste volontairement courte et explicite : seuls les préfixes
+/// suivis de `" - "` sont retirés, ce qui évite de tronquer un titre qui
+/// commencerait par le même mot.
+fn strip_broadcast_prefix(key: &str) -> &str {
+    const PREFIXES: &[&str] = &[
+        "m6 - ",
+        "w9 - ",
+        "teva - ",
+        "gulli - ",
+        "6ter - ",
+        "pp - ",
+        "paris premiere - ",
+    ];
+    for prefix in PREFIXES {
+        if let Some(stripped) = key.strip_prefix(prefix) {
+            let stripped = stripped.trim_start();
+            if !stripped.is_empty() {
+                return stripped;
+            }
+        }
+    }
+    key
+}
+
+/// Variante d'ordre des mots ou de formulation : mêmes tokens (Jaccard ≥ 0,60)
+/// ou recouvrement Sørensen-Dice ≥ 0,75, avec au moins 5 tokens communs.
+///
+/// Le seuil Jaccard seul à 0,85 était trop strict pour les titres préfixés par
+/// la régie et les variantes de formulation (`cette question` / `la dernière
+/// question`). Dice est moins sensible à la longueur du titre ; l'unicité
+/// absolue de l'instruction reste obligatoire.
 fn fuzzy_instruction<'a>(mission: &'a ClientMission, stem: &str) -> Option<&'a VideoInstruction> {
     let stem_tokens = token_set(&fallback_key(stem));
     if stem_tokens.len() < 5 {
@@ -714,7 +751,13 @@ fn fuzzy_instruction<'a>(mission: &'a ClientMission, stem: &str) -> Option<&'a V
         }
         let intersection = tokens.intersection(&stem_tokens).count();
         let union = tokens.union(&stem_tokens).count();
-        if union == 0 || intersection as f64 / (union as f64) < 0.85 {
+        let jaccard = if union == 0 {
+            0.0
+        } else {
+            intersection as f64 / union as f64
+        };
+        let dice = 2.0 * intersection as f64 / (tokens.len() + stem_tokens.len()) as f64;
+        if intersection < 5 || (jaccard < 0.60 && dice < 0.75) {
             continue;
         }
         if found.is_some() {
@@ -1998,6 +2041,83 @@ mod tests {
             "Maeva fait une grosse déclaration d’amour à Greg Greg fait une déclaration d’amour à Maeva",
         );
         assert!(found.is_some());
+    }
+
+    #[test]
+    fn fallback_key_strips_broadcast_prefixes() {
+        assert_eq!(
+            fallback_key("M6 - LMF - Tout se joue sur cette question_TAT_M6"),
+            "lmf - tout se joue sur cette question"
+        );
+        assert_eq!(fallback_key("W9 - Enquête - Sujet.mp4"), "enquete - sujet");
+        assert_eq!(
+            fallback_key("PP - Les grosses têtes - Blague.mp4"),
+            "les grosses tetes - blague"
+        );
+        assert_eq!(fallback_key("Paris Première - Programme.mp4"), "programme");
+        assert_eq!(fallback_key("TEVA - Piquantes.mp4"), "piquantes");
+        assert_eq!(fallback_key("Gulli - Malcolm.mp4"), "malcolm");
+        assert_eq!(fallback_key("6ter - Les Mamans.mp4"), "les mamans");
+    }
+
+    #[test]
+    fn fuzzy_instruction_matches_broadcast_prefixed_case_116() {
+        // Given: le cas réel 116, préfixé `M6 - ` et suffixé `_TAT_M6`.
+        // When:  la variante floue est évaluée.
+        // Then:  l'instruction mission est retrouvée malgré la formulation
+        //        `cette question` / `la dernière question`.
+        let mission = ClientMission::from_body(
+            "recadrage_lot_115_20261109",
+            115,
+            "Lot 115",
+            "Recadrage 9:16 standard à faire pour le 10/11/2026 à 00h40 :\n\
+             - LMF - Tout se joue sur la dernière question !.mp4 \
+             (Logos requis: lmf.png)",
+        );
+        let found = fuzzy_instruction(
+            &mission,
+            "M6 - LMF - Tout se joue sur cette question_TAT_M6",
+        )
+        .expect("le cas 116 doit apparier la mission");
+        assert_eq!(found.logos, vec!["lmf.png"]);
+    }
+
+    #[test]
+    fn fuzzy_instruction_rejects_weak_overlap() {
+        // Given: un titre qui ne partage pas assez de tokens.
+        // When:  la variante floue est évaluée.
+        // Then:  aucun match n'est produit.
+        let mission = ClientMission::from_body(
+            "recadrage_lot_1_20260101",
+            1,
+            "Lot 1",
+            "Recadrage à faire :\n- LMF - Tout se joue sur la dernière question !.mp4 (Pas de logo)",
+        );
+        assert!(fuzzy_instruction(
+            &mission,
+            "M6 - Un sujet totalement différent sur un autre plateau"
+        )
+        .is_none());
+    }
+
+    #[test]
+    fn fuzzy_instruction_rejects_ambiguous_candidates() {
+        // Given: deux instructions de la même mission qui matchent le titre.
+        // When:  la variante floue est évaluée.
+        // Then:  l'ambiguïté est refusée, aucun match n'est produit.
+        let mission = ClientMission::from_body(
+            "recadrage_lot_1_20260101",
+            1,
+            "Lot 1",
+            "Recadrage à faire :\n\
+             - LMF - Tout se joue sur la dernière question !.mp4 (Pas de logo)\n\
+             - LMF - Tout se joue sur cette question !.mp4 (Pas de logo)",
+        );
+        assert!(fuzzy_instruction(
+            &mission,
+            "M6 - LMF - Tout se joue sur cette question_TAT_M6"
+        )
+        .is_none());
     }
 
     #[test]

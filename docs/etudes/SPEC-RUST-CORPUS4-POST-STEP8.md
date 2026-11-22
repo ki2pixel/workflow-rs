@@ -213,8 +213,12 @@ Fichiers : `crates/workflow-core/src/config.rs`,
    et une alerte est journalisée.
 3. **Normalisation** : le fallback compare `filename_key`, `stem_key` et une
    clé dédiée qui retire le suffixe `_TAT_<chaîne>` (`COUPLE LIBRE_TAT_Téva`
-   -> `couple libre`). Une variante par tokens (Jaccard ≥ 0,85, au moins
-   5 tokens) couvre les titres dont l'ordre des mots change.
+   -> `couple libre`) puis les préfixes de régie connus (`M6 - `, `W9 - `,
+   `TEVA - `, `Gulli - `, `6ter - `, `PP - `, `Paris Première - `). Une
+   variante par tokens couvre les titres dont l'ordre ou la formulation
+   changent : au moins 5 tokens communs et Jaccard ≥ 0,60 ou Sørensen-Dice
+   ≥ 0,75. L'unicité de l'instruction candidate reste obligatoire ; deux
+   instructions compatibles dans la même mission refusent le match.
 4. **Résolution A7** :
    - garder d'abord la mission du lot et `match_video(stem)` ;
    - si `NotFound` ou aucune mission du lot, chercher dans l'index global ;
@@ -320,10 +324,14 @@ Fichier : `crates/workflow-steps/src/post/a2.rs`.
    [steps.step8.post.a2_emission_priors."Cauchemar en cuisine"]
    review_only = true
    ```
-   Le nom d'émission est résolu par le registre `a2_logo_catalog` à partir du
-   fichier source ; à défaut, le prior ne s'applique pas. Une clé de prior qui
-   ne correspond à aucune émission du registre est silencieusement ignorée :
-   vérifier les noms lors de l'activation.
+   Le nom d'émission est résolu dans cet ordre : nom de la vidéo source, stem
+   du projet, logos demandés par la mission A7, puis PNG de `docs/`. Les deux
+   dernières sources n'acceptent qu'une **émission unique** : un dossier qui
+   contient plusieurs logos de programmes différents ne déclenche aucun prior
+   (fail-closed). Le prior s'applique **avant** le triage ; une décision
+   `review_only` est marquée et le triage ne peut plus la promouvoir ni la
+   nooper. Une clé de prior qui ne correspond à aucune émission du registre
+   est silencieusement ignorée : vérifier les noms lors de l'activation.
 6. **`bande animée`** : reste `review`, aucun apply automatique.
 
 ### 4.3 Tests

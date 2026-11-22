@@ -7,7 +7,7 @@ description: Maintenir et exécuter la suite de tests Rust de workflow-rs (tests
 
 ## Portée
 
-- **732 tests listés** : 730 exécutés + 2 ignorés (laboratoire B2), sans
+- **739 tests listés** : 737 exécutés + 2 ignorés (laboratoire B2), sans
   matériel.
 - Tests **inline** dans les modules, sous `#[cfg(test)]`. Il n'y a pas de
   dossier `tests/` d'intégration.

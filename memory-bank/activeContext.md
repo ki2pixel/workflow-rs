@@ -2,9 +2,25 @@
 
 ## Tâche en cours
 
-**Audit et validation des garde-fous Corpus 4 post-STEP8 (2026-11-22, terminé).** Audit complet de l'implémentation du commit `7ae1375` (garde-fous opt-in A1, A2, A7) et corrections associées : fallback A7 fail-closed (`received_at` prioritaire, rejet des dates absentes/invalides, désactivation si `mtime` indisponible), natif A1 non rejoué et non réécrit par le garde-fou, triage A2 avec revérification OCR structurée, `review_only` prioritaire, `match_source` conditionné au drapeau. Validation de la non-régression par défaut, `cargo fmt`/`clippy`, 214 tests `post::`, 732 tests workspace listés (730 exécutés + 2 ignorés) et build release. Décision **D-082** enregistrée.
+**Reprise du déploiement des garde-fous Corpus 4 (D-082, en cours).** Les blocages A7/A2 du premier banc sont levés : normalisation des préfixes broadcast et matching Dice/Jaccard dans `a7.rs`, prior d'émission A2 avant triage avec protection `review_only` dans `a2.rs`, résolution d'émission en cascade fail-closed dans `run.rs`. Canaries A7 278/327/379/116 verts (116 applique `lmf.png` du lot 115), A2 31 UJUD avec `review_banner_apply`, A2 280 Les Marseillais avec `review_only` ; 279 reclassé *C'est la famille*. Validation : 221 tests `post::`, 739 tests workspace listés (737 exécutés + 2 ignorés), fmt, clippy et build release verts. Activation A7 → A1 → A2 et backfill missions en cours.
 
 ## Dernière session
+
+- [2026-11-22] **Correctifs A7/A2 et reprise du déploiement (D-082)** :
+  - `workflow-steps/post/a7.rs` : suppression des préfixes de régie (`M6 - `,
+    `W9 - `, `TEVA - `, `Gulli - `, `6ter - `, `PP - `, `Paris Première - `)
+    et matching flou Dice ≥ 0,75 / Jaccard ≥ 0,60 avec au moins 5 tokens ;
+  - `workflow-steps/post/a2.rs` : `apply_emission_prior` avant
+    `triage_reviews`, marquage `review_only` sur les revues et garde-fou du
+    triage ;
+  - `workflow-steps/post/run.rs` : résolution d'émission source → stem →
+    mission → PNG `docs/` unique (fail-closed) ;
+  - validation : 221 tests `post::`, 739 tests workspace listés (737 exécutés
+    + 2 ignorés), fmt, clippy `-D warnings` et build release verts ;
+  - canaries : A7 278/327/379/116 verts, A2 31 UJUD `review_banner_apply`,
+    A2 280 Les Marseillais `review_only`, 279 *C'est la famille* préservé ;
+  - documentation : `docs/etudes/SHADOW-RUN-CORPUS4.md` (Phase 0 34/34 et
+    58/58) et `docs/etudes/SPEC-RUST-CORPUS4-POST-STEP8.md`.
 
 - [2026-11-22] **Garde-fous Corpus 4 post-STEP8 (D-082)** :
   - `workflow-core/config.rs` : flags typés `a1_native_ambiguous_guard`,

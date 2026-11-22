@@ -11,7 +11,7 @@
 | Serveur `:5004` | axum, une étape à la fois (409), arrêt `stopping` puis SIGTERM/SIGKILL ; Python `:5003` arrêté, rollback disponible. | `docs/lots/LOT-5-ORCHESTRATOR.md` |
 | QA read-only | Schéma `1.5.0`, cache 12, masque des `.mov` alpha (12–24 frames), DINOv2 actif par défaut (opt-out). | D-049, D-051, D-067 |
 | Parité | STEP2/3/4 à `1e-6`, shadow `162/162`, CSV/JSON contractuels préservés. | `parity/DRIFT.md`, `docs/validation/VALIDATION-STEP1-8.md` |
-| Tests et outillage | 732 tests listés (730 exécutés + 2 ignorés), `fmt`, `clippy -D warnings` et build release verts ; pas de CI. | `AGENTS.md` |
+| Tests et outillage | 739 tests listés (737 exécutés + 2 ignorés), `fmt`, `clippy -D warnings` et build release verts ; pas de CI. | `AGENTS.md` |
 | Standards agents | `codingstandards.md` aligné sur `template`, `post/`, `qa/`, `vision/`, les sous-commandes CLI et les décisions D-062 → D-072. | D-072 |
 
 - Backend de production : Rust `:5004` headless via `scripts/switch-rust.sh` ;
@@ -20,6 +20,7 @@
   si le serveur est démarré.
 - Verrou matériel : `/tmp/workflow-rs-hw.lock` ; runtime `runtime/`, sortie
   finalisée `/mnt/cache`.
+- 2026-11-22 : Correctifs A7/A2 et reprise du déploiement Corpus 4 (D-082) — normalisation des préfixes broadcast (`M6 - `, `W9 - `, etc.) et matching flou Dice ≥ 0,75 / Jaccard ≥ 0,60 dans `a7.rs` ; prior d'émission A2 exécuté avant le triage, `review_only` marqué et protégé du triage dans `a2.rs` ; résolution d'émission en cascade (source → stem → mission → PNG `docs/` unique, fail-closed) dans `run.rs`. Canaries : 278/327/379/116 A7 verts (116 applique `lmf.png` du lot 115), 31 UJUD avec `review_banner_apply`, 280 Les Marseillais avec `review_only` ; 279 reclassé *C'est la famille* (calque et logo source). Validation : 221 tests `post::`, 739 tests workspace listés (737 exécutés + 2 ignorés), `fmt`, clippy et build release verts. Activation A7 → A1 → A2 en cours.
 - 2026-11-22 : Audit et validation des garde-fous Corpus 4 post-STEP8 (D-082) — audit complet du commit `7ae1375` introduisant les correctifs optionnels (*opt-in*) pour A1, A2 et A7. Non-régression par défaut vérifiée (drapeaux `false`, table de priors vide, `match_source` conditionné au drapeau). Corrections appliquées : fallback A7 fail-closed (`received_at` prioritaire, rejet des dates absentes/invalides, désactivation si `mtime` indisponible), natif A1 non rejoué et non réécrit par le garde-fou, triage A2 avec revérification OCR structurée, `review_only` prioritaire sur `review_banner_apply`. Validation : 214 tests `post::`, 29 tests `config::`, 732 tests workspace listés (730 exécutés + 2 ignorés), `cargo fmt`, `clippy -D warnings` et build release verts. Stratégie de déploiement en 3 phases maintenue, sous réserve du rejeu du détecteur natif exact sur les 93 segments A1.
 - 2026-11-19 : correctif STEP8 `URIError` et erreur CLI (D-081) — le CSV
   `… 92% …` de `/mnt/cache/122 Camille` levait une `URIError` dans

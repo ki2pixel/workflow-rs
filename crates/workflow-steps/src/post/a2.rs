@@ -361,11 +361,14 @@ pub(crate) fn decide_a2(
         margin,
         gate.as_ref().map(|gate| gate as &dyn OcrEvidenceSource),
     );
+    if let Some(prior) = options.emission_prior {
+        // Les politiques explicites de l'exploitant priment sur les
+        // heuristiques générales : le prior s'applique avant le triage, qui
+        // ne doit ni promouvoir ni nooper une décision `review_only`.
+        apply_emission_prior(&mut decisions, prior, options.emission_name.as_deref());
+    }
     if options.triage {
         triage_reviews(&mut decisions, source_height, meta.height as f64, margin);
-    }
-    if let Some(prior) = options.emission_prior {
-        apply_emission_prior(&mut decisions, prior, options.emission_name.as_deref());
     }
     if let Some(prior) = options.logo_prior.as_ref() {
         annotate_source_logo(
@@ -393,6 +396,16 @@ fn triage_reviews(decisions: &mut [Decision], source_height: u32, comp_height: f
     let geom_std = 12.0 * scale_ratio;
     for decision in decisions {
         if decision.code != "A2" || decision.action != Action::Review {
+            continue;
+        }
+        // Une politique `review_only` est un veto explicite : le triage ne
+        // doit ni promouvoir la revue en apply ni la transformer en noop.
+        if decision
+            .details
+            .get("emission_prior_rule")
+            .and_then(Value::as_str)
+            == Some("review_only")
+        {
             continue;
         }
         let reason = decision.reason.as_str();
@@ -496,14 +509,22 @@ fn apply_emission_prior(decisions: &mut [Decision], prior: A2EmissionPrior, name
         if decision.code != "A2" {
             continue;
         }
-        if prior.review_only && decision.action == Action::Apply {
+        if prior.review_only {
+            // Le marqueur est posé sur toute décision A2 non-noop, y compris
+            // les revues : c'est lui qui empêche le triage de promouvoir une
+            // revue en apply après le prior.
+            if decision.action == Action::Noop {
+                continue;
+            }
             if let Value::Object(object) = &mut decision.details {
                 object.insert("emission_prior".into(), json!(name));
                 object.insert("emission_prior_rule".into(), json!("review_only"));
             }
-            decision.action = Action::Review;
-            decision.reason = format!("prior d'émission {name} : revue systématique");
-            decision.confidence = 0.4;
+            if decision.action == Action::Apply {
+                decision.action = Action::Review;
+                decision.reason = format!("prior d'émission {name} : revue systématique");
+                decision.confidence = 0.4;
+            }
             continue;
         }
         // `review_only` est prioritaire : une émission ne peut pas à la fois
@@ -2541,5 +2562,74 @@ mod tests {
         assert_eq!(apply.details["emission_prior_rule"], "review_only");
         assert_eq!(review.action, Action::Apply);
         assert_eq!(review.details["emission_prior_rule"], "review_banner_apply");
+    }
+
+    #[test]
+    fn triage_respects_review_only_marker() {
+        // Given: une revue de bandeau stable qui serait promue par le triage.
+        // When:  le prior `review_only` s'applique avant le triage.
+        // Then:  la décision reste en revue et le marqueur est conservé.
+        let mut review = decision(
+            Action::Review,
+            "bande basse sombre (104), texte persistant confirmé par OCR ; revue avec scale proposé",
+            json!({
+                "height": 104.0,
+                "scale_target": 200.0,
+                "center_y_std": 2.0,
+                "height_std": 3.0,
+                "ocr": {
+                    "text_persistence": 1.0,
+                    "dominant_ratio": 1.0,
+                    "score": 0.9,
+                },
+            }),
+        );
+        apply_emission_prior(
+            std::slice::from_mut(&mut review),
+            A2EmissionPrior {
+                review_only: true,
+                review_banner_apply: false,
+            },
+            Some("Les Marseillais"),
+        );
+        triage_reviews(std::slice::from_mut(&mut review), 1080, 1920.0, 1.05);
+        assert_eq!(review.action, Action::Review);
+        assert_eq!(review.details["emission_prior_rule"], "review_only");
+        assert_eq!(review.details["emission_prior"], "Les Marseillais");
+    }
+
+    #[test]
+    fn prior_before_triage_keeps_banner_attribution() {
+        // Given: une revue de bandeau confirmée à 206,6 %.
+        // When:  le prior `review_banner_apply` s'applique avant le triage.
+        // Then:  la promotion est un apply et porte la règle du prior, pas
+        //        seulement le marqueur heuristique du triage.
+        let mut review = decision(
+            Action::Review,
+            "bande basse sombre (104), texte persistant confirmé par OCR ; revue avec scale proposé",
+            json!({
+                "height": 104.0,
+                "scale_target": 206.6,
+                "center_y_std": 2.0,
+                "height_std": 3.0,
+                "ocr": {
+                    "text_persistence": 1.0,
+                    "dominant_ratio": 1.0,
+                    "score": 0.9,
+                },
+            }),
+        );
+        apply_emission_prior(
+            std::slice::from_mut(&mut review),
+            A2EmissionPrior {
+                review_only: false,
+                review_banner_apply: true,
+            },
+            Some("Un Jour Un Doc"),
+        );
+        triage_reviews(std::slice::from_mut(&mut review), 1080, 1920.0, 1.05);
+        assert_eq!(review.action, Action::Apply);
+        assert_eq!(review.details["emission_prior_rule"], "review_banner_apply");
+        assert!(review.details.get("triage").is_none());
     }
 }

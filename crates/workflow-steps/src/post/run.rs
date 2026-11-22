@@ -696,31 +696,30 @@ fn run_post_project_inner(
         } else {
             None
         };
-        // Priors d'émission : le nom vient du registre de logos source, seule
-        // source de vérité disponible dans le projet (le manifeste STEP8 n'est
-        // pas accessible ici).
+        // Priors d'émission : le nom vient d'abord du registre de logos
+        // source, puis du stem, des logos demandés par la mission A7 et, en
+        // dernier recours, des PNG de `docs/`. Les deux dernières sources
+        // n'acceptent qu'une émission unique (fail-closed).
         let (emission_name, emission_prior) = if options.a2_emission_priors.is_empty() {
             (None, None)
         } else {
-            let name = video
-                .as_deref()
-                .and_then(|path| path.file_name())
-                .and_then(|name| name.to_str())
-                .and_then(
-                    |source_name| match SourceLogoCatalog::load(&options.a2_logo_catalog) {
-                        Ok(catalog) => catalog
-                            .resolve_source(source_name)
-                            .map(|emission| emission.name.clone()),
-                        Err(error) => {
-                            tracing::debug!(
-                                catalog = %options.a2_logo_catalog.display(),
-                                error = %error,
-                                "A2: priors d'émission ignorés, registre indisponible"
-                            );
-                            None
-                        }
-                    },
-                );
+            let name = match SourceLogoCatalog::load(&options.a2_logo_catalog) {
+                Ok(catalog) => resolve_emission_name(
+                    &catalog,
+                    video.as_deref(),
+                    &stem,
+                    &docs,
+                    mission_block.as_ref(),
+                ),
+                Err(error) => {
+                    tracing::debug!(
+                        catalog = %options.a2_logo_catalog.display(),
+                        error = %error,
+                        "A2: priors d'émission ignorés, registre indisponible"
+                    );
+                    None
+                }
+            };
             let prior = name.as_ref().and_then(|name| {
                 let key = filename_key(name);
                 options
@@ -1199,6 +1198,85 @@ fn project_folder(project: &Path) -> PathBuf {
             .unwrap_or_else(|| parent.to_path_buf())
     } else {
         parent.to_path_buf()
+    }
+}
+
+/// Résout l'émission A2 d'un projet pour les priors d'exploitation.
+///
+/// Ordre : nom de la vidéo source, stem du projet, logos demandés par la
+/// mission A7, puis PNG de `docs/`. Les logos de mission et les PNG de `docs/`
+/// ne sont acceptés que s'ils désignent une émission unique : un dossier qui
+/// contient plusieurs logos de programmes ne doit jamais être tranché au
+/// hasard. Le nom de fichier source et le stem restent prioritaires, car ils
+/// décrivent le média réellement traité.
+fn resolve_emission_name(
+    catalog: &SourceLogoCatalog,
+    video: Option<&Path>,
+    stem: &str,
+    docs: &Path,
+    mission: Option<&Value>,
+) -> Option<String> {
+    if let Some(source_name) = video
+        .and_then(|path| path.file_name())
+        .and_then(|name| name.to_str())
+    {
+        if let Some(emission) = catalog.resolve_source(source_name) {
+            return Some(emission.name.clone());
+        }
+    }
+    if let Some(emission) = catalog.resolve_source(stem) {
+        return Some(emission.name.clone());
+    }
+    if let Some(mission) = mission {
+        let mut names = Vec::new();
+        for key in ["requested", "added"] {
+            let Some(items) = mission.get(key).and_then(Value::as_array) else {
+                continue;
+            };
+            for item in items {
+                let logo = item
+                    .as_str()
+                    .or_else(|| item.get("name").and_then(Value::as_str));
+                if let Some(logo) = logo {
+                    if let Some(emission) = catalog.resolve_source(logo) {
+                        names.push(emission.name.clone());
+                    }
+                }
+            }
+        }
+        if let Some(name) = unique_emission(names) {
+            return Some(name);
+        }
+    }
+    let mut names = Vec::new();
+    if let Ok(entries) = std::fs::read_dir(docs) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path
+                .extension()
+                .and_then(|extension| extension.to_str())
+                .is_some_and(|extension| extension.eq_ignore_ascii_case("png"))
+            {
+                continue;
+            }
+            let Some(logo_name) = path.file_stem().and_then(|stem| stem.to_str()) else {
+                continue;
+            };
+            if let Some(emission) = catalog.resolve_source(logo_name) {
+                names.push(emission.name.clone());
+            }
+        }
+    }
+    unique_emission(names)
+}
+
+fn unique_emission(mut names: Vec<String>) -> Option<String> {
+    names.sort();
+    names.dedup();
+    if names.len() == 1 {
+        names.pop()
+    } else {
+        None
     }
 }
 
@@ -2547,5 +2625,115 @@ mod tests {
             .join("projets")
             .join("W9 - LPHDF - La découverte_9x16_assist.ecproj")
             .exists());
+    }
+
+    const EMISSION_CATALOG: &str = r#"
+schema = 1
+source_resolution = [1920, 1080]
+
+[zones]
+bottom_left = [61, 719, 497, 1061]
+top_left = [87, 48, 445, 112]
+
+[[emissions]]
+name = "Un Jour Un Doc"
+channel = "M6"
+position = "bottom_left"
+bbox = [0, 0, 100, 100]
+aliases = ["UJUD -", "Un Jour Un Doc"]
+sources = ["UJUD - PIZZA.mp4"]
+
+[[emissions]]
+name = "Les Marseillais"
+channel = "W9"
+position = "bottom_left"
+bbox = [0, 0, 100, 100]
+aliases = ["Marseillais"]
+sources = ["Les Marseillais s’envolent sur une bouée.mp4"]
+
+[[emissions]]
+name = "C'est la famille"
+channel = "M6"
+position = "bottom_left"
+bbox = [0, 0, 100, 100]
+aliases = ["C'est la famille"]
+sources = []
+"#;
+
+    #[test]
+    fn emission_resolution_prefers_source_then_stem_then_mission_then_docs() {
+        let catalog: SourceLogoCatalog = toml::from_str(EMISSION_CATALOG).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let docs = dir.path().join("docs");
+        std::fs::create_dir_all(&docs).unwrap();
+
+        // 1. Le nom de la vidéo source prime.
+        assert_eq!(
+            resolve_emission_name(
+                &catalog,
+                Some(Path::new("UJUD - COMMANDE SHEIN.mp4")),
+                "inconnu",
+                &docs,
+                None,
+            )
+            .as_deref(),
+            Some("Un Jour Un Doc")
+        );
+
+        // 2. Le stem prend le relais quand la source ne résout pas.
+        assert_eq!(
+            resolve_emission_name(
+                &catalog,
+                Some(Path::new("inconnu.mp4")),
+                "UJUD - BOULES",
+                &docs,
+                None,
+            )
+            .as_deref(),
+            Some("Un Jour Un Doc")
+        );
+
+        // 3. Les logos demandés par la mission A7 sont une source explicite.
+        let mission = json!({"requested": ["les marseillais.png"], "added": []});
+        assert_eq!(
+            resolve_emission_name(
+                &catalog,
+                Some(Path::new("inconnu.mp4")),
+                "inconnu",
+                &docs,
+                Some(&mission),
+            )
+            .as_deref(),
+            Some("Les Marseillais")
+        );
+
+        // 4. Un seul logo de programme connu dans docs/ suffit.
+        std::fs::write(docs.join("les marseillais.png"), b"").unwrap();
+        std::fs::write(docs.join("brice 3.png"), b"").unwrap();
+        std::fs::write(docs.join("m6+.png"), b"").unwrap();
+        assert_eq!(
+            resolve_emission_name(
+                &catalog,
+                Some(Path::new("inconnu.mp4")),
+                "inconnu",
+                &docs,
+                None,
+            )
+            .as_deref(),
+            Some("Les Marseillais")
+        );
+
+        // 5. Deux émissions connues : ambiguïté, aucun prior appliqué.
+        std::fs::write(docs.join("c'est la famille.png"), b"").unwrap();
+        assert_eq!(
+            resolve_emission_name(
+                &catalog,
+                Some(Path::new("inconnu.mp4")),
+                "inconnu",
+                &docs,
+                None,
+            ),
+            None
+        );
     }
 }

@@ -69,6 +69,28 @@ le compte brut.
 et **invalide** le garde-fou statique 900–1040 (qui aurait rétrogradé 61
 applies valides). Le prior `66 Minutes` est un gain séparé, sans perte.
 
+### Validation du détecteur natif Rust (Phase 0)
+
+Le détecteur exact `post::detect::native_letterbox` a été rejoué sur les deux
+cas extrêmes, avec `a1_native_ambiguous_guard = true` et sans
+`a1_refine_native` :
+
+| Projet | Applies avant | Applies après | Revues du garde-fou | Résultat |
+|---|---:|---:|---:|---|
+| `363 Camille / OCLC_DION_AFIDA_DION` | 34 | **0** | **34** | 32/32 faux applies rétrogradés |
+| `361 Camille / TEVA_Incroyable embouteillage` (2 projets) | 58 | **58** | **0** | 58/58 applies valides conservés |
+
+Le proxy Python rejetait 33 des 34 applies de 363 et laissait passer le
+segment 11, non apparié dans le benchmark. Le Rust en rejette **34/34** : il
+est donc plus conservateur d'un segment. Le segment 30 (apply valide, zoom
+humain 237,4 %) est rejeté par les deux implémentations ; le segment 11 est la
+seule divergence supplémentaire. Les 32 faux applies de scènes sombres sont
+tous éliminés, au prix de deux applies non faux rétrogradés sur 363.
+
+**Verdict Phase 0** : Go sur les seuils stricts (32/32 et 58/58), avec la
+réserve documentée du 34/34. Le détecteur natif est retenu comme plus strict
+que le proxy, jamais comme plus permissif.
+
 ## 3. A2 — triage des revues
 
 Deux variantes ont été testées :

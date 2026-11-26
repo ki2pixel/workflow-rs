@@ -2,6 +2,10 @@ import * as dom from './domElements.js';
 import { appState } from './state/AppState.js';
 import { DOMUpdateUtils } from './utils/DOMBatcher.js';
 
+// Référence de focus transitoire : un nœud DOM vivant ne doit jamais entrer
+// dans AppState, qui le clonerait ou le parcourrait à chaque mise à jour.
+let focusedElementBeforePopup = null;
+
 function handlePopupKeydown(event) {
     const popupOverlay = event.currentTarget;
     if (event.key === 'Escape') {
@@ -37,14 +41,14 @@ export function openPopupUI(popupOverlay) {
         currentFocused !== document.documentElement &&
         typeof currentFocused.focus === 'function' &&
         currentFocused.nodeType === Node.ELEMENT_NODE) {
-        appState.setState({ focusedElementBeforePopup: currentFocused }, 'popup_focus_store');
+        focusedElementBeforePopup = currentFocused;
         console.debug('[POPUP] Stored focusable element:', {
             tagName: currentFocused.tagName,
             id: currentFocused.id || 'no-id',
             className: currentFocused.className || 'no-class'
         });
     } else {
-        appState.setState({ focusedElementBeforePopup: null }, 'popup_focus_store');
+        focusedElementBeforePopup = null;
         console.debug('[POPUP] No valid focusable element to store');
     }
 
@@ -79,7 +83,7 @@ export function closePopupUI(popupOverlay) {
     popupOverlay.setAttribute('aria-hidden', 'true');
     popupOverlay.style.display = 'none';
     popupOverlay.removeEventListener('keydown', handlePopupKeydown);
-    const prevFocused = appState.getStateProperty('focusedElementBeforePopup');
+    const prevFocused = focusedElementBeforePopup;
 
     if (prevFocused && typeof prevFocused.focus === 'function') {
         try {
@@ -104,7 +108,7 @@ export function closePopupUI(popupOverlay) {
         console.debug('[POPUP] Previous focused element is not focusable:', elementInfo);
     }
 
-    appState.setState({ focusedElementBeforePopup: null }, 'popup_focus_clear');
+    focusedElementBeforePopup = null;
 }
 
 function resolveSequenceSummaryElements() {

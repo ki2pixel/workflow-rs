@@ -210,19 +210,37 @@ function initializeStateManagement() {
 
 function findStateChanges(oldState, newState) {
     const changes = {};
+    const visited = new WeakMap();
+    const MAX_DEPTH = 12;
 
-    function compareObjects(old, current, path = '') {
-        for (const key in current) {
+    function isPlainObject(value) {
+        if (value === null || typeof value !== 'object') return false;
+        const prototype = Object.getPrototypeOf(value);
+        return prototype === Object.prototype || prototype === null;
+    }
+
+    function compareObjects(oldObj, currentObj, path = '', depth = 0) {
+        if (depth > MAX_DEPTH) return;
+        if (!isPlainObject(oldObj) || !isPlainObject(currentObj)) return;
+
+        // Un objet simple peut être cyclique : ne le parcourir qu'une fois par
+        // paire (ancienne, nouvelle) pour garantir la terminaison.
+        if (visited.has(currentObj) && visited.get(currentObj) === oldObj) return;
+        visited.set(currentObj, oldObj);
+
+        for (const key of Object.keys(currentObj)) {
             const currentPath = path ? `${path}.${key}` : key;
+            const oldValue = Object.hasOwn(oldObj, key) ? oldObj[key] : undefined;
+            const currentValue = currentObj[key];
 
-            if (typeof current[key] === 'object' && current[key] !== null && !Array.isArray(current[key])) {
-                if (typeof old[key] === 'object' && old[key] !== null) {
-                    compareObjects(old[key], current[key], currentPath);
-                } else {
-                    changes[currentPath] = { from: old[key], to: current[key] };
+            if (oldValue instanceof Date && currentValue instanceof Date) {
+                if (oldValue.getTime() !== currentValue.getTime()) {
+                    changes[currentPath] = { from: oldValue, to: currentValue };
                 }
-            } else if (old[key] !== current[key]) {
-                changes[currentPath] = { from: old[key], to: current[key] };
+            } else if (isPlainObject(oldValue) && isPlainObject(currentValue)) {
+                compareObjects(oldValue, currentValue, currentPath, depth + 1);
+            } else if (!Object.is(oldValue, currentValue)) {
+                changes[currentPath] = { from: oldValue, to: currentValue };
             }
         }
     }

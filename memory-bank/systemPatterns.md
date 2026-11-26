@@ -189,12 +189,20 @@ comportement legacy sont dans `parity/DRIFT.md`.
   `_areValuesEqual` au lieu de `!==`, donc `csvDownloads` et les autres objets
   ou tableaux ne sont plus notifiés par les ticks `processInfo`.
   `getStateProperty()` retourne un clone profond ; `_deepClone()` préserve la
-  référence des objets hôtes non clonables (nœud DOM de
-  `focusedElementBeforePopup`) et `_mergeDeep()` les traite comme des feuilles
-  tout en clonant les tableaux. `reset()` remplace l'état complet (11 clés
-  `ui`, `processInfo`/`stepTimers`/`pollingIntervals` vidés) et `ui.theme` vaut
-  `'dark-pro'` au constructeur comme après reset, en alignement avec
-  `themes.css`. Le legacy Python conserve l'ancien comportement.
+  référence des objets hôtes non clonables et `_mergeDeep()` les traite comme
+  des feuilles tout en clonant les tableaux. `reset()` remplace l'état complet
+  (11 clés `ui`, `processInfo`/`stepTimers`/`pollingIntervals` vidés) et
+  `ui.theme` vaut `'dark-pro'` au constructeur comme après reset, en alignement
+  avec `themes.css`. Le legacy Python conserve l'ancien comportement.
+- Écart assumé de focus transitoire (D-084) : dans la copie Rust,
+  `popupManager.js` garde l'élément déclencheur dans une variable de module,
+  jamais dans `AppState`. Un nœud DOM vivant ne doit pas entrer dans l'état :
+  son graphe est cyclique et ses accesseurs coûteux. `findStateChanges()`
+  (`main.js`, diagnostic localhost) ne parcourt en outre que les objets simples,
+  avec `Object.keys()` et une garde de visites par paire ; tableaux et objets
+  hôtes sont comparés comme des feuilles. La restauration du focus et le focus
+  trap sont inchangés. Le legacy Python conserve la référence DOM dans
+  `AppState` et le parcours récursif non borné.
 - Écart assumé de syntaxe CSS (D-077, AUD-FE-08) : les variables `*-rgb` de
   `variables.css` sont écrites en composantes séparées par des espaces
   (`--accent-primary-rgb: 121 134 203;`). Les `box-shadow` qui les composent

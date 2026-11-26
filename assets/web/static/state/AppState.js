@@ -41,7 +41,6 @@ class AppState {
             
             activeStepKeyForLogsPanel: null,
             isAnySequenceRunning: false,
-            focusedElementBeforePopup: null,
             ui: {
                 compactMode: false,
                 autoOpenLogOverlay: false,
@@ -196,7 +195,6 @@ class AppState {
             pollingIntervals: {},
             activeStepKeyForLogsPanel: null,
             isAnySequenceRunning: false,
-            focusedElementBeforePopup: null,
             ui: {
                 compactMode: false,
                 autoOpenLogOverlay: false,
@@ -276,7 +274,7 @@ class AppState {
         }
 
         // Objets hôtes non clonables (nœud DOM, Map, Set…) : conserver la
-        // référence. focus() doit rester appelable sur l'élément mémorisé.
+        // référence plutôt que de tenter un clone partiel.
         if (!Array.isArray(obj) && !this._isPlainObject(obj)) {
             return obj;
         }

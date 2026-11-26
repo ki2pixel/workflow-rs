@@ -22,3 +22,7 @@ les fichiers puis relancer les tests de rendu du crate `workflow-server`.
   éviter un ancien module dans le cache WebKit.
 - L'auto-ouverture de l'overlay de logs est désactivée par défaut
   (`ui.autoOpenLogOverlay = false`), contrairement au legacy.
+- Le focus du popup est mémorisé dans `popupManager.js`, hors d'`AppState`
+  (D-084). Un nœud DOM vivant ne doit pas entrer dans l'état, car son graphe
+  cyclique bloque le diff de diagnostic `findStateChanges()` ; celui-ci ne
+  parcourt désormais que les objets simples.

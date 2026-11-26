@@ -4,7 +4,7 @@ Ce document enregistre les décisions architecturales et techniques durables de
 workflow-rs. Les écarts de comportement legacy sont détaillés dans
 `parity/DRIFT.md`.
 
-> **Politique de conservation** : les décisions actives D-041 → D-083 restent
+> **Politique de conservation** : les décisions actives D-041 → D-084 restent
 > en texte intégral. L'historique de bootstrap, les audits d'octobre 2026, les
 > décisions fondatrices D-028 → D-040 et les brouillons D-058 sont conservés
 > dans
@@ -17,13 +17,41 @@ workflow-rs. Les écarts de comportement legacy sont détaillés dans
 
 | Bloc | Décisions | Emplacement |
 | --- | --- | --- |
-| Journal actif récent | D-083 → D-060 | ci-dessous |
+| Journal actif récent | D-084 → D-060 | ci-dessous |
 | Journal actif consolidé | D-058 → D-041 | ci-dessous |
 | Numéro réservé | D-059 (option C A1, non ouverte) | voir D-058 |
 | Fondations, QA et bypass | D-040 → D-028 | [archive](file:///home/kidpixel/workflow-rs/memory-bank/archives/decisionLog-archive-2026-10.md) |
 | Écarts legacy | D-027 → D-001 | tableau ci-dessous ; détail `parity/DRIFT.md` |
 | Bootstrap, migration et audits | 2026-10-22 → 2026-10-24 | archive |
 | Brouillons D-058 | calibration v2, proposition | archive |
+
+## 2026-11-26 — D-084 : focus transitoire hors AppState et diff d'état borné
+
+- **Contexte** : l'ouverture d'un panneau de logs pendant une STEP gelait le
+  navigateur. `openPopupUI()` mémorisait `document.activeElement` dans
+  `AppState.focusedElementBeforePopup` ; `_deepClone()` conservant les objets
+  hôtes, le diagnostic localhost `findStateChanges()` parcourait le graphe DOM
+  cyclique à chaque tick de polling jusqu'au `RangeError` et à des tâches
+  principales de plusieurs secondes.
+- **Décision** :
+  1. `popupManager.js` garde le déclencheur dans une variable de module
+     (`focusedElementBeforePopup`) et la vide à la fermeture après restauration
+     du focus. Le champ et les helpers `state.js` sont retirés d'`AppState`.
+  2. `findStateChanges()` ne compare que des objets simples, utilise
+     `Object.keys()` et une `WeakMap` de paires visitées, avec une profondeur
+     maximale de 12. Tableaux et objets hôtes restent des feuilles comparées
+     par identité, et les `Date` par horodatage.
+  3. Le focus trap, `aria-hidden`, `Escape` et la restauration du focus sont
+     inchangés. Le legacy Python n'est pas modifié et conserve son parcours
+     récursif.
+- **Validation** : `node --check` sur les quatre modules ; harnais Node
+  temporaire (diff imbriqué inchangé, objets simples cycliques, objet hôte
+  cyclique, profondeur bornée, 20 ticks de polling avec overlay ouvert sans
+  écriture de focus dans `AppState`, restauration du focus) ; tests de rendu
+  Minijinja du crate `workflow-server`.
+- **Références** : `assets/web/static/popupManager.js`,
+  `assets/web/static/main.js`, `assets/web/static/state/AppState.js`,
+  `assets/web/static/state.js`, `assets/web/README.md`.
 
 ## 2026-11-22 — D-083 : activation en production des garde-fous post-STEP8 Corpus 4
 

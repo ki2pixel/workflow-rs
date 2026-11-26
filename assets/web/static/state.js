@@ -55,13 +55,6 @@ export function getIsAnySequenceRunning() {
     return appState.getStateProperty('isAnySequenceRunning') || false;
 }
 
-export function setFocusedElementBeforePopup(element) {
-    appState.setState({ focusedElementBeforePopup: element }, 'setFocusedElementBeforePopup');
-}
-export function getFocusedElementBeforePopup() {
-    return appState.getStateProperty('focusedElementBeforePopup') || null;
-}
-
 export function setAutoOpenLogOverlay(enabled) {
     const currentUI = appState.getStateProperty('ui') || {};
     appState.setState({ ui: { ...currentUI, autoOpenLogOverlay: !!enabled } }, 'setAutoOpenLogOverlay');

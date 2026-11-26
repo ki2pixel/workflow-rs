@@ -2,9 +2,24 @@
 
 ## Tâche en cours
 
-**Déploiement des garde-fous Corpus 4 terminé (D-083, 2026-11-22).** Les cinq drapeaux sont activés dans `config/config.toml` : `a7_global_fallback`, `a1_native_ambiguous_guard`, `a1_66m_prior`, `a2_review_triage` et les priors A2 `"Un Jour Un Doc"` (`review_banner_apply`) / `"Les Marseillais"` (`review_only`). La base `runtime/email_missions.sqlite3` a été réalimentée à 104 missions (proxy complet, lot 115 inclus). Canaries production : A7 4/4 (278/327/379/116), A1 34/34 sur `363`, 58/58 sur `361`, 3/3 sur `101`, A2 UJUD 2 applies `review_banner_apply` et 280 `review_only` avec triage neutralisé ; 279 *C'est la famille* préservé. Rollback : remettre les cinq drapeaux à `false` et vider `a2_emission_priors`.
+**Correctif du gel de l'overlay de logs pendant une STEP (D-084, 2026-11-26).** La référence de focus est sortie d'`AppState` vers `popupManager.js`, et le diff de diagnostic de `main.js` est borné aux objets simples avec garde de cycles. Les contrôles statiques, le harnais Node et les tests de rendu Minijinja sont verts ; seule la validation visuelle navigateur (ouverture de l'overlay pendant une STEP) reste à faire.
 
 ## Dernière session
+
+- [2026-11-26] **Correctif du gel de l'overlay de logs (D-084)** :
+  - `popupManager.js` : le déclencheur de popup est mémorisé dans une variable
+    de module, plus dans `AppState` ; la restauration du focus et le focus trap
+    sont inchangés ;
+  - `state/AppState.js` et `state.js` : retrait du champ
+    `focusedElementBeforePopup` et des helpers associés ;
+  - `main.js` : `findStateChanges()` ne parcourt que les objets simples, avec
+    `Object.keys()` et une garde de paires visitées ; tableaux et objets hôtes
+    sont des feuilles ;
+  - validation : `node --check` sur les quatre modules, harnais Node temporaire
+    (diff imbriqué, cycles simples, objet hôte cyclique, profondeur, 20 ticks de
+    polling avec overlay ouvert, restauration du focus), tests de rendu
+    Minijinja ;
+  - documentation : `assets/web/README.md`, `systemPatterns.md`, D-084.
 
 - [2026-11-22] **Activation production des garde-fous (D-083)** :
   - `config/config.toml` : `a7_global_fallback = true`,

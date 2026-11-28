@@ -1,6 +1,6 @@
 /**
- * CSV Workflow Prompt
- * Engaging popup that prompts users to process completed CSV downloads
+ * CSV Workflow Prompt (Vuexy Bootstrap 5 Modal)
+ * Prompts users to launch the complete pipeline after a CSV/Dropbox download completes.
  */
 
 import { openPopupUI, closePopupUI } from './popupManager.js';
@@ -11,13 +11,11 @@ import { defaultSequenceableStepsKeys } from './constants.js';
 import { showNotification } from './utils.js';
 import { DOMUpdateUtils } from './utils/DOMBatcher.js';
 
-// Global variables to track popup state and prevent duplicates
 let currentCSVPopup = null;
-const shownPopups = new Set(); // Track downloads that have already shown popups
-const POPUP_COOLDOWN_MS = 5000; // 5 second cooldown between popups
+const shownPopups = new Set();
+const POPUP_COOLDOWN_MS = 5000;
 let lastPopupTime = 0;
 
-// Helper: detect Dropbox hostnames
 function isDropboxUrl(rawUrl) {
     try {
         const u = new URL(String(rawUrl || '').trim());
@@ -28,7 +26,6 @@ function isDropboxUrl(rawUrl) {
     }
 }
 
-// Helper: detect Dropbox proxy URLs (R2/Worker) like https://<host>.workers.dev/dropbox/<...>/file
 function isDropboxProxyUrl(rawUrl) {
     try {
         const u = new URL(String(rawUrl || '').trim());
@@ -52,109 +49,96 @@ function isDropboxLikeDownload(download) {
     }
 }
 
-/**
- * Show the CSV workflow prompt popup
- * @param {Object} download - Completed download object
- */
 export function showCSVWorkflowPrompt(download) {
-    console.log('[CSV_WORKFLOW_PROMPT] Showing workflow prompt for:', download.filename);
-
     if (!isDropboxLikeDownload(download)) {
-        console.log('[CSV_WORKFLOW_PROMPT] Ignoring non-Dropbox download:', download && download.id);
         return;
     }
 
-    // Rate limiting: Check if we've already shown a popup for this download
     if (shownPopups.has(download.id)) {
-        console.log('[CSV_WORKFLOW_PROMPT] Popup already shown for download:', download.id);
         return;
     }
 
-    // Rate limiting: Check cooldown period
     const now = Date.now();
     if (now - lastPopupTime < POPUP_COOLDOWN_MS) {
-        console.log('[CSV_WORKFLOW_PROMPT] Popup cooldown active, skipping:', download.id);
         return;
     }
 
-    // Close any existing popup first
     if (currentCSVPopup) {
-        console.log('[CSV_WORKFLOW_PROMPT] Closing existing popup before showing new one');
         closeCSVWorkflowPrompt();
     }
 
-    // Mark this download as having shown a popup
     shownPopups.add(download.id);
     lastPopupTime = now;
 
-    // Create the popup overlay
     currentCSVPopup = createPopupOverlay(download);
+    const popupRef = currentCSVPopup;
+    popupRef.addEventListener('popupClosed', () => {
+        if (currentCSVPopup === popupRef) {
+            currentCSVPopup = null;
+        }
+        const ModalClass = globalThis.bootstrap && typeof globalThis.bootstrap.Modal === 'function'
+            ? globalThis.bootstrap.Modal
+            : null;
+        if (ModalClass) {
+            ModalClass.getInstance(popupRef)?.dispose();
+        }
+        if (popupRef.isConnected) {
+            popupRef.remove();
+        }
+    }, { once: true });
 
-    // Add to document body
-    document.body.appendChild(currentCSVPopup);
-
-    // Show the popup
-    openPopupUI(currentCSVPopup);
-
-    // Add event listeners
+    document.body.appendChild(popupRef);
+    openPopupUI(popupRef);
     setupPromptEventListeners(download);
-
-    // Play notification sound
     soundEvents.workflowCompletion();
 }
 
-/**
- * Create the popup overlay element
- * @param {Object} download - Completed download object
- * @returns {HTMLElement} Popup overlay element
- */
 function createPopupOverlay(download) {
     const overlay = document.createElement('div');
-    overlay.className = 'popup-overlay csv-workflow-prompt';
-    overlay.style.display = 'none';
+    overlay.className = 'modal fade popup-overlay csv-workflow-prompt';
     overlay.setAttribute('role', 'dialog');
     overlay.setAttribute('aria-modal', 'true');
+    overlay.setAttribute('tabindex', '-1');
+
+    const dialog = document.createElement('div');
+    dialog.className = 'modal-dialog modal-dialog-centered modal-lg';
 
     const popupContent = document.createElement('div');
-    popupContent.className = 'popup-content';
+    popupContent.className = 'modal-content popup-content';
 
-    // Add close button
-    const closeButton = document.createElement('button');
-    closeButton.className = 'popup-close-button';
-    closeButton.innerHTML = '×';
-    closeButton.setAttribute('aria-label', 'Fermer');
-    closeButton.onclick = () => closeCSVWorkflowPrompt();
+    const header = document.createElement('div');
+    header.className = 'modal-header';
 
-    // Add title (conditional for FromSmash)
-    const title = document.createElement('h2');
-    title.className = 'popup-title';
+    const title = document.createElement('h3');
+    title.className = 'modal-title h5 mb-0 popup-title';
     const titleId = `csv-workflow-prompt-title-${Date.now()}`;
     title.id = titleId;
     overlay.setAttribute('aria-labelledby', titleId);
-    const urlStr = (download && (download.original_url || download.url)) || '';
-    const isFromSmash = (download && (download.url_type === 'fromsmash' || urlStr.toLowerCase().includes('fromsmash.com')));
-    const isSwissTransfer = (download && (download.url_type === 'swisstransfer' || urlStr.toLowerCase().includes('swisstransfer.com')));
-    const isDropbox = isDropboxLikeDownload(download);
-    title.textContent = (!isDropbox) ? '🚀 Nouveau lien disponible !' : '🎉 Téléchargement Terminé !';
 
-    // Add main content
+    const isDropbox = isDropboxLikeDownload(download);
+    title.textContent = !isDropbox ? 'Nouveau lien disponible' : 'Téléchargement terminé';
+
+    const closeButton = document.createElement('button');
+    closeButton.type = 'button';
+    closeButton.className = 'btn-close popup-close-button';
+    closeButton.setAttribute('aria-label', 'Fermer');
+    closeButton.addEventListener('click', () => closeCSVWorkflowPrompt());
+
+    header.appendChild(title);
+    header.appendChild(closeButton);
+
     const contentDiv = document.createElement('div');
+    contentDiv.className = 'modal-body';
     contentDiv.innerHTML = createWorkflowPromptContent(download);
 
-    // Assemble popup
-    popupContent.appendChild(closeButton);
-    popupContent.appendChild(title);
+    popupContent.appendChild(header);
     popupContent.appendChild(contentDiv);
-    overlay.appendChild(popupContent);
+    dialog.appendChild(popupContent);
+    overlay.appendChild(dialog);
 
     return overlay;
 }
 
-/**
- * Create the HTML content for the workflow prompt
- * @param {Object} download - Completed download object
- * @returns {string} HTML content
- */
 function createWorkflowPromptContent(download) {
     const filename = download.filename || 'Fichier téléchargé';
     const downloadTime = DOMUpdateUtils.escapeHtml(download.display_timestamp || 'maintenant');
@@ -167,127 +151,91 @@ function createWorkflowPromptContent(download) {
         || isDropboxUrl(urlStr)
         || isDropboxProxyUrl(urlStr)
     );
-    
+
     if (!isDropbox) {
         const safeUrl = sanitizeExternalUrl(download.original_url || download.url || '');
         const providerLabel = isFromSmash ? 'FromSmash' : (isSwissTransfer ? 'SwissTransfer' : (isDropboxByTypeOrUrl ? 'Dropbox' : 'Lien Externe'));
         const hiddenId = isFromSmash ? 'csv-fromsmash-hidden-link' : (isSwissTransfer ? 'csv-swisstransfer-hidden-link' : 'csv-external-hidden-link');
         const openBtnId = isFromSmash ? 'csv-open-fromsmash-btn' : (isSwissTransfer ? 'csv-open-swisstransfer-btn' : 'csv-open-external-btn');
         const mainMsg = isFromSmash
-            ? '🚀 Un nouveau lien FromSmash est disponible. Cliquez sur « Ouvrir et télécharger » pour l’ouvrir dans un nouvel onglet et démarrer le téléchargement.'
+            ? 'Un nouveau lien FromSmash est disponible. Ouvrez-le dans un nouvel onglet pour démarrer le téléchargement.'
             : (isSwissTransfer
-                ? '🚀 Un nouveau lien SwissTransfer est disponible. Cliquez sur « Ouvrir et télécharger » pour l’ouvrir dans un nouvel onglet et démarrer le téléchargement.'
+                ? 'Un nouveau lien SwissTransfer est disponible. Ouvrez-le dans un nouvel onglet pour démarrer le téléchargement.'
                 : (isDropboxByTypeOrUrl
-                    ? '🚀 Un nouveau lien Dropbox est disponible. Cliquez sur « Ouvrir et télécharger » pour l’ouvrir dans un nouvel onglet et démarrer le téléchargement.'
-                    : '🚀 Un nouveau lien externe est disponible. Cliquez sur « Ouvrir manuellement » pour l’ouvrir dans un nouvel onglet.'));
+                    ? 'Un nouveau lien Dropbox est disponible. Ouvrez-le dans un nouvel onglet pour démarrer le téléchargement.'
+                    : 'Un nouveau lien externe est disponible. Cliquez sur « Ouvrir manuellement ».'));
         return `
-        <div class="csv-workflow-prompt-content">
-            <div class="prompt-header">
-                <div class="download-icon">🔗</div>
-                <div class="download-info">
-                    <h3 class="download-title">${DOMUpdateUtils.escapeHtml(filename)}</h3>
-                    <p class="download-subtitle">Reçu à ${downloadTime}</p>
+        <div class="csv-workflow-prompt-content d-flex flex-column gap-4">
+            <div class="d-flex align-items-center gap-3 p-3 rounded border bg-body-tertiary">
+                <span class="avatar avatar-md"><span class="avatar-initial rounded bg-label-info"><i class="icon-base ti tabler-link icon-20px"></i></span></span>
+                <div class="min-w-0 flex-grow-1">
+                    <h4 class="h6 mb-1 text-truncate">${DOMUpdateUtils.escapeHtml(filename)}</h4>
+                    <small class="text-body-secondary">Reçu à ${downloadTime}</small>
                 </div>
             </div>
-            
-            <div class="prompt-message">
-                <p class="main-message">${mainMsg}</p>
-                ${!safeUrl ? '<p class="warning">⚠️ Domaine non autorisé. L’ouverture automatique est bloquée pour des raisons de sécurité.</p>' : ''}
+            <div>
+                <p class="mb-2">${mainMsg}</p>
+                ${!safeUrl ? '<div class="alert alert-warning mb-0 small">Domaine non autorisé. Ouverture automatique bloquée.</div>' : ''}
             </div>
-            
-            <div class="prompt-actions">
-                <button id="${openBtnId}" class="btn-primary" ${!safeUrl ? 'disabled' : ''}>
-                    <span class="btn-icon">🌐</span>
-                    <span class="btn-text">${isFromSmash || isSwissTransfer || isDropboxByTypeOrUrl ? 'Ouvrir et télécharger' : 'Ouvrir manuellement'}</span>
-                </button>
-                <button id="csv-workflow-dismiss-btn" class="btn-secondary workflow-dismiss-btn">
-                    <span class="btn-icon">⏭️</span>
-                    <span class="btn-text">Plus tard</span>
+            <div class="d-flex flex-wrap justify-content-end gap-2">
+                <button type="button" id="csv-workflow-dismiss-btn" class="btn btn-label-secondary workflow-dismiss-btn">Plus tard</button>
+                <button type="button" id="${openBtnId}" class="btn btn-primary d-inline-flex align-items-center gap-2" ${!safeUrl ? 'disabled' : ''}>
+                    <i class="icon-base ti tabler-external-link icon-18px"></i>
+                    <span>${isFromSmash || isSwissTransfer || isDropboxByTypeOrUrl ? 'Ouvrir et télécharger' : 'Ouvrir manuellement'}</span>
                 </button>
             </div>
-            
-            <div class="prompt-footer">
-                <p class="footer-note">
-                    💡 Aucun traitement automatique ne sera lancé pour ce lien (${providerLabel}). Revenez lancer le workflow une fois le fichier téléchargé et disponible localement.
-                </p>
-            </div>
-            
+            <small class="text-body-secondary">Aucun traitement automatique ne sera lancé pour ce lien (${providerLabel}).</small>
             <a id="${hiddenId}" href="${safeUrl || '#'}" target="_blank" rel="noopener noreferrer" style="display:none;">open</a>
-        </div>
-        `;
+        </div>`;
     }
-    
+
     return `
-        <div class="csv-workflow-prompt-content">
-            <div class="prompt-header">
-                <div class="download-icon">📥</div>
-                <div class="download-info">
-                    <h3 class="download-title">${DOMUpdateUtils.escapeHtml(filename)}</h3>
-                    <p class="download-subtitle">Téléchargé à ${downloadTime}</p>
+        <div class="csv-workflow-prompt-content d-flex flex-column gap-4">
+            <div class="d-flex align-items-center gap-3 p-3 rounded border bg-body-tertiary">
+                <span class="avatar avatar-md"><span class="avatar-initial rounded bg-label-success"><i class="icon-base ti tabler-download icon-20px"></i></span></span>
+                <div class="min-w-0 flex-grow-1">
+                    <h4 class="h6 mb-1 text-truncate">${DOMUpdateUtils.escapeHtml(filename)}</h4>
+                    <small class="text-body-secondary">Téléchargé à ${downloadTime}</small>
                 </div>
             </div>
-            
-            <div class="prompt-message">
-                <p class="main-message">
-                    🚀 Votre fichier est prêt ! Voulez-vous lancer le workflow complet 
-                    pour traiter automatiquement ce contenu ?
-                </p>
-                <div class="workflow-preview">
+            <div>
+                <p class="mb-3">Votre fichier est prêt. Voulez-vous lancer le workflow complet (étapes 1 à 8) ?</p>
+                <div class="p-3 rounded border">
                     <div class="workflow-steps">
-                        <span class="step-badge">1️⃣ Extraction</span>
+                        <span class="badge bg-label-primary">1. Extraction</span>
                         <span class="step-arrow">→</span>
-                        <span class="step-badge">2️⃣ Transitions</span>
+                        <span class="badge bg-label-primary">2. Transitions</span>
                         <span class="step-arrow">→</span>
-                        <span class="step-badge">3️⃣ Audio</span>
+                        <span class="badge bg-label-primary">3. Audio</span>
                         <span class="step-arrow">→</span>
-                        <span class="step-badge">4️⃣ Tracking</span>
+                        <span class="badge bg-label-primary">4. Tracking</span>
                         <span class="step-arrow">→</span>
-                        <span class="step-badge">5️⃣ Réduction JSON</span>
+                        <span class="badge bg-label-primary">5. JSON</span>
                         <span class="step-arrow">→</span>
-                        <span class="step-badge">6️⃣ Pré-traitement AE</span>
+                        <span class="badge bg-label-primary">6. Pré-AE</span>
                         <span class="step-arrow">→</span>
-                        <span class="step-badge">7️⃣ Finalisation</span>
+                        <span class="badge bg-label-primary">7. Finalisation</span>
                         <span class="step-arrow">→</span>
-                        <span class="step-badge">8️⃣ Media Solution</span>
+                        <span class="badge bg-label-primary">8. Media Solution</span>
                     </div>
                 </div>
             </div>
-            
-            <div class="prompt-actions">
-                <button id="csv-workflow-launch-btn" class="btn-primary workflow-launch-btn">
-                    <span class="btn-icon">✨</span>
-                    <span class="btn-text">Oui, Lancer le Workflow !</span>
-                </button>
-                <button id="csv-workflow-dismiss-btn" class="btn-secondary workflow-dismiss-btn">
-                    <span class="btn-icon">⏭️</span>
-                    <span class="btn-text">Plus tard</span>
+            <div class="d-flex flex-wrap justify-content-end gap-2">
+                <button type="button" id="csv-workflow-dismiss-btn" class="btn btn-label-secondary workflow-dismiss-btn">Plus tard</button>
+                <button type="button" id="csv-workflow-launch-btn" class="btn btn-primary workflow-launch-btn d-inline-flex align-items-center gap-2">
+                    <i class="icon-base ti tabler-sparkles icon-18px"></i>
+                    <span>Lancer le Workflow Complet</span>
                 </button>
             </div>
-            
-            <div class="prompt-footer">
-                <p class="footer-note">
-                    💡 Le workflow traitera automatiquement votre fichier selon la séquence complète (étapes 1-8)
-                </p>
-            </div>
-        </div>
-    `;
+        </div>`;
 }
 
-/**
- * Close the CSV workflow prompt popup
- */
 function closeCSVWorkflowPrompt() {
     if (currentCSVPopup) {
         closePopupUI(currentCSVPopup);
-        document.body.removeChild(currentCSVPopup);
-        currentCSVPopup = null;
     }
 }
 
-/**
- * Setup event listeners for the prompt buttons
- * @param {Object} download - Download object
- */
 function setupPromptEventListeners(download) {
     const urlStr = (download && (download.original_url || download.url || ''));
     const isFromSmash = (download && (download.url_type === 'fromsmash' || urlStr.toLowerCase().includes('fromsmash.com')));
@@ -313,10 +261,6 @@ function setupPromptEventListeners(download) {
     }
 }
 
-/**
- * Open FromSmash link in a new tab with basic URL sanitization
- * @param {Object} download
- */
 function openExternalLink(download, { isFromSmash = false, isSwissTransfer = false } = {}) {
     try {
         const rawUrl = (download && (download.original_url || download.url)) || '';
@@ -326,10 +270,8 @@ function openExternalLink(download, { isFromSmash = false, isSwissTransfer = fal
             return;
         }
 
-        // Close the popup first
         closeCSVWorkflowPrompt();
 
-        // Attempt to open via hidden anchor to respect browser policies
         const hiddenId = isFromSmash ? 'csv-fromsmash-hidden-link' : (isSwissTransfer ? 'csv-swisstransfer-hidden-link' : 'csv-external-hidden-link');
         const hiddenA = document.getElementById(hiddenId);
         if (hiddenA && hiddenA.href) {
@@ -348,52 +290,12 @@ function openExternalLink(download, { isFromSmash = false, isSwissTransfer = fal
     }
 }
 
-/**
- * Open SwissTransfer link in a new tab with basic URL sanitization
- * @param {Object} download
- */
-function openSwissTransferLink(download) {
-    try {
-        const rawUrl = (download && (download.original_url || download.url)) || '';
-        const safeUrl = sanitizeExternalUrl(rawUrl);
-        if (!safeUrl) {
-            showNotification("Lien invalide ou non supporté.", 'error');
-            return;
-        }
-
-        // Close the popup first
-        closeCSVWorkflowPrompt();
-
-        // Attempt to open via hidden anchor to respect browser policies
-        const hiddenA = document.getElementById('csv-swisstransfer-hidden-link');
-        if (hiddenA && hiddenA.href) {
-            hiddenA.click();
-        } else {
-            globalThis.open(safeUrl, '_blank', 'noopener,noreferrer');
-        }
-
-        showNotification("Ouverture du lien SwissTransfer dans un nouvel onglet...", 'success');
-        soundEvents.workflowStart();
-    } catch (e) {
-        console.error('[CSV_WORKFLOW_PROMPT] Failed to open SwissTransfer link:', e);
-        showNotification("Impossible d'ouvrir le lien.", 'error');
-        soundEvents.errorEvent();
-    }
-}
-
-/**
- * Sanitize external URL (very basic allowlist)
- * @param {string} url
- * @returns {string|null}
- */
 function sanitizeExternalUrl(url) {
     if (typeof url !== 'string') return null;
     const trimmed = url.trim();
     if (!trimmed) return null;
     try {
         const u = new URL(trimmed);
-        const hostname = (u.hostname || '').toLowerCase();
-        // Allow any valid HTTP(S) URL. Non-Dropbox links are opened manually in a new tab.
         if (!['http:', 'https:'].includes(u.protocol)) {
             return null;
         }
@@ -403,33 +305,16 @@ function sanitizeExternalUrl(url) {
     }
 }
 
-/**
- * Handle workflow launch button click
- * @param {Object} download - Download object
- */
 async function handleWorkflowLaunch(download) {
-    console.log('[CSV_WORKFLOW_PROMPT] User chose to launch workflow for:', download.filename);
-    
     try {
-        // Close the popup first
         closeCSVWorkflowPrompt();
-        
-        // Check if a sequence is already running
         if (appState.getStateProperty('isAnySequenceRunning')) {
             showNotification("Une séquence est déjà en cours. Veuillez attendre qu'elle se termine.", 'warning');
             return;
         }
-        
-        // Play workflow start sound
         soundEvents.workflowStart();
-        
-        // Show success notification
-        showNotification(`🚀 Lancement du workflow pour "${download.filename}"`, 'success');
-        
-        // Launch the complete workflow sequence
+        showNotification(`Lancement du workflow pour "${download.filename}"`, 'success');
         await runStepSequence(defaultSequenceableStepsKeys, "Séquence CSV Auto");
-        
-        // Update app state to track the auto-launch
         appState.setState({
             lastCSVAutoLaunch: {
                 downloadId: download.id,
@@ -438,7 +323,6 @@ async function handleWorkflowLaunch(download) {
                 sequenceType: 'CSV Auto'
             }
         }, 'csv_workflow_auto_launched');
-        
     } catch (error) {
         console.error('[CSV_WORKFLOW_PROMPT] Error launching workflow:', error);
         showNotification("Erreur lors du lancement du workflow. Veuillez réessayer.", 'error');
@@ -446,20 +330,9 @@ async function handleWorkflowLaunch(download) {
     }
 }
 
-/**
- * Handle workflow dismiss button click
- * @param {Object} download - Download object
- */
 function handleWorkflowDismiss(download) {
-    console.log('[CSV_WORKFLOW_PROMPT] User dismissed workflow prompt for:', download.filename);
-    
-    // Close the popup
     closeCSVWorkflowPrompt();
-    
-    // Show a gentle notification
     showNotification("Workflow reporté. Vous pouvez le lancer manuellement quand vous le souhaitez.", 'info');
-    
-    // Update app state to track the dismissal
     appState.setState({
         lastCSVPromptDismissal: {
             downloadId: download.id,
@@ -468,5 +341,3 @@ function handleWorkflowDismiss(download) {
         }
     }, 'csv_workflow_prompt_dismissed');
 }
-
-// Using DOMUpdateUtils.escapeHtml from DOMBatcher for XSS safety (project standard)

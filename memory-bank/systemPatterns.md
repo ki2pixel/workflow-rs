@@ -151,8 +151,15 @@ comportement legacy sont dans `parity/DRIFT.md`.
 
 ## 14. Frontend
 
-- `assets/web` est une copie du legacy ; ne pas diverger sans décision
-  explicite.
+- Refonte visuelle Vuexy v10.11.1 (`D-085`) : `assets/web` diverge volontairement du
+  legacy Python sans modifier `/home/kidpixel/workflow_mediapipe` ni les contrats
+  HTTP Rust (`docs/architecture/CONTRAT-ENVIRONNEMENT.md`).
+- Shell Bootstrap 5.3.5 `layout-without-menu` à 2 colonnes (`col-xl-8` timeline +
+  `col-xl-4` panneau latéral sticky), thème sombre `data-bs-theme="dark"` par
+  défaut (`Vuexy Dark` / `Vuexy Light`).
+- Assets vendor auto-hébergés compatibles CSP stricte (zéro `eval()`, zéro CDN) :
+  `assets/web/static/vendor/vuexy-core.css`, `bootstrap.bundle.min.js` et
+  `tabler-subset.css`.
 - `index_new.html` est prétraité par Minijinja (`url_for`, `tojson`).
 - `AppState`, `DOMBatcher`, `DOMDiff`, `PollingManager` sont les patrons.
 - L'overlay de logs utilise un focus trap et une auto-ouverture configurable.
@@ -246,18 +253,14 @@ comportement legacy sont dans `parity/DRIFT.md`.
   contrat sémantique que `#sequence-summary-popup-overlay` et
   `#custom-sequence-confirm-popup-overlay`. Toute nouvelle modale plein écran
   doit déclarer ces trois attributs et un titre référençable.
-- Propriété CSS unique par composant (D-079, AUD-FE-10) :
-  `.local-downloads-section` appartient à `components/downloads.css` (base,
-  `[data-visible="true"|"false"]`, animation GPU, `prefers-reduced-motion`) ;
-  le mode compact `.workflow-wrapper.compact-mode .steps-column` appartient à
-  `components/steps.css` (`display: flex`, `gap`, `transition: opacity`) ;
-  `#run-all-steps-button` appartient à `components/workflow-buttons.css` (base,
-  `min-height: var(--touch-target-min)`, shine, survol, actif, désactivé,
-  dégradé). `layout.css` ne garde que le layout générique (`.workflow-wrapper`,
-  scrollbar, base `.steps-column`) et `controls.css` ne contient plus aucune
-  règle du bouton principal. `features/responsive.css` reste la couche de
-  breakpoints mobile (padding, rayon, ombre), pas un doublon. Toute nouvelle
-  règle sur ces composants doit être ajoutée à la feuille autoritaire.
+- Architecture CSS Vuexy (`D-085`) : `assets/web/static/vendor/vuexy-core.css`
+  et `tabler-subset.css` fournissent le socle Bootstrap 5.3.5 / Vuexy et les
+  icônes Tabler SVG hors-ligne, complétés dans l'ordre par `css/variables.css`,
+  `css/themes.css`, `css/base.css` et la feuille autoritaire unique
+  `css/vuexy-workflow.css` (barre supérieure sticky `.topbar-affix`, rail
+  timeline, cartes d'étapes compactes, modales/offcanvas et animations GPU
+  compatibles `prefers-reduced-motion`). Les anciennes feuilles modulaires
+  (`layout.css`, `components/`, `features/`, `utils/`) ont été supprimées.
 - Pas de client desktop natif (D-028) : ne pas ajouter de dépendance
   GTK/WebKit/zbus/Tauri ; `assets/web` est l'unique interface.
 

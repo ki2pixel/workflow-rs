@@ -516,9 +516,11 @@ fn process_video(
         let patches = yamnet_frontend.patches(&log_mel, &starts);
         let patch_size = mel::YAMNET_PATCH_FRAMES * mel::YAMNET_MELS;
         let yamnet_started = Instant::now();
+        let total_patches = starts.len();
         for (index, _) in starts.iter().enumerate() {
             let start = index * patch_size;
             probabilities.push(yamnet.infer_patch(&patches[start..start + patch_size])?);
+            emit_yamnet_progress(index + 1, total_patches, video, logger);
         }
         log_stage(logger, "yamnet", yamnet_started, video);
     }
@@ -595,6 +597,18 @@ fn log_stage(logger: &Step3Logger, stage: &str, started: Instant, video: &Path) 
     logger.line(format_args!(
         "STAGE_TIMING: {stage}={:.1}ms video={}",
         started.elapsed().as_secs_f64() * 1000.0,
+        video.file_name().unwrap_or_default().to_string_lossy()
+    ));
+}
+
+/// Émet un jalon `YAMNET_PROGRESS` toutes les 50 fenêtres et sur la dernière.
+fn emit_yamnet_progress(done: usize, total: usize, video: &Path, logger: &Step3Logger) {
+    if total == 0 || (done % 50 != 0 && done != total) {
+        return;
+    }
+    let percent = done * 100 / total;
+    logger.line(format_args!(
+        "YAMNET_PROGRESS: {done}/{total} patches ({percent}%) - {}",
         video.file_name().unwrap_or_default().to_string_lossy()
     ));
 }
@@ -1043,6 +1057,33 @@ mod tests {
         let all = [10, 20, 30];
         let selected = [10, 30];
         assert_eq!(nearest_indices(&all, &selected), vec![0, 0, 1]);
+    }
+
+    #[test]
+    fn yamnet_progress_emits_at_interval_and_completion() {
+        // Given: un logger STEP3 écrivant dans un dossier temporaire
+        let dir = tempfile::tempdir().unwrap();
+        let logger = Step3Logger::new(Some(dir.path())).unwrap();
+        let video = Path::new("/tmp/clip.mp4");
+
+        // When: des jalons intermédiaires, de pas 50 et final sont émis
+        emit_yamnet_progress(0, 0, video, &logger);
+        emit_yamnet_progress(1, 120, video, &logger);
+        emit_yamnet_progress(50, 120, video, &logger);
+        emit_yamnet_progress(120, 120, video, &logger);
+        drop(logger);
+
+        // Then: seuls les multiples de 50 et le total final figurent au journal
+        let log_path = std::fs::read_dir(dir.path())
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
+        let content = std::fs::read_to_string(log_path).unwrap();
+        assert!(!content.contains("1/120 patches"));
+        assert!(content.contains("YAMNET_PROGRESS: 50/120 patches (41%) - clip.mp4"));
+        assert!(content.contains("YAMNET_PROGRESS: 120/120 patches (100%) - clip.mp4"));
     }
 
     fn test_logger() -> Step3Logger {

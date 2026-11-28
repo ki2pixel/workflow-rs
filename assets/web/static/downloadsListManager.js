@@ -1,5 +1,5 @@
 // downloadsListManager.js
-// Dedicated module for managing local downloads list UI and clear cache actions
+// Dedicated module for managing local downloads list UI (Vuexy list-group)
 
 import * as dom from './domElements.js';
 import { domBatcher, DOMUpdateUtils } from './utils/DOMBatcher.js';
@@ -9,6 +9,14 @@ import { showNotification } from './utils.js';
 import { appState } from './state/AppState.js';
 
 let previousDownloadIds = new Set();
+
+const DOWNLOAD_BADGE_CLASS = {
+    pending: 'bg-label-secondary',
+    starting: 'bg-label-info',
+    downloading: 'bg-label-warning',
+    completed: 'bg-label-success',
+    failed: 'bg-label-danger'
+};
 
 function getIsAnySequenceRunning() {
     return !!appState.getStateProperty('isAnySequenceRunning');
@@ -21,10 +29,13 @@ function getProcessInfo(stepKey) {
 export function updateLocalDownloadsListUI(downloadsData) {
     const listEl = dom.getLocalDownloadsList();
     if (!listEl) return;
-    
+
+    const countBadge = document.getElementById('downloads-count-badge');
+    const totalCount = Array.isArray(downloadsData) ? downloadsData.length : 0;
+
     let htmlContent = '';
     if (!downloadsData || downloadsData.length === 0) {
-        htmlContent = '<li class="placeholder">Aucune activité de téléchargement locale récente.</li>';
+        htmlContent = '<li class="list-group-item downloads-empty text-body-secondary fst-italic text-center px-0">Aucune activité de téléchargement locale récente.</li>';
     } else {
         const currentDownloadIds = new Set();
         downloadsData.forEach(download => {
@@ -32,13 +43,11 @@ export function updateLocalDownloadsListUI(downloadsData) {
                 currentDownloadIds.add(download.id);
                 if (!previousDownloadIds.has(download.id) &&
                     (download.status === 'pending' || download.status === 'downloading')) {
-                    console.log(`[SOUND] New CSV download detected: ${download.filename}`);
                     soundEvents.csvDownloadInitiation();
-
                     const filename = download.filename && download.filename !== 'Détermination en cours...'
                         ? download.filename.substring(0, 30) + (download.filename.length > 30 ? '...' : '')
                         : 'nouveau fichier';
-                    showNotification(`Mode Auto: Téléchargement démarré - ${filename}`, "info", 5000);
+                    showNotification(`Mode Auto : Téléchargement démarré — ${filename}`, "info", 5000);
                 }
             }
         });
@@ -46,30 +55,43 @@ export function updateLocalDownloadsListUI(downloadsData) {
         previousDownloadIds = currentDownloadIds;
 
         downloadsData.forEach(download => {
+            const rawStatus = String(download.status || '').toLowerCase();
+            const badgeClass = DOWNLOAD_BADGE_CLASS[rawStatus] || 'bg-label-secondary';
             const escapedOriginalUrl = DOMUpdateUtils.escapeHtml(download.original_url || '');
             const escapedFilename = DOMUpdateUtils.escapeHtml(download.filename || 'Nom inconnu');
             const escapedStatus = DOMUpdateUtils.escapeHtml(download.status || '');
             const escapedDisplayTimestamp = DOMUpdateUtils.escapeHtml(download.display_timestamp || 'N/A');
 
-            const timestampSpan = `<span class="timestamp">${escapedDisplayTimestamp}</span>`;
-            const filenameSpan = `<span class="filename" title="${escapedOriginalUrl}">${escapedFilename}</span>`;
-            let statusText = `Statut: <span class="status-text">${escapedStatus}</span>`;
-            let progressText = '';
-            if (download.status === 'downloading' && typeof download.progress === 'number') {
-                progressText = ` <span class="progress-percentage">(${download.progress}%)</span>`;
-            }
+            const progressHtml = (rawStatus === 'downloading' && typeof download.progress === 'number')
+                ? `<span class="badge bg-label-info font-monospace">${download.progress}%</span>`
+                : '';
+
+            let messageHtml = '';
             if (download.message) {
                 const escapedMessage = DOMUpdateUtils.escapeHtml(download.message);
-                const messagePreview = escapedMessage.substring(0, 50) + (escapedMessage.length > 50 ? '...' : '');
-                statusText += ` <span class="message" title="${escapedMessage}">${messagePreview}</span>`;
+                const messagePreview = escapedMessage.substring(0, 60) + (escapedMessage.length > 60 ? '...' : '');
+                messageHtml = `<small class="message text-body-secondary d-block text-truncate" title="${escapedMessage}">${messagePreview}</small>`;
             }
-            
+
             const keyAttr = download.id ? ` data-key="${DOMUpdateUtils.escapeHtml(download.id)}"` : '';
-            htmlContent += `<li class="download-status-${download.status}"${keyAttr}>${timestampSpan} - ${filenameSpan} - ${statusText}${progressText}</li>`;
+            htmlContent += `<li class="list-group-item bg-transparent px-0 py-2 download-status-${DOMUpdateUtils.escapeHtml(rawStatus)}"${keyAttr}>` +
+                `<div class="d-flex justify-content-between align-items-start gap-2">` +
+                `<div class="min-w-0 flex-grow-1">` +
+                `<div class="filename fw-medium text-heading small" title="${escapedOriginalUrl}">${escapedFilename}</div>` +
+                `<small class="timestamp text-body-secondary font-monospace">${escapedDisplayTimestamp}</small>` +
+                `${messageHtml}` +
+                `</div>` +
+                `<div class="d-flex flex-column align-items-end gap-1 flex-shrink-0">` +
+                `<span class="badge ${badgeClass} status-text text-capitalize">${escapedStatus}</span>` +
+                `${progressHtml}` +
+                `</div></div></li>`;
         });
     }
 
     domBatcher.scheduleUpdate('downloads-list-render', () => {
+        if (countBadge) {
+            countBadge.textContent = String(totalCount);
+        }
         const wrapper = listEl.cloneNode(false);
         wrapper.innerHTML = htmlContent;
         DOMDiff.morph(listEl, wrapper);
@@ -120,7 +142,7 @@ export function updateClearCacheGlobalButtonState(status, message = '') {
             clearBtn.classList.add('failed');
             let notifMessage = "Échec du nettoyage du cache disque.";
             if (message && typeof message === 'string' && message.trim() !== '' && !message.startsWith('<')) {
-                notifMessage += ` Détail: ${message.substring(0, 100)}`;
+                notifMessage += ` Détail : ${message.substring(0, 100)}`;
             }
             showNotification(notifMessage, "error");
             setTimeout(() => updateClearCacheGlobalButtonState('idle'), 8000);

@@ -4,7 +4,7 @@ Ce document enregistre les décisions architecturales et techniques durables de
 workflow-rs. Les écarts de comportement legacy sont détaillés dans
 `parity/DRIFT.md`.
 
-> **Politique de conservation** : les décisions actives D-041 → D-084 restent
+> **Politique de conservation** : les décisions actives D-041 → D-085 restent
 > en texte intégral. L'historique de bootstrap, les audits d'octobre 2026, les
 > décisions fondatrices D-028 → D-040 et les brouillons D-058 sont conservés
 > dans
@@ -17,13 +17,25 @@ workflow-rs. Les écarts de comportement legacy sont détaillés dans
 
 | Bloc | Décisions | Emplacement |
 | --- | --- | --- |
-| Journal actif récent | D-084 → D-060 | ci-dessous |
+| Journal actif récent | D-085 → D-060 | ci-dessous |
 | Journal actif consolidé | D-058 → D-041 | ci-dessous |
 | Numéro réservé | D-059 (option C A1, non ouverte) | voir D-058 |
 | Fondations, QA et bypass | D-040 → D-028 | [archive](file:///home/kidpixel/workflow-rs/memory-bank/archives/decisionLog-archive-2026-10.md) |
 | Écarts legacy | D-027 → D-001 | tableau ci-dessous ; détail `parity/DRIFT.md` |
 | Bootstrap, migration et audits | 2026-10-22 → 2026-10-24 | archive |
 | Brouillons D-058 | calibration v2, proposition | archive |
+
+## 2026-11-28 — D-085 : refonte visuelle frontend Vuexy v10.11.1 (dark-first)
+
+- **Contexte** : l'interface historique `assets/web` suivait une règle de parité miroir avec le frontend Python legacy (`workflow_mediapipe`), alors que le serveur Rust `:5004` expose déjà les métriques disque/GPU (`/api/system_monitor`) et le statut d'ingestion webhook (`/api/csv_monitor_status`).
+- **Décision** : refondre `assets/web` sur le template Bootstrap 5.3.5 Vuexy v10.11.1 (`layout-without-menu`, grille 2 colonnes sans sidebar, mode sombre `data-bs-theme="dark"` par défaut avec bascule claire `Vuexy Light`) tout en conservant les modules ES natifs (`AppState`, `DOMBatcher`, `DOMDiff`, `PollingManager`, `apiService`, `sequenceManager`) et en embarquant un bundle Bootstrap 5.3.5 sans `eval` plus un sous-ensemble CSS Tabler SVG hors-ligne, afin de respecter intégralement la CSP de `http.rs` sans modifier les contrats API Rust ni `/home/kidpixel/workflow_mediapipe`.
+- **Portée et impacts** :
+  - Ajout des assets vendor auto-hébergés dans `assets/web/static/vendor/` (`vuexy-core.css`, `bootstrap.bundle.min.js` sans `eval`, `tabler-subset.css` à 44 icônes SVG).
+  - Remplacement des anciennes feuilles CSS modulaires par `assets/web/static/css/{variables,themes,base,vuexy-workflow}.css`.
+  - Intégration Bootstrap `Modal`, `Offcanvas`, `Toast` et `Tooltip` dans `popupManager.js`, `csvWorkflowPrompt.js`, `main.js` et `utils.js`, avec préservation de `focusedElementBeforePopup` hors `AppState` (`D-084`) et fallbacks DOM autonomes.
+  - Exposition dans le panneau latéral sticky du nom GPU, de la jauge Disque (`/api/system_monitor`) et de la carte État Webhook (`/api/csv_monitor_status`).
+  - Divergence documentée vis-à-vis de `/home/kidpixel/workflow_mediapipe` (le legacy n'est pas touché ; les deux backends gardent le même contrat HTTP/JSON).
+- **Vérification** : `node --check` sur tous les modules ES, contrôle zéro `eval`/URL externe, rendu headless Playwright Brave (desktop dark/light, modale séquence personnalisée, offcanvas réglages, modale logs, mobile sans débordement, zéro erreur console/page/HTTP/CSP), `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` (737 passés, 2 ignorés, dont 46/46 dans `workflow-server`) et `cargo build --release -p workflow-server -p workflow-cli`.
 
 ## 2026-11-26 — D-084 : focus transitoire hors AppState et diff d'état borné
 

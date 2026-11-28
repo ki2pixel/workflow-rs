@@ -10,9 +10,9 @@ export { startStepTimer, stopStepTimer, resetStepTimerDisplay, getStepTimer };
 export { updateLocalDownloadsListUI, updateClearCacheGlobalButtonState } from './downloadsListManager.js';
 
 const lastProgressTextByStep = {};
-
 const _lastAutoCenterTsByStep = {};
 const _AUTO_CENTER_THROTTLE_MS = 700;
+const boundLogModalClose = new WeakSet();
 
 import { soundEvents } from './soundManager.js';
 import { domBatcher, DOMUpdateUtils } from './utils/DOMBatcher.js';
@@ -22,19 +22,19 @@ import { DOMDiff } from './utils/DOMDiff.js';
 import { workerManager } from './utils/WorkerManager.js';
 
 const STATUS_UI_MAP = {
-    running: { label: 'En cours', badgeClass: 'status-running', chipClass: 'state-running', icon: '⏱️' },
-    starting: { label: 'Préparation', badgeClass: 'status-running', chipClass: 'state-running', icon: '⚙️' },
-    stopping: { label: 'Arrêt en cours', badgeClass: 'status-running', chipClass: 'state-running', icon: '⏹️' },
-    initiated: { label: 'Initialisation', badgeClass: 'status-running', chipClass: 'state-running', icon: '⚙️' },
-    completed: { label: 'Terminé', badgeClass: 'status-completed', chipClass: 'state-success', icon: '✅' },
-    success: { label: 'Terminé', badgeClass: 'status-success', chipClass: 'state-success', icon: '✅' },
-    failed: { label: 'Échec', badgeClass: 'status-failed', chipClass: 'state-error', icon: '❌' },
-    error: { label: 'Erreur', badgeClass: 'status-error', chipClass: 'state-error', icon: '⚠️' },
-    cancelled: { label: 'Annulé', badgeClass: 'status-cancelled', chipClass: 'state-error', icon: '⛔' },
-    warning: { label: 'Attention', badgeClass: 'status-warning', chipClass: 'state-warning', icon: '⚠️' },
-    paused: { label: 'En pause', badgeClass: 'status-warning', chipClass: 'state-warning', icon: '⏸️' },
-    idle: { label: 'Prêt', badgeClass: 'status-idle', chipClass: 'state-idle', icon: '🕒' },
-    pending: { label: 'En attente', badgeClass: 'status-warning', chipClass: 'state-warning', icon: '⏳' }
+    running: { label: 'En cours', badgeClass: 'status-running bg-label-info', chipClass: 'state-running bg-label-info', avatarClass: 'bg-label-info' },
+    starting: { label: 'Préparation', badgeClass: 'status-running bg-label-info', chipClass: 'state-running bg-label-info', avatarClass: 'bg-label-info' },
+    stopping: { label: 'Arrêt en cours', badgeClass: 'status-running bg-label-warning', chipClass: 'state-running bg-label-warning', avatarClass: 'bg-label-warning' },
+    initiated: { label: 'Initialisation', badgeClass: 'status-running bg-label-info', chipClass: 'state-running bg-label-info', avatarClass: 'bg-label-info' },
+    completed: { label: 'Terminé', badgeClass: 'status-completed bg-label-success', chipClass: 'state-success bg-label-success', avatarClass: 'bg-label-success' },
+    success: { label: 'Terminé', badgeClass: 'status-success bg-label-success', chipClass: 'state-success bg-label-success', avatarClass: 'bg-label-success' },
+    failed: { label: 'Échec', badgeClass: 'status-failed bg-label-danger', chipClass: 'state-error bg-label-danger', avatarClass: 'bg-label-danger' },
+    error: { label: 'Erreur', badgeClass: 'status-error bg-label-danger', chipClass: 'state-error bg-label-danger', avatarClass: 'bg-label-danger' },
+    cancelled: { label: 'Annulé', badgeClass: 'status-cancelled bg-label-danger', chipClass: 'state-error bg-label-danger', avatarClass: 'bg-label-danger' },
+    warning: { label: 'Attention', badgeClass: 'status-warning bg-label-warning', chipClass: 'state-warning bg-label-warning', avatarClass: 'bg-label-warning' },
+    paused: { label: 'En pause', badgeClass: 'status-warning bg-label-warning', chipClass: 'state-warning bg-label-warning', avatarClass: 'bg-label-warning' },
+    idle: { label: 'Prêt', badgeClass: 'status-idle bg-label-secondary', chipClass: 'state-idle bg-label-secondary', avatarClass: 'bg-label-primary' },
+    pending: { label: 'En attente', badgeClass: 'status-warning bg-label-warning', chipClass: 'state-warning bg-label-warning', avatarClass: 'bg-label-warning' }
 };
 
 let STEPS_CONFIG_FROM_SERVER = {};
@@ -65,14 +65,18 @@ export function isLogsPanelOpen() {
         return true;
     }
 
-    if (logsColumn.style && typeof logsColumn.style.display === 'string') {
-        return logsColumn.style.display !== 'none';
+    if (logsColumn.classList && logsColumn.classList.contains('show')) {
+        return true;
+    }
+
+    if (logsColumn.style && typeof logsColumn.style.display === 'string' && logsColumn.style.display !== '' && logsColumn.style.display !== 'none') {
+        return true;
     }
 
     return false;
 }
 
-function resolveElement(getterFn, legacyValue = null) {
+function resolveElement(getterFn) {
     if (typeof getterFn === 'function') {
         try {
             return getterFn();
@@ -125,8 +129,6 @@ function setProcessInfo(stepKey, info) {
     appState.setState({ processInfo: { [stepKey]: info } }, 'process_info_update');
 }
 
-
-
 function hideNonActiveSteps(activeStepKey, hidden) {
     try {
         const stepDivs = dom.getAllStepDivs();
@@ -134,9 +136,7 @@ function hideNonActiveSteps(activeStepKey, hidden) {
             const isActive = activeStepKey && el.id === `step-${activeStepKey}`;
             if (!isActive && hidden) {
                 el.classList.add('steps-hidden');
-            } else if (isActive && hidden) {
-                el.classList.remove('steps-hidden');
-            } else if (!hidden) {
+            } else {
                 el.classList.remove('steps-hidden');
             }
         });
@@ -144,7 +144,6 @@ function hideNonActiveSteps(activeStepKey, hidden) {
         console.warn('[UI] hideNonActiveSteps error', e);
     }
 }
-
 
 export function getStepsConfig() {
     return STEPS_CONFIG_FROM_SERVER;
@@ -178,9 +177,9 @@ function updateLogPanelContextUI(stepKey) {
     const statusEl = stepKey ? document.getElementById(`status-${stepKey}`) : null;
     const timerEl = stepKey ? document.getElementById(`timer-${stepKey}`) : null;
 
-    const contextStepEl = resolveElement(dom.getLogPanelContextStep, dom.logPanelContextStep);
-    const contextStatusEl = resolveElement(dom.getLogPanelContextStatus, dom.logPanelContextStatus);
-    const contextTimerEl = resolveElement(dom.getLogPanelContextTimer, dom.logPanelContextTimer);
+    const contextStepEl = resolveElement(dom.getLogPanelContextStep);
+    const contextStatusEl = resolveElement(dom.getLogPanelContextStatus);
+    const contextTimerEl = resolveElement(dom.getLogPanelContextTimer);
 
     if (contextStepEl) {
         contextStepEl.textContent = stepKey ? displayName : 'Aucune étape active';
@@ -194,7 +193,7 @@ function updateLogPanelContextUI(stepKey) {
 }
 
 function clearLogPanelSpecificButtons() {
-    const container = resolveElement(dom.getLogPanelSpecificButtonsContainer, dom.logPanelSpecificButtonsContainer);
+    const container = resolveElement(dom.getLogPanelSpecificButtonsContainer);
     if (!container) return;
 
     while (container.firstChild) {
@@ -206,23 +205,53 @@ function updateStepStateChip(stepKey, status) {
     const chip = document.getElementById(`state-chip-${stepKey}`);
     if (!chip) return;
     const meta = getStatusMeta(status);
-    chip.className = `step-state-chip ${meta.chipClass}`;
-    chip.textContent = `${meta.icon} ${meta.label}`;
+    chip.className = `step-state-chip badge rounded-pill ${meta.chipClass}`;
+    chip.textContent = meta.label;
 }
 
+function cleanupLogPanelDom() {
+    const workflowWrapper = getWorkflowWrapperElement();
+    hideNonActiveSteps(null, false);
+    if (workflowWrapper) {
+        workflowWrapper.classList.remove('logs-active');
+    }
+    setActiveStepForLogPanelUI(null);
 
+    const mainLogOutputPanel = resolveElement(dom.getMainLogOutputPanel);
+    const specificLogContainer = resolveElement(dom.getSpecificLogContainerPanel);
+    if (mainLogOutputPanel) mainLogOutputPanel.textContent = "";
+    if (specificLogContainer) specificLogContainer.style.display = 'none';
+    clearLogPanelSpecificButtons();
+}
+
+function bindLogModalCloseListener(logsColumn) {
+    if (!logsColumn || boundLogModalClose.has(logsColumn)) return;
+    boundLogModalClose.add(logsColumn);
+    logsColumn.addEventListener('popupClosed', () => {
+        cleanupLogPanelDom();
+    });
+}
 
 export function updateGlobalUIForSequenceState(isRunning) {
-    const runAllButton = resolveElement(dom.getRunAllButton, dom.runAllButton);
-    const runCustomSequenceButton = resolveElement(dom.getRunCustomSequenceButton, null);
-    const clearCustomSequenceButton = resolveElement(dom.getClearCustomSequenceButton, null);
-    const customSequenceCheckboxes = resolveElement(dom.getCustomSequenceCheckboxes, dom.customSequenceCheckboxes) || [];
+    const runAllButton = resolveElement(dom.getRunAllButton);
+    const runCustomSequenceButton = resolveElement(dom.getRunCustomSequenceButton);
+    const clearCustomSequenceButton = resolveElement(dom.getClearCustomSequenceButton);
+    const customSequenceCheckboxes = resolveElement(dom.getCustomSequenceCheckboxes) || [];
 
     if (runAllButton) runAllButton.disabled = isRunning;
     if (runCustomSequenceButton) runCustomSequenceButton.disabled = isRunning || getSelectedStepsOrder().length === 0;
     if (clearCustomSequenceButton) clearCustomSequenceButton.disabled = isRunning || getSelectedStepsOrder().length === 0;
 
     customSequenceCheckboxes.forEach(cb => cb.disabled = isRunning);
+
+    const globalBadge = document.getElementById('sequence-global-badge');
+    const globalBadgeText = document.getElementById('sequence-global-badge-text');
+    if (globalBadge && globalBadgeText) {
+        globalBadge.className = isRunning
+            ? 'badge rounded-pill bg-label-info d-none d-md-inline-flex align-items-center gap-1'
+            : 'badge rounded-pill bg-label-secondary d-none d-md-inline-flex align-items-center gap-1';
+        globalBadgeText.textContent = isRunning ? 'Traitement actif' : 'En attente';
+    }
 
     Object.keys(STEPS_CONFIG_FROM_SERVER).forEach(stepKeyConfig => {
         const runButton = document.querySelector(`.run-button[data-step="${stepKeyConfig}"]`);
@@ -242,7 +271,6 @@ export function updateGlobalUIForSequenceState(isRunning) {
 }
 
 export function setActiveStepForLogPanelUI(stepKey) {
-    console.log(`[UI] setActiveStepForLogPanelUI, new active step for logs: ${stepKey}`);
     setActiveStepKeyForLogs(stepKey);
 
     const allStepDivs = dom.getAllStepDivs();
@@ -259,7 +287,6 @@ export function setActiveStepForLogPanelUI(stepKey) {
                 hideNonActiveSteps(stepKey, true);
             }
             if (isAutoScrollEnabled() && !logsOpen) {
-                console.log(`[UI] Auto-scrolling to active step: ${stepKey}`);
                 scrollToActiveStep(stepKey);
             }
         }
@@ -271,77 +298,75 @@ export function setActiveStepForLogPanelUI(stepKey) {
         const config = getStepsConfig();
         const stepConfig = config ? config[stepKey] : null;
         const displayName = stepConfig ? stepConfig.display_name : stepKey.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase());
-        console.log(`[UI] setActiveStepForLogPanelUI, displayName for logs: ${displayName}`);
 
-        const logPanelTitle = resolveElement(dom.getLogPanelTitle, dom.logPanelTitle);
-        const currentStepLogName = resolveElement(dom.getCurrentStepLogNamePanel, dom.currentStepLogNamePanel);
-        if(logPanelTitle) logPanelTitle.textContent = `Logs: ${displayName}`;
-        if(currentStepLogName) currentStepLogName.textContent = displayName;
+        const logPanelTitle = resolveElement(dom.getLogPanelTitle);
+        const currentStepLogName = resolveElement(dom.getCurrentStepLogNamePanel);
+        if (logPanelTitle) logPanelTitle.textContent = `Logs : ${displayName}`;
+        if (currentStepLogName) currentStepLogName.textContent = displayName;
         updateLogPanelContextUI(stepKey);
 
-        const buttonsContainer = resolveElement(dom.getLogPanelSpecificButtonsContainer, dom.logPanelSpecificButtonsContainer);
+        const buttonsContainer = resolveElement(dom.getLogPanelSpecificButtonsContainer);
         if (stepConfig && stepConfig.specific_logs && stepConfig.specific_logs.length > 0 && buttonsContainer) {
             stepConfig.specific_logs.forEach((logConf, index) => {
                 const button = document.createElement('button');
-                button.className = 'specific-log-button';
-                button.textContent = logConf.name;
+                button.type = 'button';
+                button.className = 'btn btn-xs btn-label-info specific-log-button d-inline-flex align-items-center gap-1';
+                const icon = document.createElement('i');
+                icon.className = 'icon-base ti tabler-file-text icon-14px';
+                const span = document.createElement('span');
+                span.textContent = logConf.name;
+                button.appendChild(icon);
+                button.appendChild(span);
                 button.dataset.step = stepKey;
                 button.dataset.logIndex = index;
                 button.addEventListener('click', async () => {
                     const apiModule = await import('./apiService.js');
-                    await apiModule.fetchSpecificLogAPI(stepKey, index, logConf.name);
+                    await apiModule.fetchSpecificLogAPI(stepKey, index, logConf.name, button);
                 });
                 buttonsContainer.appendChild(button);
             });
         }
     } else {
-        const logPanelTitle = resolveElement(dom.getLogPanelTitle, dom.logPanelTitle);
-        const currentStepLogName = resolveElement(dom.getCurrentStepLogNamePanel, dom.currentStepLogNamePanel);
-        if(logPanelTitle) logPanelTitle.textContent = "Logs";
-        if(currentStepLogName) currentStepLogName.textContent = "Aucune étape active";
+        const logPanelTitle = resolveElement(dom.getLogPanelTitle);
+        const currentStepLogName = resolveElement(dom.getCurrentStepLogNamePanel);
+        if (logPanelTitle) logPanelTitle.textContent = "Logs";
+        if (currentStepLogName) currentStepLogName.textContent = "Aucune étape active";
         updateLogPanelContextUI(null);
     }
 }
 
 async function fetchAndDisplayLogsForPanel(stepKeyToFocus) {
-    console.log(`[UI] fetchAndDisplayLogsForPanel called for: ${stepKeyToFocus}. Current active log panel: ${getActiveStepKeyForLogs()}`);
     if (!stepKeyToFocus) return;
 
     const stepConfig = getStepsConfig()[stepKeyToFocus];
     const displayName = stepConfig ? (stepConfig.display_name || stepKeyToFocus) : stepKeyToFocus;
 
-    const mainLogOutputPanel = resolveElement(dom.getMainLogOutputPanel, dom.mainLogOutputPanel);
-    const mainLogContainer = resolveElement(dom.getMainLogContainerPanel, dom.mainLogContainerPanel);
-    const specificLogContainer = resolveElement(dom.getSpecificLogContainerPanel, dom.specificLogContainerPanel);
+    const mainLogOutputPanel = resolveElement(dom.getMainLogOutputPanel);
+    const mainLogContainer = resolveElement(dom.getMainLogContainerPanel);
+    const specificLogContainer = resolveElement(dom.getSpecificLogContainerPanel);
 
     if (mainLogOutputPanel) {
         mainLogOutputPanel.textContent = `Chargement des logs pour ${displayName}...`;
     }
 
-    if(mainLogContainer) mainLogContainer.style.display = 'flex';
-    if(specificLogContainer) specificLogContainer.style.display = 'none';
+    if (mainLogContainer) mainLogContainer.style.display = 'flex';
+    if (specificLogContainer) specificLogContainer.style.display = 'none';
 
     try {
         const response = await fetch(`/status/${stepKeyToFocus}?t=${Date.now()}`);
         if (!response.ok) {
-            console.error(`[UI] fetchAndDisplayLogsForPanel - fetch failed for ${stepKeyToFocus}: ${response.status}`);
             throw new Error(`Erreur ${response.status} lors de la récupération des logs pour ${displayName}`);
         }
         const data = await response.json();
         setProcessInfo(stepKeyToFocus, { ...(getProcessInfo(stepKeyToFocus) || {}), ...data });
-        console.log(`[UI] fetchAndDisplayLogsForPanel - response for: ${stepKeyToFocus}, Log content length: ${data.log ? data.log.length : 'N/A'}`);
 
         if (getActiveStepKeyForLogs() === stepKeyToFocus && mainLogOutputPanel) {
-            console.log(`[UI] fetchAndDisplayLogsForPanel - Updating main log for ${stepKeyToFocus} with ${data.log ? data.log.length : 0} lines.`);
-            updateMainLogOutputUI(data.log.join(''));
-        } else {
-            console.log(`[UI] fetchAndDisplayLogsForPanel - Log focus changed. Current: ${getActiveStepKeyForLogs()}, Fetched for: ${stepKeyToFocus}. Not updating main log panel.`);
+            updateMainLogOutputUI((data.log || []).join(''));
         }
     } catch (error) {
-        console.error(`[UI] fetchAndDisplayLogsForPanel - CATCH error for ${stepKeyToFocus}:`, error);
-        const logPanel = resolveElement(dom.getMainLogOutputPanel, dom.mainLogOutputPanel);
+        const logPanel = resolveElement(dom.getMainLogOutputPanel);
         if (getActiveStepKeyForLogs() === stepKeyToFocus && logPanel) {
-            logPanel.textContent = `Erreur: ${error?.message || 'Erreur inconnue'}`;
+            logPanel.textContent = `Erreur : ${error?.message || 'Erreur inconnue'}`;
         }
     }
 }
@@ -353,15 +378,11 @@ export function openLogPanelUI(stepKeyToFocus, forceOpen = false) {
         return;
     }
 
+    bindLogModalCloseListener(logsColumn);
     const workflowWrapper = getWorkflowWrapperElement();
-
-    const currentActiveLogStep = getActiveStepKeyForLogs();
-    const isPanelOpen = isLogsPanelOpen();
     const shouldAutoOpen = forceOpen || getAutoOpenLogOverlay();
-    console.log(`[UI] openLogPanelUI called for: ${stepKeyToFocus}, forceOpen: ${forceOpen}, currentActive: ${currentActiveLogStep}, isPanelOpen: ${isPanelOpen}`);
 
     if (shouldAutoOpen) {
-        console.log(`[UI] Forcing panel open/update for ${stepKeyToFocus}`);
         setActiveStepForLogPanelUI(stepKeyToFocus);
         hideNonActiveSteps(stepKeyToFocus, true);
         if (workflowWrapper) {
@@ -372,51 +393,22 @@ export function openLogPanelUI(stepKeyToFocus, forceOpen = false) {
         return;
     }
 
-    // Auto-open disabled: uniquement stocker l'étape active pour une ouverture manuelle ultérieure
     setActiveStepForLogPanelUI(stepKeyToFocus);
 }
 
 export function closeLogPanelUI() {
     const logsColumn = getLogsColumnElement();
-    const workflowWrapper = getWorkflowWrapperElement();
     if (!logsColumn) {
-        console.warn('[CLOSE_LOG] Logs overlay missing; aborting close sequence.');
-        setActiveStepForLogPanelUI(null);
-        const mainLogOutputPanel = resolveElement(dom.getMainLogOutputPanel, dom.mainLogOutputPanel);
-        const specificLogContainer = resolveElement(dom.getSpecificLogContainerPanel, dom.specificLogContainerPanel);
-        if (mainLogOutputPanel) mainLogOutputPanel.textContent = "";
-        if (specificLogContainer) specificLogContainer.style.display = 'none';
-        clearLogPanelSpecificButtons();
+        cleanupLogPanelDom();
         return;
     }
 
-    console.log('[CLOSE_LOG] Closing logs overlay.');
+    bindLogModalCloseListener(logsColumn);
     closePopupUI(logsColumn);
-    hideNonActiveSteps(null, false);
-    if (workflowWrapper) {
-        workflowWrapper.classList.remove('logs-active');
-    }
-    setActiveStepForLogPanelUI(null);
-
-    const mainLogOutputPanel = resolveElement(dom.getMainLogOutputPanel, dom.mainLogOutputPanel);
-    const specificLogContainer = resolveElement(dom.getSpecificLogContainerPanel, dom.specificLogContainerPanel);
-    if (mainLogOutputPanel) mainLogOutputPanel.textContent = "";
-    if (specificLogContainer) specificLogContainer.style.display = 'none';
-    clearLogPanelSpecificButtons();
+    cleanupLogPanelDom();
 }
 
 export function updateStepCardUI(stepKey, data) {
-    console.group(`[PROGRESS DEBUG] updateStepCardUI - ${stepKey}`);
-    console.log('Raw data received:', {
-        progress_current: data.progress_current,
-        progress_total: data.progress_total,
-        progress_current_fractional: data.progress_current_fractional,
-        status: data.status,
-        progress_text: data.progress_text,
-        progress_phase: data.progress_phase,
-        timestamp: new Date().toISOString()
-    });
-
     performanceOptimizer.measureDomUpdate(`updateStepCard-${stepKey}`, () => {
         try {
             const statusEl = document.getElementById(`status-${stepKey}`);
@@ -426,16 +418,13 @@ export function updateStepCardUI(stepKey, data) {
 
             const normalizedStatus = normalizeStatus(data.status || 'idle');
             const statusMeta = getStatusMeta(normalizedStatus);
-            // Phase A5/A6 : le serveur fournit déjà le texte `i/N` et son
-            // total inclut les projets post. On ne réappose donc pas le
-            // compteur global, et la barre passe en orange.
             const progressPhase = data.progress_phase || null;
             const isPostPhase = progressPhase === 'post';
             const isActiveStatus = ['running', 'starting', 'stopping', 'initiated'].includes(normalizedStatus);
 
             if (statusEl) {
                 statusEl.textContent = isPostPhase && isActiveStatus ? 'Post-traitement' : statusMeta.label;
-                statusEl.className = `status-badge ${statusMeta.badgeClass}`;
+                statusEl.className = `status-badge badge ${statusMeta.badgeClass}`;
             }
 
             const stepCardEl = document.getElementById(`step-${stepKey}`);
@@ -445,6 +434,10 @@ export function updateStepCardUI(stepKey, data) {
                     stepCardEl.setAttribute('data-progress-phase', progressPhase);
                 } else {
                     stepCardEl.removeAttribute('data-progress-phase');
+                }
+                const avatarInitial = stepCardEl.querySelector('.step-avatar .avatar-initial');
+                if (avatarInitial) {
+                    avatarInitial.className = `avatar-initial rounded step-icon ${statusMeta.avatarClass}`;
                 }
             }
 
@@ -472,12 +465,6 @@ export function updateStepCardUI(stepKey, data) {
                 stopStepTimer(stepKey);
             } else if (normalizedStatus === 'idle' && !getStepTimer(stepKey)) {
                 resetStepTimerDisplay(stepKey);
-            } else if (['running', 'starting', 'stopping', 'initiated'].includes(normalizedStatus) && !getStepTimer(stepKey)?.intervalId) {
-                // TODO: Implement proper timer resumption after page reload
-                // Date: 2026-01-19
-                // Owner: kidpixel
-                // Issue: startStepTimer doesn't resume from existing startTime
-                // Solution needed: Backend should provide duration_str for running steps
             }
 
             const progressContainer = document.getElementById(`progress-container-${stepKey}`);
@@ -488,17 +475,17 @@ export function updateStepCardUI(stepKey, data) {
 
             if (progressContainer && progressBar && progressTextEl) {
                 let currentProgress = 0;
+                const hasFractional = typeof data.progress_current_fractional === 'number' && !Number.isNaN(data.progress_current_fractional);
                 if (data.progress_total > 0) {
-                    currentProgress = data.progress_current_fractional || data.progress_current;
+                    currentProgress = hasFractional ? data.progress_current_fractional : data.progress_current;
 
-                    if (data.progress_current_fractional === null && data.progress_text && !isPostPhase) {
-                        const isSpecialRunning = (['STEP2','STEP3','STEP4'].includes(stepKey)) && ['running','starting','stopping','initiated'].includes(normalizedStatus);
+                    if (!hasFractional && data.progress_text && !isPostPhase) {
+                        const isSpecialRunning = (['STEP2', 'STEP3', 'STEP4'].includes(stepKey)) && ['running', 'starting', 'stopping', 'initiated'].includes(normalizedStatus);
                         if (!isSpecialRunning) {
                             const percentMatch = data.progress_text.match(/(\d+)%/);
                             if (percentMatch) {
                                 const textPercent = parseInt(percentMatch[1]);
                                 currentProgress = (textPercent / 100) * data.progress_total;
-                                console.log(`[PROGRESS FALLBACK] ${stepKey}: Extracted ${textPercent}% from text, using fractional: ${currentProgress}`);
                             }
                         }
                     }
@@ -506,7 +493,7 @@ export function updateStepCardUI(stepKey, data) {
                     percentage = Math.round((currentProgress / data.progress_total) * 100);
                     percentage = Math.min(percentage, 100);
 
-                    if ((['STEP2','STEP3','STEP4'].includes(stepKey)) && ['running', 'starting', 'stopping', 'initiated'].includes(normalizedStatus)) {
+                    if ((['STEP2', 'STEP3', 'STEP4'].includes(stepKey)) && ['running', 'starting', 'stopping', 'initiated'].includes(normalizedStatus)) {
                         if (percentage >= 100) {
                             percentage = 99;
                         }
@@ -545,9 +532,9 @@ export function updateStepCardUI(stepKey, data) {
                         progressBar.textContent = '100%';
                         progressBar.setAttribute('aria-valuenow', 100);
 
-                        if (['STEP3','STEP4','STEP5'].includes(stepKey)) {
-                            const stepNames = { STEP3: 'Étape 3 — Transitions', STEP4: 'Étape 4 — Audio', STEP5: 'Étape 5 — Tracking' };
-                            try { updateGlobalProgressUI(`${stepNames[stepKey] || stepKey}: Terminé`, 100, false); } catch (_) {}
+                        if (['STEP3', 'STEP4', 'STEP5'].includes(stepKey)) {
+                            const stepNames = { STEP3: 'Étape 3 — Audio', STEP4: 'Étape 4 — Tracking', STEP5: 'Étape 5 — Réduction JSON' };
+                            try { updateGlobalProgressUI(`${stepNames[stepKey] || stepKey} : Terminé`, 100, false); } catch (_) {}
                         }
                         delete lastProgressTextByStep[stepKey];
                     }
@@ -557,8 +544,8 @@ export function updateStepCardUI(stepKey, data) {
                     let failureText = `Échec`;
                     if (data.progress_total > 0) {
                         failureText = isPostPhase && data.progress_text
-                            ? `Échec: ${data.progress_text}`
-                            : formatProgressText(data.progress_text ? `Échec: ${data.progress_text}` : `Échec`, data.progress_current, data.progress_total);
+                            ? `Échec : ${data.progress_text}`
+                            : formatProgressText(data.progress_text ? `Échec : ${data.progress_text}` : `Échec`, data.progress_current, data.progress_total);
                         progressBar.style.width = `${percentage}%`;
                         progressBar.textContent = `${percentage}%`;
                         progressBar.setAttribute('aria-valuenow', percentage);
@@ -566,31 +553,20 @@ export function updateStepCardUI(stepKey, data) {
                         progressBar.style.width = '100%';
                         progressBar.textContent = '✗';
                         progressBar.setAttribute('aria-valuenow', 0);
-                        if (data.progress_text) failureText += `: ${data.progress_text}`;
+                        if (data.progress_text) failureText += ` : ${data.progress_text}`;
                     }
                     progressTextEl.textContent = failureText;
                     progressBar.removeAttribute('data-active');
                     progressTextEl.removeAttribute('data-processing');
 
-                    if (['STEP3','STEP4','STEP5'].includes(stepKey)) {
-                        const stepNames = { STEP3: 'Étape 3 — Transitions', STEP4: 'Étape 4 — Audio', STEP5: 'Étape 5 — Tracking' };
-                        try { updateGlobalProgressUI(`${stepNames[stepKey] || stepKey}: ${failureText}`, percentage, true); } catch (_) {}
+                    if (['STEP3', 'STEP4', 'STEP5'].includes(stepKey)) {
+                        const stepNames = { STEP3: 'Étape 3 — Audio', STEP4: 'Étape 4 — Tracking', STEP5: 'Étape 5 — Réduction JSON' };
+                        try { updateGlobalProgressUI(`${stepNames[stepKey] || stepKey} : ${failureText}`, percentage, true); } catch (_) {}
                     }
                     delete lastProgressTextByStep[stepKey];
                 } else if (data.progress_total > 0 && ['running', 'starting', 'stopping', 'initiated'].includes(normalizedStatus)) {
-                    console.log(`[PROGRESS CALC] ${stepKey}:`, {
-                        progress_current: data.progress_current,
-                        progress_current_fractional: data.progress_current_fractional,
-                        progress_total: data.progress_total,
-                        currentProgress: currentProgress,
-                        calculatedPercentage: (currentProgress / data.progress_total) * 100,
-                        finalPercentage: percentage,
-                        status: data.status,
-                        progress_text: data.progress_text
-                    });
-
                     let displayCurrent = data.progress_current;
-                    if ((!displayCurrent || displayCurrent === 0) && typeof data.progress_current_fractional === 'number' && data.progress_current_fractional > 0) {
+                    if (!isPostPhase && hasFractional && data.progress_current_fractional >= 0) {
                         const frac = Math.max(0, Math.min(data.progress_total, data.progress_current_fractional));
                         displayCurrent = Math.min(data.progress_total, Math.floor(frac) + 1);
                     }
@@ -626,15 +602,15 @@ export function updateStepCardUI(stepKey, data) {
                         }
                     }
 
-                    if (candidateText && ['running','starting','stopping','initiated'].includes(data.status)) {
+                    if (candidateText && ['running', 'starting', 'stopping', 'initiated'].includes(data.status)) {
                         progressTextEl.setAttribute('data-processing', 'true');
                     } else {
                         progressTextEl.removeAttribute('data-processing');
                     }
 
-                    if (['STEP3','STEP4','STEP5'].includes(stepKey)) {
-                        const stepNames = { STEP3: 'Étape 3 — Transitions', STEP4: 'Étape 4 — Audio', STEP5: 'Étape 5 — Tracking' };
-                        try { updateGlobalProgressUI(`${stepNames[stepKey] || stepKey}: ${subText}`, percentage, false); } catch (_) {}
+                    if (['STEP3', 'STEP4', 'STEP5'].includes(stepKey)) {
+                        const stepNames = { STEP3: 'Étape 3 — Audio', STEP4: 'Étape 4 — Tracking', STEP5: 'Étape 5 — Réduction JSON' };
+                        try { updateGlobalProgressUI(`${stepNames[stepKey] || stepKey} : ${subText}`, percentage, false); } catch (_) {}
                     }
                 } else if (['running', 'starting', 'stopping', 'initiated'].includes(data.status)) {
                     progressContainer.style.display = 'block';
@@ -649,9 +625,9 @@ export function updateStepCardUI(stepKey, data) {
                     if (data.progress_text && data.progress_text.trim()) lastProgressTextByStep[stepKey] = data.progress_text;
                     progressTextEl.textContent = runningText;
 
-                    if (['STEP3','STEP4','STEP5'].includes(stepKey)) {
-                        const stepNames = { STEP3: 'Étape 3 — Transitions', STEP4: 'Étape 4 — Audio', STEP5: 'Étape 5 — Tracking' };
-                        const globalText = `${stepNames[stepKey] || stepKey}: ${runningText || 'En cours...'}`;
+                    if (['STEP3', 'STEP4', 'STEP5'].includes(stepKey)) {
+                        const stepNames = { STEP3: 'Étape 3 — Audio', STEP4: 'Étape 4 — Tracking', STEP5: 'Étape 5 — Réduction JSON' };
+                        const globalText = `${stepNames[stepKey] || stepKey} : ${runningText || 'En cours...'}`;
                         try { updateGlobalProgressUI(globalText, 0, false); } catch (_) {}
                     }
 
@@ -670,7 +646,7 @@ export function updateStepCardUI(stepKey, data) {
             if (workflowWrapper) {
                 if (anyRunning) {
                     workflowWrapper.classList.add('any-step-running');
-                    if (['running','starting','stopping','initiated'].includes(data.status)) {
+                    if (['running', 'starting', 'stopping', 'initiated'].includes(data.status)) {
                         workflowWrapper.setAttribute('data-active-step', stepKey);
                     } else if (!document.querySelector(`.step[data-status="running"], .step[data-status="starting"], .step[data-status="stopping"], .step[data-status="initiated"]`)) {
                         workflowWrapper.removeAttribute('data-active-step');
@@ -683,20 +659,23 @@ export function updateStepCardUI(stepKey, data) {
         } catch (err) {
             console.error('[updateStepCardUI ERROR]', err);
         }
-
-        console.groupEnd();
     });
 }
 
 export function updateCustomSequenceButtonsUI() {
-    const hasSelection = getSelectedStepsOrder().length > 0;
+    const selected = getSelectedStepsOrder();
+    const hasSelection = selected.length > 0;
     const isRunning = getIsAnySequenceRunning();
     const shouldDisable = !hasSelection || isRunning;
 
     domBatcher.scheduleUpdate('custom-sequence-buttons', () => {
-        const runCustomSequenceButton = resolveElement(dom.getRunCustomSequenceButton, null);
-        const clearCustomSequenceButton = resolveElement(dom.getClearCustomSequenceButton, null);
+        const runCustomSequenceButton = resolveElement(dom.getRunCustomSequenceButton);
+        const clearCustomSequenceButton = resolveElement(dom.getClearCustomSequenceButton);
+        const countBadge = document.getElementById('custom-sequence-count');
 
+        if (countBadge) {
+            countBadge.textContent = String(selected.length);
+        }
         if (runCustomSequenceButton) {
             runCustomSequenceButton.disabled = shouldDisable;
         }
@@ -707,18 +686,30 @@ export function updateCustomSequenceButtonsUI() {
 }
 
 export function updateGlobalProgressUI(text, percentage, isError = false) {
-    if(dom.globalProgressAffix) dom.globalProgressAffix.style.display = 'flex';
-    if(dom.globalProgressContainer) dom.globalProgressContainer.style.display = 'block';
-    if(dom.globalProgressText) {
-        dom.globalProgressText.style.display = 'block';
-        dom.globalProgressText.textContent = text;
-        dom.globalProgressText.style.color = isError ? 'var(--red)' : 'var(--text-secondary)';
+    const globalProgressAffix = resolveElement(dom.getGlobalProgressAffix);
+    const globalProgressContainer = resolveElement(dom.getGlobalProgressContainer);
+    const globalProgressText = resolveElement(dom.getGlobalProgressText);
+    const globalProgressBar = resolveElement(dom.getGlobalProgressBar);
+
+    if (globalProgressAffix) globalProgressAffix.style.display = 'flex';
+    if (globalProgressContainer) globalProgressContainer.style.display = 'flex';
+    if (globalProgressText) {
+        globalProgressText.style.display = 'block';
+        globalProgressText.textContent = text;
+        globalProgressText.className = isError ? 'small fw-medium text-danger' : 'small fw-medium text-body-secondary';
     }
-    if(dom.globalProgressBar) {
-        dom.globalProgressBar.style.width = `${percentage}%`;
-        dom.globalProgressBar.textContent = `${percentage}%`;
-        dom.globalProgressBar.setAttribute('aria-valuenow', percentage);
-        dom.globalProgressBar.style.backgroundColor = isError ? 'var(--red)' : 'var(--green)';
+    if (globalProgressBar) {
+        globalProgressBar.style.width = `${percentage}%`;
+        globalProgressBar.textContent = `${percentage}%`;
+        globalProgressBar.setAttribute('aria-valuenow', percentage);
+        globalProgressBar.classList.remove('bg-primary', 'bg-success', 'bg-danger');
+        if (isError) {
+            globalProgressBar.classList.add('bg-danger');
+        } else if (percentage >= 100) {
+            globalProgressBar.classList.add('bg-success');
+        } else {
+            globalProgressBar.classList.add('bg-primary');
+        }
     }
 }
 
@@ -732,50 +723,41 @@ export async function updateSpecificLogUI(logName, path, content, isError = fals
             styledContent = await workerManager.parseLogs(content, 'specificLogPanel');
         }
 
-        // `null` signale une réponse obsolète : ne pas écraser le panneau courant.
         if (styledContent === null) {
-            console.debug('[UI] Log spécifique ignoré : réponse obsolète');
             return;
         }
 
         domBatcher.scheduleUpdate('specific-log-ui', () => {
-            const headerText = resolveElement(dom.getSpecificLogHeaderTextPanel, dom.specificLogHeaderTextPanel);
-            const pathInfo = resolveElement(dom.getSpecificLogPathInfoPanel, dom.specificLogPathInfoPanel);
-            const outputContent = resolveElement(dom.getSpecificLogOutputContentPanel, dom.specificLogOutputContentPanel);
-            const specificLogContainer = resolveElement(dom.getSpecificLogContainerPanel, dom.specificLogContainerPanel);
-            const mainLogContainer = resolveElement(dom.getMainLogContainerPanel, dom.mainLogContainerPanel);
+            const headerText = resolveElement(dom.getSpecificLogHeaderTextPanel);
+            const pathInfo = resolveElement(dom.getSpecificLogPathInfoPanel);
+            const outputContent = resolveElement(dom.getSpecificLogOutputContentPanel);
+            const specificLogContainer = resolveElement(dom.getSpecificLogContainerPanel);
+            const mainLogContainer = resolveElement(dom.getMainLogContainerPanel);
 
-            if(headerText) headerText.textContent = isError ? `Erreur chargement "${logName}"` : `Log Spécifique: "${logName}"`;
-            if(pathInfo) pathInfo.textContent = path ? `(Source: ${path})` : "";
-            
-            if(outputContent) {
+            if (headerText) headerText.textContent = isError ? `Erreur chargement "${logName}"` : `Log Spécifique : "${logName}"`;
+            if (pathInfo) pathInfo.textContent = path ? `Source : ${path}` : "";
+
+            if (outputContent) {
                 outputContent.innerHTML = styledContent;
             }
-            
-            if(specificLogContainer) specificLogContainer.style.display = 'flex';
-            if(mainLogContainer) mainLogContainer.style.display = 'none';
-            if(outputContent) outputContent.scrollTop = 0;
+
+            if (specificLogContainer) specificLogContainer.style.display = 'flex';
+            if (mainLogContainer) mainLogContainer.style.display = 'none';
+            if (outputContent) outputContent.scrollTop = 0;
         });
     } catch (e) {
         console.debug('[UI] Log parsing aborted/obsolete:', e.message);
     }
 }
 
-/**
- * DOM-context wrapper around the shared logParserUtils.parseAndStyleLogContent.
- * Automatically uses DOMUpdateUtils.escapeHtml for XSS safety.
- *
- * @param {string} rawContent - Raw log content
- * @returns {string} - Styled HTML content
- */
 export function parseAndStyleLogContent(rawContent) {
     return _parseAndStyleLogContent(rawContent, DOMUpdateUtils.escapeHtml);
 }
 
 export async function updateMainLogOutputUI(htmlContent) {
-    const mainLogOutputPanel = resolveElement(dom.getMainLogOutputPanel, dom.mainLogOutputPanel);
-    const mainLogContainerPanel = resolveElement(dom.getMainLogContainerPanel, dom.mainLogContainerPanel);
-    const specificLogContainerPanel = resolveElement(dom.getSpecificLogContainerPanel, dom.specificLogContainerPanel);
+    const mainLogOutputPanel = resolveElement(dom.getMainLogOutputPanel);
+    const mainLogContainerPanel = resolveElement(dom.getMainLogContainerPanel);
+    const specificLogContainerPanel = resolveElement(dom.getSpecificLogContainerPanel);
 
     if (mainLogContainerPanel) mainLogContainerPanel.style.display = 'flex';
     if (specificLogContainerPanel) specificLogContainerPanel.style.display = 'none';
@@ -783,9 +765,7 @@ export async function updateMainLogOutputUI(htmlContent) {
     if (mainLogOutputPanel) {
         try {
             const styledContent = await workerManager.parseLogs(htmlContent, 'mainLogPanel');
-            // `null` signale une réponse obsolète : conserver le contenu affiché.
             if (styledContent === null) {
-                console.debug('[UI] Log principal ignoré : réponse obsolète');
                 return;
             }
             domBatcher.scheduleUpdate('main-log-output', () => {
@@ -797,5 +777,3 @@ export async function updateMainLogOutputUI(htmlContent) {
         }
     }
 }
-
-

@@ -4,9 +4,9 @@
 export const LOG_LINE_EMPTY_OR_WHITESPACE_PATTERN = /^\s*$/;
 
 export const LOG_TIMESTAMP_PATTERN = /^(?:\d{4}-\d{2}-\d{2}|\d{2}:\d{2}:\d{2})/;
-export const LOG_ERROR_PATTERN = /(?:erreur|error|échec|failed|exception|critical|fatal|crash)/i;
+export const LOG_ERROR_PATTERN = /(?<!\b0+\s+)(?:erreur|error|échec|failed|exception|critical|fatal|crash)/i;
 export const LOG_WARNING_PATTERN = /(?:warning|attention|avertissement|warn|caution|deprecated)/i;
-export const LOG_SUCCESS_PATTERN = /(?:success|réussi|terminé|completed|finished|done|✓|✔|ok\b)/i;
+export const LOG_SUCCESS_PATTERN = /(?:succès|success|réussi|terminé|completed|finished|done|✓|✔|ok\b)/i;
 export const LOG_INFO_PATTERN = /(?:info|information|démarrage|starting|lancement|initiated|status)/i;
 export const LOG_DEBUG_PATTERN = /(?:debug|trace|verbose|détail)/i;
 export const LOG_COMMAND_PATTERN = /^(?:commande:|command:|executing:|exécution:|\$|>)/i;

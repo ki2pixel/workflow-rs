@@ -1,0 +1,538 @@
+/* =============================================================================
+   Vuexy x workflow-rs — Couche domaine (Timeline, Télémétrie, Logs, Popups)
+   ============================================================================= */
+
+/* --- Topbar sticky Vuexy --- */
+.layout-navbar-full .layout-container {
+    flex-direction: column;
+}
+
+.topbar-affix {
+    position: sticky;
+    top: 0;
+    z-index: 1030;
+    width: 100%;
+}
+
+.topbar-affix .layout-navbar {
+    position: static;
+    block-size: auto;
+    min-block-size: 4rem;
+    flex-direction: column;
+    align-items: stretch;
+    background-color: rgba(var(--bs-paper-bg-rgb, 47, 51, 73), 0.94);
+    backdrop-filter: saturate(140%) blur(10px);
+    box-shadow: var(--bs-box-shadow-sm);
+}
+
+.topbar-affix .container-xxl {
+    padding-inline: 1.5rem;
+}
+
+.global-progress-affix {
+    display: none;
+    flex-direction: column;
+    background-color: rgba(var(--bs-body-bg-rgb, 37, 41, 60), 0.55);
+}
+
+.global-progress-container {
+    height: 12px;
+    display: none;
+    background-color: var(--bs-secondary-bg-subtle, rgba(255, 255, 255, 0.08));
+}
+
+#global-progress-bar {
+    width: 0%;
+    font-size: 0.6875rem;
+    font-weight: 600;
+    line-height: 12px;
+    transition: width 0.3s var(--motion-ease-standard), background-color 0.25s ease;
+}
+
+#global-progress-text {
+    display: none;
+}
+
+/* --- Panneau latéral sticky sur desktop --- */
+@media (min-width: 1200px) {
+    .dashboard-sidebar {
+        position: sticky;
+        top: calc(var(--topbar-height, 74px) + 1.25rem);
+    }
+}
+
+/* --- Timeline du pipeline --- */
+.workflow-wrapper,
+.steps-column,
+.workflow-pipeline {
+    width: 100%;
+}
+
+.pipeline-timeline {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    gap: var(--pipeline-gap);
+}
+
+.timeline-scroll-spacer {
+    width: 100%;
+    height: 30vh;
+    min-height: 180px;
+}
+
+.timeline-row {
+    display: grid;
+    grid-template-columns: var(--pipeline-rail-column-width) minmax(0, 1fr);
+    column-gap: var(--pipeline-rail-gap);
+    align-items: stretch;
+}
+
+.timeline-rail-column {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.timeline-cards-column {
+    min-width: 0;
+}
+
+.timeline-axis {
+    position: absolute;
+    left: calc((var(--pipeline-rail-column-width) / 2) - (var(--pipeline-axis-width) / 2));
+    top: 1.5rem;
+    bottom: 1.5rem;
+    width: var(--pipeline-axis-width);
+    background: linear-gradient(
+        180deg,
+        rgba(var(--bs-primary-rgb, 115, 103, 240), 0.45),
+        rgba(var(--bs-border-color-rgb, 68, 72, 94), 0.7)
+    );
+    border-radius: 999px;
+    pointer-events: none;
+    z-index: 0;
+}
+
+.timeline-node {
+    position: relative;
+    z-index: 2;
+    width: var(--pipeline-node-dot-size);
+    height: var(--pipeline-node-dot-size);
+    border-radius: 50%;
+    background-color: var(--bs-paper-bg, var(--bg-card));
+    border: var(--pipeline-node-border-width) solid var(--pipeline-color-idle);
+    box-shadow: 0 0 0 4px var(--bs-body-bg, var(--bg-dark));
+    transition: transform var(--motion-duration-fast) var(--motion-ease-standard),
+                border-color var(--motion-duration-medium) var(--motion-ease-standard),
+                box-shadow var(--motion-duration-medium) var(--motion-ease-standard),
+                background-color var(--motion-duration-medium) var(--motion-ease-standard);
+}
+
+.timeline-step {
+    position: relative;
+    z-index: 1;
+    border-left: 3px solid transparent;
+    transition: transform var(--motion-duration-medium) var(--motion-ease-standard),
+                box-shadow var(--motion-duration-medium) var(--motion-ease-standard),
+                border-color var(--motion-duration-medium) var(--motion-ease-standard),
+                opacity var(--motion-duration-medium) var(--motion-ease-standard);
+}
+
+.timeline-step:hover:not(.active-for-log-panel) {
+    transform: translateY(-2px);
+    box-shadow: var(--bs-box-shadow-lg);
+}
+
+.timeline-step.active-for-log-panel {
+    border-color: var(--bs-primary, #7367f0);
+    box-shadow: 0 0 0 2px rgba(var(--bs-primary-rgb, 115, 103, 240), 0.25), var(--bs-box-shadow);
+}
+
+.timeline-step.custom-sequence-selected {
+    border-color: var(--bs-warning, #ff9f43);
+    box-shadow: 0 0 0 2px rgba(var(--bs-warning-rgb, 255, 159, 67), 0.25), var(--bs-box-shadow);
+}
+
+.step.steps-hidden {
+    opacity: 0.25 !important;
+    transform: scale(0.985) !important;
+    pointer-events: none;
+}
+
+/* Statuts des cartes & nœuds timeline */
+.timeline-step[data-status="running"],
+.timeline-step[data-status="starting"],
+.timeline-step[data-status="stopping"],
+.timeline-step[data-status="initiated"] {
+    border-left-color: var(--bs-info, #00bad1);
+    border-color: rgba(var(--bs-info-rgb, 0, 186, 209), 0.45);
+    box-shadow: 0 0 0 1px rgba(var(--bs-info-rgb, 0, 186, 209), 0.25), var(--bs-box-shadow);
+}
+
+.timeline-row:has(.timeline-step[data-status="running"]) .timeline-node,
+.timeline-row:has(.timeline-step[data-status="starting"]) .timeline-node,
+.timeline-row:has(.timeline-step[data-status="stopping"]) .timeline-node,
+.timeline-row:has(.timeline-step[data-status="initiated"]) .timeline-node {
+    border-color: var(--bs-info, #00bad1);
+    background-color: var(--bs-info, #00bad1);
+    box-shadow: 0 0 0 4px var(--bs-body-bg), 0 0 0 8px rgba(var(--bs-info-rgb, 0, 186, 209), 0.25);
+}
+
+.timeline-step[data-status="completed"],
+.timeline-step[data-status="success"] {
+    border-left-color: var(--bs-success, #28c76f);
+}
+
+.timeline-row:has(.timeline-step[data-status="completed"]) .timeline-node,
+.timeline-row:has(.timeline-step[data-status="success"]) .timeline-node {
+    border-color: var(--bs-success, #28c76f);
+    background-color: var(--bs-success, #28c76f);
+}
+
+.timeline-step[data-status="failed"],
+.timeline-step[data-status="error"],
+.timeline-step[data-status="cancelled"] {
+    border-left-color: var(--bs-danger, #ff4c51);
+    border-color: rgba(var(--bs-danger-rgb, 255, 76, 81), 0.4);
+}
+
+.timeline-row:has(.timeline-step[data-status="failed"]) .timeline-node,
+.timeline-row:has(.timeline-step[data-status="error"]) .timeline-node,
+.timeline-row:has(.timeline-step[data-status="cancelled"]) .timeline-node {
+    border-color: var(--bs-danger, #ff4c51);
+    background-color: var(--bs-danger, #ff4c51);
+}
+
+.timeline-step[data-status="warning"],
+.timeline-step[data-status="paused"],
+.timeline-step[data-status="pending"] {
+    border-left-color: var(--bs-warning, #ff9f43);
+}
+
+.timeline-row:has(.timeline-step[data-status="warning"]) .timeline-node,
+.timeline-row:has(.timeline-step[data-status="paused"]) .timeline-node {
+    border-color: var(--bs-warning, #ff9f43);
+    background-color: var(--bs-warning, #ff9f43);
+}
+
+.timeline-head {
+    padding: 0.9rem 1.25rem;
+    border-bottom: 1px solid var(--bs-border-color);
+}
+
+.timeline-body {
+    padding: 1rem 1.25rem;
+}
+
+.step-selection-order-number:empty {
+    display: none;
+}
+
+/* Barre de progression d'étape */
+.progress-bar-wrapper {
+    height: 16px;
+    background-color: var(--bs-secondary-bg-subtle, rgba(255, 255, 255, 0.08));
+}
+
+.progress-bar-step {
+    width: 0%;
+    font-size: 0.72rem;
+    font-weight: 600;
+    line-height: 16px;
+    position: relative;
+    overflow: hidden;
+    transition: width 0.35s var(--motion-ease-standard), background-color 0.25s ease;
+}
+
+.progress-bar-step[data-active="true"]::after {
+    content: '';
+    position: absolute;
+    top: 0;
+    left: -100%;
+    width: 100%;
+    height: 100%;
+    background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.24), transparent);
+    animation: progressShine 1.8s infinite;
+}
+
+.progress-text-step {
+    white-space: pre-line;
+}
+
+.progress-text-step[data-processing="true"] {
+    animation: textPulse 1.6s ease-in-out infinite;
+}
+
+/* --- Spinner de chargement générique (fetchWithLoadingState) --- */
+button[data-loading="true"] {
+    pointer-events: none;
+    opacity: 0.75;
+}
+
+button[data-loading="true"]::before {
+    content: '';
+    display: inline-block;
+    width: 0.85em;
+    height: 0.85em;
+    margin-right: 0.4rem;
+    border: 2px solid currentColor;
+    border-top-color: transparent;
+    border-radius: 50%;
+    animation: spin 0.75s linear infinite;
+}
+
+/* --- Moniteur système --- */
+.monitor-bar-container {
+    height: 8px;
+    background-color: var(--bs-secondary-bg-subtle, rgba(255, 255, 255, 0.08));
+}
+
+.monitor-bar {
+    width: 0%;
+    background-color: var(--bs-success, #28c76f);
+    transition: width 0.45s ease-out, background-color 0.35s ease;
+}
+
+.monitor-bar[data-usage-level="low"] {
+    background-color: var(--bs-success, #28c76f);
+}
+
+.monitor-bar[data-usage-level="medium"] {
+    background-color: var(--bs-warning, #ff9f43);
+}
+
+.monitor-bar[data-usage-level="high"] {
+    background-color: var(--bs-danger, #ff4c51);
+}
+
+.system-monitor-widget.minimized .monitor-body-full {
+    display: none !important;
+}
+
+.monitor-compact-line {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+/* --- Téléchargements locaux --- */
+.local-downloads-list-container {
+    max-height: 320px;
+    overflow-y: auto;
+}
+
+.downloads-toggle--alert {
+    border-color: var(--bs-danger, #ff4c51) !important;
+    color: var(--bs-danger, #ff4c51) !important;
+}
+
+.status-list .filename {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    max-width: 100%;
+}
+
+/* --- Modale de logs & terminal --- */
+.logs-content-wrapper {
+    max-height: 88vh;
+}
+
+.log-panel-subheader .badge:empty {
+    display: none;
+}
+
+.log-output,
+.specific-log-output {
+    background-color: var(--log-bg);
+    color: var(--log-text);
+    font-family: var(--bs-font-monospace, 'SFMono-Regular', Consolas, monospace);
+    font-size: 0.875rem;
+    line-height: 1.5;
+    max-height: 52vh;
+    overflow-y: auto;
+    white-space: pre-wrap;
+    word-break: break-word;
+    border-radius: 0 0 calc(var(--bs-card-border-radius) - 1px) calc(var(--bs-card-border-radius) - 1px);
+}
+
+.log-output:empty::before {
+    content: "En attente de logs...";
+    color: var(--text-muted);
+    font-style: italic;
+}
+
+.specific-log-output:empty::before {
+    content: "Aucun log spécifique chargé.";
+    color: var(--text-muted);
+    font-style: italic;
+}
+
+.log-line {
+    display: block;
+    margin: 2px 0;
+    padding: 3px 8px;
+    border-radius: 4px;
+    border-left: 3px solid transparent;
+}
+
+.log-line.log-success {
+    background-color: rgba(40, 199, 111, 0.14);
+    border-left-color: var(--bs-success, #28c76f);
+    color: var(--bs-success-text-emphasis, #7edda9);
+}
+
+.log-line.log-warning {
+    background-color: rgba(255, 159, 67, 0.14);
+    border-left-color: var(--bs-warning, #ff9f43);
+    color: var(--bs-warning-text-emphasis, #ffc58e);
+}
+
+.log-line.log-error {
+    background-color: rgba(255, 76, 81, 0.15);
+    border-left-color: var(--bs-danger, #ff4c51);
+    color: var(--bs-danger-text-emphasis, #ff9497);
+    font-weight: 500;
+}
+
+.log-line.log-info {
+    background-color: rgba(0, 186, 209, 0.14);
+    border-left-color: var(--bs-info, #00bad1);
+    color: var(--bs-info-text-emphasis, #66d6e3);
+}
+
+.log-line.log-debug {
+    background-color: rgba(128, 131, 144, 0.12);
+    border-left-color: var(--bs-secondary, #808390);
+    color: var(--text-muted);
+    font-size: 0.84em;
+}
+
+.log-line.log-command {
+    background-color: rgba(115, 103, 240, 0.16);
+    border-left-color: var(--bs-primary, #7367f0);
+    color: var(--bs-primary-text-emphasis, #aba4f6);
+    font-weight: 500;
+}
+
+.log-line.log-progress {
+    background-color: rgba(115, 103, 240, 0.12);
+    border-left-color: var(--bs-primary, #7367f0);
+}
+
+/* --- Popups & CSV Prompt --- */
+.popup-list .order-prefix {
+    font-weight: 700;
+    color: var(--bs-warning, #ff9f43);
+    margin-right: 0.5rem;
+}
+
+.csv-workflow-prompt-content .workflow-steps {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 0.4rem;
+}
+
+.csv-workflow-prompt-content .step-arrow {
+    color: var(--bs-primary, #7367f0);
+    font-weight: 700;
+}
+
+/* --- Notifications Toasts --- */
+#notifications-area {
+    top: calc(var(--topbar-height, 74px) + 12px);
+    z-index: 1090;
+    max-width: min(380px, calc(100vw - 24px));
+}
+
+.toast.vuexy-toast {
+    background-color: var(--bs-paper-bg, #2f3349);
+    border: 1px solid var(--bs-border-color, #44485e);
+    border-left-width: 4px;
+    box-shadow: var(--bs-box-shadow-lg);
+}
+
+.toast.vuexy-toast.toast-info { border-left-color: var(--bs-info, #00bad1); }
+.toast.vuexy-toast.toast-success { border-left-color: var(--bs-success, #28c76f); }
+.toast.vuexy-toast.toast-warning { border-left-color: var(--bs-warning, #ff9f43); }
+.toast.vuexy-toast.toast-error { border-left-color: var(--bs-danger, #ff4c51); }
+
+/* --- Animations --- */
+@keyframes progressShine {
+    0% { left: -100%; }
+    100% { left: 100%; }
+}
+
+@keyframes textPulse {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.72; }
+}
+
+@keyframes spin {
+    0% { transform: rotate(0deg); }
+    100% { transform: rotate(360deg); }
+}
+
+@keyframes highlightFlash {
+    0% { box-shadow: 0 0 0 0 rgba(var(--bs-primary-rgb, 115, 103, 240), 0.5); }
+    100% { box-shadow: 0 0 0 10px transparent; }
+}
+
+.section-focus-highlight {
+    animation: highlightFlash 0.35s ease-out;
+    border-radius: 0.375rem;
+}
+
+/* --- Responsive mobile --- */
+@media (max-width: 767.98px) {
+    .topbar-affix .container-xxl {
+        padding-inline: 0.75rem;
+    }
+
+    .timeline-row {
+        grid-template-columns: 1fr;
+    }
+
+    .timeline-rail-column,
+    .timeline-axis {
+        display: none;
+    }
+
+    .timeline-head,
+    .timeline-body {
+        padding: 0.875rem 1rem;
+    }
+
+    .node-actions {
+        width: 100%;
+    }
+
+    .node-actions button {
+        flex: 1 1 auto;
+        justify-content: center;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .timeline-step,
+    .timeline-node,
+    .progress-bar-step,
+    .monitor-bar {
+        transition: none !important;
+        animation: none !important;
+    }
+
+    .timeline-step:hover:not(.active-for-log-panel) {
+        transform: none;
+    }
+
+    .progress-bar-step[data-active="true"]::after,
+    .progress-text-step[data-processing="true"],
+    .section-focus-highlight {
+        animation: none !important;
+    }
+}

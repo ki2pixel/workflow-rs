@@ -2,9 +2,22 @@
 
 ## Tâche en cours
 
-**Correctif du gel de l'overlay de logs pendant une STEP (D-084, 2026-11-26).** La référence de focus est sortie d'`AppState` vers `popupManager.js`, et le diff de diagnostic de `main.js` est borné aux objets simples avec garde de cycles. Les contrôles statiques, le harnais Node et les tests de rendu Minijinja sont verts ; seule la validation visuelle navigateur (ouverture de l'overlay pendant une STEP) reste à faire.
+**Aucune tâche active bloquante** — Refonte visuelle frontend Vuexy v10.11.1 (`D-085`) et correctifs post-revue (coloration des journaux `0 échec(s)`/`Succès:` et progression temps réel STEP3 `YAMNET_PROGRESS`/`ECAPA_PROGRESS`) validés par tests JS, Playwright Brave E2E, `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` (742 passés / 2 ignorés) et `cargo build --release -p workflow-server -p workflow-cli`.
 
 ## Dernière session
+
+- [2026-11-28 22:21:30] **Correctifs logs & progression STEP3** :
+  - `assets/web/static/utils/logPatterns.js` : exclusion des compteurs à zéro (`(?<!\b0+\s+)`) dans `LOG_ERROR_PATTERN` pour que `0 échec(s)` n'apparaisse plus en rouge, et ajout de `succès` à `LOG_SUCCESS_PATTERN`.
+  - `crates/workflow-steps/src/step3/mod.rs` & `crates/workflow-server/src/progress.rs` : émission de `YAMNET_PROGRESS` toutes les 50 fenêtres + prise en compte monotone de `YAMNET_PROGRESS` (`0→10 %`), `ECAPA_PROGRESS` (`10→95 %`), `INTERNAL_PROGRESS` (`95→100 %`, ou `10→100 %` sans parole) et `SKIP_NO_AUDIO`.
+  - `assets/web/static/uiUpdater.js` : prise en charge explicite de `progress_current_fractional == 0` et calcul `(k/N)` multi-vidéos exact via `Math.floor(fractional) + 1`.
+  - Binaire `target/release/workflow-server` et `target/release/workflow-cli` recompilés (recharger la page Web et redémarrer le serveur `:5004` s'il tournait déjà pour charger le nouveau binaire).
+
+- [2026-11-28 22:00:30] **Refonte visuelle frontend Vuexy v10.11.1 (D-085)** :
+  - Socle offline compatible CSP stricte dans `assets/web/static/vendor/` (`vuexy-core.css`, `bootstrap.bundle.min.js` sans `eval`, `tabler-subset.css` à 44 icônes Tabler SVG).
+  - Template `assets/web/templates/index_new.html` refondu en dashboard 2 colonnes sans sidebar (`col-xl-8` timeline + `col-xl-4` panneau sticky Moniteur Système / Webhook / Téléchargements), thème sombre par défaut (`Vuexy Dark` / `Vuexy Light`), exposition du nom GPU, du disque (`/api/system_monitor`) et du statut webhook (`/api/csv_monitor_status`).
+  - Feuilles CSS consolidées dans `assets/web/static/css/{variables,themes,base,vuexy-workflow}.css` et anciennes feuilles modulaires supprimées ; modules ES mis à jour (`popupManager.js`, `themeManager.js`, `utils.js`, `scrollManager.js`, `downloadsListManager.js`, `uiUpdater.js`, `apiService.js`, `eventHandlers.js`, `csvWorkflowPrompt.js`, `main.js`) avec correctifs des accesseurs `dom.get*()`, sans casser `D-084`.
+  - Tests serveur (`crates/workflow-server/src/http.rs`) et documentation/skills frontend (`assets/web/README.md`, `frontend-timeline-designer`, `logs-overlay-conductor`) mis à jour.
+  - Note : l'ouverture de l'overlay de logs pendant une vraie exécution STEP hardware (`D-084`) reste à observer si besoin en exploitation réelle (l'ouverture/fermeture Escape/restauration de focus a été validée dans Playwright).
 
 - [2026-11-26] **Correctif du gel de l'overlay de logs (D-084)** :
   - `popupManager.js` : le déclencheur de popup est mémorisé dans une variable

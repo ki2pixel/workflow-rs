@@ -15,19 +15,75 @@ export function formatElapsedTime(startTime) {
     return timeStr;
 }
 
-export function showNotification(message, type = 'info') { // type can be 'info', 'success', 'error', 'warning'
+const TOAST_META = {
+    info: { icon: 'tabler-info-circle', color: 'text-info', title: 'Information' },
+    success: { icon: 'tabler-circle-check', color: 'text-success', title: 'Succès' },
+    warning: { icon: 'tabler-alert-triangle', color: 'text-warning', title: 'Attention' },
+    error: { icon: 'tabler-circle-x', color: 'text-danger', title: 'Erreur' }
+};
+
+export function showNotification(message, type = 'info', duration = 5000) {
     const notificationsArea = getNotificationsArea();
     if (!notificationsArea) return;
-    const notif = document.createElement('div');
-    notif.className = `notification ${type}`;
-    notif.textContent = message;
-    notificationsArea.appendChild(notif);
-    setTimeout(() => {
-        notif.remove();
-    }, 5000);
+
+    const safeType = TOAST_META[type] ? type : 'info';
+    const meta = TOAST_META[safeType];
+
+    const toastEl = document.createElement('div');
+    toastEl.className = `toast vuexy-toast toast-${safeType}`;
+    toastEl.setAttribute('role', safeType === 'error' ? 'alert' : 'status');
+    toastEl.setAttribute('aria-live', safeType === 'error' ? 'assertive' : 'polite');
+    toastEl.setAttribute('aria-atomic', 'true');
+
+    const headerEl = document.createElement('div');
+    headerEl.className = 'toast-header py-2';
+
+    const iconEl = document.createElement('i');
+    iconEl.className = `icon-base ti ${meta.icon} icon-18px ${meta.color} me-2`;
+
+    const titleEl = document.createElement('strong');
+    titleEl.className = 'me-auto small';
+    titleEl.textContent = meta.title;
+
+    const closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.className = 'btn-close';
+    closeBtn.setAttribute('data-bs-dismiss', 'toast');
+    closeBtn.setAttribute('aria-label', 'Fermer la notification');
+
+    headerEl.appendChild(iconEl);
+    headerEl.appendChild(titleEl);
+    headerEl.appendChild(closeBtn);
+
+    const bodyEl = document.createElement('div');
+    bodyEl.className = 'toast-body pt-1 pb-2 small';
+    bodyEl.textContent = String(message ?? '');
+
+    toastEl.appendChild(headerEl);
+    toastEl.appendChild(bodyEl);
+    notificationsArea.appendChild(toastEl);
+
+    const ToastClass = globalThis.bootstrap && typeof globalThis.bootstrap.Toast === 'function'
+        ? globalThis.bootstrap.Toast
+        : null;
+
+    if (ToastClass) {
+        const instance = ToastClass.getOrCreateInstance(toastEl, {
+            autohide: true,
+            delay: duration
+        });
+        toastEl.addEventListener('hidden.bs.toast', () => {
+            instance.dispose();
+            toastEl.remove();
+        }, { once: true });
+        instance.show();
+    } else {
+        toastEl.classList.add('show');
+        closeBtn.addEventListener('click', () => toastEl.remove());
+        setTimeout(() => toastEl.remove(), duration);
+    }
 }
 
-// Web Notifications API helpers
 export async function ensureBrowserNotificationsPermission() {
     if (!('Notification' in window)) {
         console.warn('[Notifications] Browser does not support Notification API');

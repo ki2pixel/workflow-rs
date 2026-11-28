@@ -15,11 +15,22 @@
 | Standards agents | `codingstandards.md` aligné sur `template`, `post/`, `qa/`, `vision/`, les sous-commandes CLI et les décisions D-062 → D-072. | D-072 |
 
 - Backend de production : Rust `:5004` headless via `scripts/switch-rust.sh` ;
-  interface web legacy `assets/web` uniquement (D-028).
+  interface web Vuexy `assets/web` uniquement (D-028, D-085).
 - Webhook activé dans la configuration depuis le 2026-10-23 ; il ne tourne que
   si le serveur est démarré.
 - Verrou matériel : `/tmp/workflow-rs-hw.lock` ; runtime `runtime/`, sortie
   finalisée `/mnt/cache`.
+- [2026-11-28 22:21:30] - Correctifs logs (`0 échec(s)`/`Succès:`) et
+  progression temps réel STEP3 (`YAMNET_PROGRESS` + `ECAPA_PROGRESS` +
+  `INTERNAL_PROGRESS` monotone, `uiUpdater.js` multi-vidéos) ; suite complète
+  `cargo fmt/clippy`, `cargo test --workspace` (742 passés, 2 ignorés),
+  `cargo build --release` et vérification Playwright Brave E2E réussies.
+- [2026-11-28 22:00:30] - Refonte visuelle frontend Vuexy v10.11.1 (D-085) —
+  layout 2 colonnes sans sidebar (`layout-without-menu`), Bootstrap 5.3.5 sans
+  `eval`, sous-ensemble Tabler hors-ligne, mode sombre par défaut + mode clair,
+  exposition Disque/GPU/Webhook ; validé par Playwright Brave headless,
+  `node --check`, CSP, `cargo fmt/clippy`, `cargo test --workspace` (737
+  passés, 2 ignorés) et `cargo build --release`.
 - 2026-11-26 : Correctif du gel de l'overlay de logs pendant une STEP (D-084) — la référence de focus du popup quitte `AppState` pour une variable de module dans `popupManager.js`, et `findStateChanges()` (`main.js`) ne parcourt plus que les objets simples avec garde de cycles. Validation statique, harnais Node temporaire et tests de rendu Minijinja verts ; validation visuelle navigateur à faire. Aucun changement backend ni legacy.
 - 2026-11-22 : Activation production des garde-fous Corpus 4 (D-083) — les cinq drapeaux sont actifs dans `config/config.toml` (`a7_global_fallback`, `a1_native_ambiguous_guard`, `a1_66m_prior`, `a2_review_triage`, priors `"Un Jour Un Doc"` et `"Les Marseillais"`). Backfill `email sync --limit 200` : 104 missions (lots 2–367, lot 115 présent). Canaries production : A7 4/4 (278/327/379/116, ce dernier applique `lmf.png`), A1 34/34 revues de garde sur `363`, 58/58 applies conservés sur `361`, 3/3 rétrogradés `66 Minutes` sur `101`, A2 UJUD 2 applies `review_banner_apply` et 280 `review_only` non noopé ; 279 *C'est la famille* préservé. Build release serveur/CLI et `switch-rust.sh check` verts.
 - 2026-11-22 : Correctifs A7/A2 et reprise du déploiement Corpus 4 (D-082) — normalisation des préfixes broadcast (`M6 - `, `W9 - `, etc.) et matching flou Dice ≥ 0,75 / Jaccard ≥ 0,60 dans `a7.rs` ; prior d'émission A2 exécuté avant le triage, `review_only` marqué et protégé du triage dans `a2.rs` ; résolution d'émission en cascade (source → stem → mission → PNG `docs/` unique, fail-closed) dans `run.rs`. Canaries : 278/327/379/116 A7 verts (116 applique `lmf.png` du lot 115), 31 UJUD avec `review_banner_apply`, 280 Les Marseillais avec `review_only` ; 279 reclassé *C'est la famille* (calque et logo source). Validation : 221 tests `post::`, 739 tests workspace listés (737 exécutés + 2 ignorés), `fmt`, clippy et build release verts.

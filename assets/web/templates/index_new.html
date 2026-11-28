@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="fr">
+<html lang="fr" class="layout-compact" dir="ltr" data-skin="default" data-bs-theme="dark" data-theme="dark-pro">
 
 <head>
     <meta charset="UTF-8">
@@ -9,247 +9,477 @@
     <meta name="csrf-token" content="{{ csrf_token() if csrf_token else '' }}">
     <meta name="worker-token" content="{{ worker_token if worker_token else '' }}">
     <title>Workflow Manager</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='vendor/vuexy-core.css') }}?v={{ cache_buster }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='vendor/tabler-subset.css') }}?v={{ cache_buster }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/variables.css') }}?v={{ cache_buster }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/themes.css') }}?v={{ cache_buster }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/base.css') }}?v={{ cache_buster }}">
-    <link rel="stylesheet" href="{{ url_for('static', filename='css/layout.css') }}?v={{ cache_buster }}">
-
-    <link rel="stylesheet" href="{{ url_for('static', filename='css/components/notifications.css') }}?v={{ cache_buster }}">
-    <link rel="stylesheet" href="{{ url_for('static', filename='css/components/controls.css') }}?v={{ cache_buster }}">
-    <link rel="stylesheet" href="{{ url_for('static', filename='css/components/steps.css') }}?v={{ cache_buster }}">
-    <link rel="stylesheet" href="{{ url_for('static', filename='css/components/logs.css') }}?v={{ cache_buster }}">
-    <link rel="stylesheet" href="{{ url_for('static', filename='css/components/workflow-buttons.css') }}?v={{ cache_buster }}">
-    <link rel="stylesheet" href="{{ url_for('static', filename='css/components/popups.css') }}?v={{ cache_buster }}">
-    <link rel="stylesheet" href="{{ url_for('static', filename='css/components/downloads.css') }}?v={{ cache_buster }}">
-    <link rel="stylesheet" href="{{ url_for('static', filename='css/components/widgets.css') }}?v={{ cache_buster }}">
-    <link rel="stylesheet" href="{{ url_for('static', filename='css/components/csv-workflow-prompt.css') }}?v={{ cache_buster }}">
-    <link rel="stylesheet" href="{{ url_for('static', filename='css/utils/animations.css') }}?v={{ cache_buster }}">
-    <link rel="stylesheet" href="{{ url_for('static', filename='css/features/responsive.css') }}?v={{ cache_buster }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/vuexy-workflow.css') }}?v={{ cache_buster }}">
 </head>
 
 <body>
     <a href="#workflow-steps" class="skip-link">Passer au contenu principal (Étapes du Workflow)</a>
-    <div id="notifications-area" aria-live="assertive"></div>
+    <div id="notifications-area" class="toast-container position-fixed end-0 p-3" aria-live="assertive"></div>
 
-    <div class="topbar-affix" id="topbar-affix">
-        <div class="unified-controls-section unified-controls--topbar" id="topbar-controls">
-            <div class="workflow-controls">
-                <div class="sequence-controls">
-                    <div class="control-group control-group--primary" role="group" aria-label="Actions principales du workflow">
-                        <button id="run-all-steps-button">✨ Lancer le Workflow Complet (1-8)</button>
+    <div class="layout-wrapper layout-navbar-full layout-without-menu">
+        <div class="layout-container">
+            <header class="topbar-affix" id="topbar-affix">
+                <nav class="layout-navbar navbar navbar-expand-xl align-items-center bg-navbar-theme border-bottom w-100" id="topbar-controls" aria-label="Barre de contrôle du workflow">
+                    <div class="container-xxl d-flex flex-wrap align-items-center justify-content-between gap-3 py-2">
+                        <div class="d-flex align-items-center gap-3">
+                            <a href="/" class="app-brand-link text-decoration-none d-flex align-items-center gap-2">
+                                <span class="avatar avatar-sm">
+                                    <span class="avatar-initial rounded bg-label-primary">
+                                        <i class="icon-base ti tabler-bolt icon-20px"></i>
+                                    </span>
+                                </span>
+                                <div class="d-flex flex-column">
+                                    <span class="fw-bold text-heading lh-sm">Workflow Manager</span>
+                                    <small class="text-body-secondary lh-1">Pipeline Rust</small>
+                                </div>
+                            </a>
+                            <span id="sequence-global-badge" class="badge rounded-pill bg-label-secondary d-none d-md-inline-flex align-items-center gap-1">
+                                <i class="icon-base ti tabler-clock icon-14px"></i>
+                                <span id="sequence-global-badge-text">En attente</span>
+                            </span>
+                        </div>
+
+                        <div class="workflow-controls d-flex flex-wrap align-items-center gap-2">
+                            <div class="sequence-controls d-flex flex-wrap align-items-center gap-2">
+                                <div class="control-group control-group--primary d-flex align-items-center" role="group" aria-label="Actions principales du workflow">
+                                    <button type="button" id="run-all-steps-button" class="btn btn-primary d-inline-flex align-items-center gap-2">
+                                        <i class="icon-base ti tabler-sparkles icon-18px"></i>
+                                        <span>Workflow Complet (1-8)</span>
+                                    </button>
+                                </div>
+                                <div class="control-group control-group--secondary d-flex flex-wrap align-items-center gap-2" role="group" aria-label="Actions secondaires du workflow">
+                                    <button type="button" id="run-custom-sequence-button" class="btn btn-label-warning d-inline-flex align-items-center gap-2" disabled>
+                                        <i class="icon-base ti tabler-list-check icon-18px"></i>
+                                        <span>Séquence Perso</span>
+                                        <span id="custom-sequence-count" class="badge rounded-pill bg-warning text-dark">0</span>
+                                    </button>
+                                    <button type="button" id="clear-custom-sequence-button" class="btn btn-label-secondary btn-icon" disabled title="Vider la sélection" aria-label="Vider la séquence personnalisée" data-bs-toggle="tooltip" data-bs-placement="bottom">
+                                        <i class="icon-base ti tabler-trash icon-18px"></i>
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="d-flex align-items-center gap-2 ms-xl-auto">
+                            <button type="button" id="theme-quick-toggle" class="btn btn-icon btn-text-secondary rounded-pill" title="Basculer thème sombre/clair" aria-label="Basculer entre thème sombre et thème clair" data-bs-toggle="tooltip" data-bs-placement="bottom">
+                                <i id="theme-quick-icon" class="icon-base ti tabler-sun icon-20px"></i>
+                            </button>
+                            <button type="button" id="toggle-local-downloads" class="btn btn-label-secondary downloads-toggle d-inline-flex align-items-center gap-2" aria-pressed="true" title="Afficher/Masquer les Téléchargements Locaux" data-bs-toggle="tooltip" data-bs-placement="bottom">
+                                <i class="icon-base ti tabler-download icon-18px"></i>
+                                <span class="d-none d-sm-inline">Téléchargements</span>
+                            </button>
+                            <button type="button" id="settings-toggle" class="btn btn-label-primary settings-toggle d-inline-flex align-items-center gap-2" aria-haspopup="true" aria-expanded="false" aria-controls="settings-panel" title="Afficher les réglages (touche S)">
+                                <i class="icon-base ti tabler-settings icon-18px"></i>
+                                <span class="d-none d-sm-inline">Réglages</span>
+                            </button>
+                        </div>
                     </div>
-                    <div class="control-group control-group--secondary" role="group" aria-label="Actions secondaires du workflow">
-                        <button id="run-custom-sequence-button" disabled>🎯 Lancer Séquence Personnalisée</button>
-                        <button id="clear-custom-sequence-button" disabled>🗑️ Vider Séquence</button>
-                        <button id="toggle-local-downloads" class="downloads-toggle" aria-pressed="true" title="Afficher/Masquer les Téléchargements Locaux">📥 Téléchargements</button>
-                        <button id="settings-toggle" class="settings-toggle" aria-haspopup="true" aria-expanded="false" aria-controls="settings-panel" title="Afficher les options">⚙️ Settings</button>
+
+                    <div class="global-progress-affix w-100 border-top" id="global-progress-affix">
+                        <div class="container-xxl py-2">
+                            <div class="d-flex align-items-center justify-content-between gap-3 mb-1">
+                                <div id="global-progress-text" class="small fw-medium" aria-live="polite"></div>
+                            </div>
+                            <div class="progress global-progress-container" id="global-progress-container">
+                                <div id="global-progress-bar" class="progress-bar progress-bar-striped progress-bar-animated bg-primary" role="progressbar" aria-valuenow="0" aria-valuemin="0" aria-valuemax="100">0%</div>
+                            </div>
+                        </div>
                     </div>
+                </nav>
+            </header>
+
+            <div class="layout-page">
+                <div class="content-wrapper">
+                    <main class="container-xxl flex-grow-1 container-p-y">
+                        <div class="row g-6 align-items-start">
+                            <div class="col-12 col-xl-8">
+                                <div class="workflow-wrapper compact-mode" id="workflow-wrapper">
+                                    <div class="steps-column w-100" id="steps-column">
+                                        <section id="workflow-steps" class="workflow-pipeline" role="region" aria-label="Pipeline de traitement">
+                                            <div class="pipeline-timeline" role="list">
+                                                <div class="timeline-axis" aria-hidden="true"></div>
+                                                {% for step_key, config in steps_config.items() %}
+                                                {% if config %}
+                                                <div class="timeline-row">
+                                                    <div class="timeline-rail-column" aria-hidden="true">
+                                                        <div class="timeline-node" data-step="{{ step_key }}"></div>
+                                                    </div>
+                                                    <div class="timeline-cards-column">
+                                                        <article class="step timeline-step card" id="step-{{ step_key }}" data-step-key="{{ step_key }}" data-step-name="{{ config.display_name }}" data-status="idle" role="listitem" tabindex="0">
+                                                            <div class="timeline-content">
+                                                                <div class="timeline-head card-header d-flex justify-content-between align-items-center gap-3">
+                                                                    <div class="step-title-group d-flex align-items-center flex-wrap gap-2">
+                                                                        <span class="avatar avatar-sm step-avatar">
+                                                                            <span class="avatar-initial rounded bg-label-primary step-icon">
+                                                                                {% if step_key == 'STEP1' %}
+                                                                                <i class="icon-base ti tabler-archive icon-18px"></i>
+                                                                                {% elif step_key == 'STEP2' %}
+                                                                                <i class="icon-base ti tabler-scissors icon-18px"></i>
+                                                                                {% elif step_key == 'STEP3' %}
+                                                                                <i class="icon-base ti tabler-music icon-18px"></i>
+                                                                                {% elif step_key == 'STEP4' %}
+                                                                                <i class="icon-base ti tabler-focus-2 icon-18px"></i>
+                                                                                {% elif step_key == 'STEP5' %}
+                                                                                <i class="icon-base ti tabler-braces icon-18px"></i>
+                                                                                {% elif step_key == 'STEP6' %}
+                                                                                <i class="icon-base ti tabler-cpu icon-18px"></i>
+                                                                                {% elif step_key == 'STEP7' %}
+                                                                                <i class="icon-base ti tabler-package icon-18px"></i>
+                                                                                {% elif step_key == 'STEP8' %}
+                                                                                <i class="icon-base ti tabler-movie icon-18px"></i>
+                                                                                {% else %}
+                                                                                <i class="icon-base ti tabler-settings icon-18px"></i>
+                                                                                {% endif %}
+                                                                            </span>
+                                                                        </span>
+                                                                        <h2 class="h6 mb-0 fw-semibold">{{ config.display_name }}</h2>
+                                                                        <span class="step-state-chip state-idle badge rounded-pill bg-label-secondary" id="state-chip-{{ step_key }}" aria-live="polite">Prêt</span>
+                                                                    </div>
+                                                                    <div class="step-selection-control d-flex align-items-center gap-2">
+                                                                        <span class="step-selection-order-number badge rounded-pill bg-label-warning" id="order-{{step_key}}"></span>
+                                                                        <input type="checkbox" class="form-check-input custom-sequence-checkbox mt-0" data-step-key="{{ step_key }}" title="Sélectionner pour séquence personnalisée" aria-label="Sélectionner {{ config.display_name }} pour séquence personnalisée">
+                                                                    </div>
+                                                                </div>
+
+                                                                <div class="timeline-body card-body">
+                                                                    <div class="d-flex flex-wrap align-items-center justify-content-between gap-3">
+                                                                        <div class="status-line d-flex align-items-center flex-wrap gap-2">
+                                                                            <span class="text-body-secondary small">Statut :</span>
+                                                                            <span id="status-{{ step_key }}" class="status-badge status-idle badge bg-label-secondary" aria-live="polite">Prêt</span>
+                                                                            <span class="timer small text-body-secondary font-monospace" id="timer-{{ step_key }}"></span>
+                                                                        </div>
+                                                                        <div class="node-actions step-controls d-flex flex-wrap align-items-center gap-2">
+                                                                            <button type="button" class="btn btn-sm btn-success run-button d-inline-flex align-items-center gap-1" data-step="{{ step_key }}">
+                                                                                <i class="icon-base ti tabler-player-play icon-16px"></i>
+                                                                                <span>Lancer</span>
+                                                                            </button>
+                                                                            <button type="button" class="btn btn-sm btn-label-danger cancel-button d-inline-flex align-items-center gap-1" data-step="{{ step_key }}" disabled>
+                                                                                <i class="icon-base ti tabler-player-stop icon-16px"></i>
+                                                                                <span>Annuler</span>
+                                                                            </button>
+                                                                        </div>
+                                                                    </div>
+
+                                                                    <div class="step-progress-container mt-3" id="progress-container-{{ step_key }}" style="display: none;">
+                                                                        <div class="progress progress-bar-wrapper">
+                                                                            <div class="progress-bar progress-bar-step" id="progress-bar-{{ step_key }}" role="progressbar" aria-valuenow="0" aria-valuemin="0" aria-valuemax="100">0%</div>
+                                                                        </div>
+                                                                        <div class="progress-text-step small text-body-secondary mt-2" id="progress-text-{{ step_key }}" aria-live="polite"></div>
+                                                                    </div>
+
+                                                                    {% if config.specific_logs %}
+                                                                    <div class="specific-log-controls-wrapper mt-3 pt-3 border-top">
+                                                                        <div class="d-flex flex-wrap align-items-center justify-content-between gap-2">
+                                                                            <h4 class="small text-uppercase text-body-secondary fw-semibold mb-0">Logs spécifiques</h4>
+                                                                            <div id="log-panel-specific-buttons-container-{{ step_key }}" class="d-flex flex-wrap gap-2">
+                                                                                {% for log_conf in config.specific_logs %}
+                                                                                <button type="button" class="btn btn-xs btn-label-info specific-log-button d-inline-flex align-items-center gap-1" data-step="{{ step_key }}" data-log-index="{{ loop.index0 }}">
+                                                                                    <i class="icon-base ti tabler-file-text icon-14px"></i>
+                                                                                    <span>{{ log_conf.name }}</span>
+                                                                                </button>
+                                                                                {% endfor %}
+                                                                            </div>
+                                                                        </div>
+                                                                    </div>
+                                                                    {% endif %}
+                                                                </div>
+                                                            </div>
+                                                        </article>
+                                                    </div>
+                                                </div>
+                                                {% endif %}
+                                                {% endfor %}
+                                            </div>
+                                            <div class="timeline-scroll-spacer" aria-hidden="true"></div>
+                                        </section>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <aside class="col-12 col-xl-4 dashboard-sidebar" aria-label="Télémétrie système et activité">
+                                <div class="d-flex flex-column gap-6">
+                                    <section id="system-monitor-widget" class="card system-monitor-widget">
+                                        <div class="card-header d-flex align-items-center justify-content-between pb-3">
+                                            <div class="d-flex align-items-center gap-2">
+                                                <span class="avatar avatar-sm">
+                                                    <span class="avatar-initial rounded bg-label-info">
+                                                        <i class="icon-base ti tabler-device-desktop icon-18px"></i>
+                                                    </span>
+                                                </span>
+                                                <div>
+                                                    <h5 class="card-title mb-0 monitor-title">Moniteur Système</h5>
+                                                    <small id="gpu-model-name" class="text-body-secondary d-block">Charge &amp; ressources hôte</small>
+                                                </div>
+                                            </div>
+                                            <button type="button" id="system-monitor-minimize" class="btn btn-sm btn-icon btn-text-secondary rounded-pill monitor-close" aria-label="Réduire le moniteur" title="Réduire (affichage compact)">
+                                                <i class="icon-base ti tabler-arrows-minimize icon-18px"></i>
+                                            </button>
+                                        </div>
+                                        <div class="card-body pt-0">
+                                            <div id="monitor-compact-line" class="monitor-compact-line alert alert-secondary mb-0 py-2 px-3 font-monospace small" aria-hidden="true" style="display:none;">
+                                                C: <span id="compact-cpu">...</span> · R: <span id="compact-ram">...</span> · G: <span id="compact-gpu">...</span> · D: <span id="compact-disk">...</span>
+                                            </div>
+
+                                            <div class="monitor-body-full d-flex flex-column gap-4">
+                                                <div class="monitor-metric">
+                                                    <div class="d-flex justify-content-between align-items-center mb-1">
+                                                        <span class="monitor-label d-inline-flex align-items-center gap-1 small fw-medium">
+                                                            <i class="icon-base ti tabler-cpu icon-16px text-primary"></i> CPU
+                                                        </span>
+                                                        <span id="cpu-monitor-value" class="monitor-value small fw-semibold font-monospace">... %</span>
+                                                    </div>
+                                                    <div class="progress monitor-bar-container">
+                                                        <div id="cpu-monitor-bar" class="progress-bar monitor-bar" role="progressbar" aria-valuenow="0" aria-valuemin="0" aria-valuemax="100"></div>
+                                                    </div>
+                                                </div>
+
+                                                <div class="monitor-metric">
+                                                    <div class="d-flex justify-content-between align-items-center mb-1">
+                                                        <span class="monitor-label d-inline-flex align-items-center gap-1 small fw-medium">
+                                                            <i class="icon-base ti tabler-server icon-16px text-info"></i> RAM
+                                                        </span>
+                                                        <span id="ram-monitor-value" class="monitor-value small fw-semibold font-monospace">... %</span>
+                                                    </div>
+                                                    <div class="progress monitor-bar-container">
+                                                        <div id="ram-monitor-bar" class="progress-bar monitor-bar" role="progressbar" aria-valuenow="0" aria-valuemin="0" aria-valuemax="100"></div>
+                                                    </div>
+                                                    <div id="ram-monitor-details" class="monitor-details small text-body-secondary mt-1">... / ... GB</div>
+                                                </div>
+
+                                                <div id="gpu-monitor-section" style="display: none;">
+                                                    <div class="d-flex justify-content-between align-items-center mb-1">
+                                                        <span class="monitor-label d-inline-flex align-items-center gap-1 small fw-medium">
+                                                            <i class="icon-base ti tabler-activity icon-16px text-success"></i> GPU
+                                                        </span>
+                                                        <span id="gpu-monitor-value" class="monitor-value small fw-semibold font-monospace">... %</span>
+                                                    </div>
+                                                    <div class="progress monitor-bar-container">
+                                                        <div id="gpu-monitor-bar" class="progress-bar monitor-bar" role="progressbar" aria-valuenow="0" aria-valuemin="0" aria-valuemax="100"></div>
+                                                    </div>
+                                                    <div id="gpu-monitor-details" class="monitor-details small text-body-secondary mt-1">... °C | ... / ... GB</div>
+                                                </div>
+                                                <div id="gpu-monitor-error" class="monitor-details alert alert-danger py-2 px-3 mb-0 small" style="display: none;"></div>
+
+                                                <div id="disk-monitor-section" class="monitor-metric">
+                                                    <div class="d-flex justify-content-between align-items-center mb-1">
+                                                        <span class="monitor-label d-inline-flex align-items-center gap-1 small fw-medium">
+                                                            <i class="icon-base ti tabler-database icon-16px text-warning"></i> Disque
+                                                        </span>
+                                                        <span id="disk-monitor-value" class="monitor-value small fw-semibold font-monospace">... %</span>
+                                                    </div>
+                                                    <div class="progress monitor-bar-container">
+                                                        <div id="disk-monitor-bar" class="progress-bar monitor-bar" role="progressbar" aria-valuenow="0" aria-valuemin="0" aria-valuemax="100"></div>
+                                                    </div>
+                                                    <div id="disk-monitor-details" class="monitor-details small text-body-secondary mt-1">... / ... GB libres</div>
+                                                </div>
+                                            </div>
+                                        </div>
+                                    </section>
+
+                                    <section id="webhook-monitor-widget" class="card">
+                                        <div class="card-header d-flex align-items-center justify-content-between pb-3">
+                                            <div class="d-flex align-items-center gap-2">
+                                                <span class="avatar avatar-sm">
+                                                    <span class="avatar-initial rounded bg-label-primary">
+                                                        <i class="icon-base ti tabler-webhook icon-18px"></i>
+                                                    </span>
+                                                </span>
+                                                <div>
+                                                    <h5 class="card-title mb-0">Ingestion Webhook</h5>
+                                                    <small class="text-body-secondary">Surveillance des archives</small>
+                                                </div>
+                                            </div>
+                                            <span id="webhook-status-badge" class="badge rounded-pill bg-label-secondary">Inconnu</span>
+                                        </div>
+                                        <div class="card-body pt-0">
+                                            <ul class="list-group list-group-flush small">
+                                                <li class="list-group-item d-flex justify-content-between align-items-center px-0">
+                                                    <span class="text-body-secondary">Service distant</span>
+                                                    <span id="webhook-endpoint-badge" class="badge bg-label-secondary">...</span>
+                                                </li>
+                                                <li class="list-group-item d-flex justify-content-between align-items-center px-0">
+                                                    <span class="text-body-secondary">Dernier contrôle</span>
+                                                    <span id="webhook-last-check" class="font-monospace">...</span>
+                                                </li>
+                                                <li class="list-group-item d-flex justify-content-between align-items-center px-0">
+                                                    <span class="text-body-secondary">Intervalle / Échecs</span>
+                                                    <span class="font-monospace"><span id="webhook-interval">--</span>s · <span id="webhook-failures-count">0</span> échec(s)</span>
+                                                </li>
+                                            </ul>
+                                            <div id="webhook-error-box" class="alert alert-warning py-2 px-3 mt-3 mb-0 small" style="display: none;"></div>
+                                        </div>
+                                    </section>
+
+                                    <section class="local-downloads-section card card-like-section">
+                                        <div class="card-header d-flex align-items-center justify-content-between pb-3">
+                                            <div class="d-flex align-items-center gap-2">
+                                                <span class="avatar avatar-sm">
+                                                    <span class="avatar-initial rounded bg-label-warning">
+                                                        <i class="icon-base ti tabler-download icon-18px"></i>
+                                                    </span>
+                                                </span>
+                                                <h2 class="card-title h5 mb-0 d-flex align-items-center gap-2">
+                                                    <span>Téléchargements Locaux</span>
+                                                </h2>
+                                            </div>
+                                            <span id="downloads-count-badge" class="badge rounded-pill bg-label-secondary">0</span>
+                                        </div>
+                                        <div class="card-body pt-0 local-downloads-list-container">
+                                            <ul id="local-downloads-list" class="status-list list-group list-group-flush" aria-live="polite">
+                                                <li class="list-group-item downloads-empty text-body-secondary fst-italic text-center px-0">Aucune activité de téléchargement locale récente.</li>
+                                            </ul>
+                                        </div>
+                                    </section>
+                                </div>
+                            </aside>
+                        </div>
+                    </main>
                 </div>
-            </div>
-
-            <div class="global-progress-affix" id="global-progress-affix">
-                <div class="global-progress-container" id="global-progress-container">
-                    <div id="global-progress-bar" role="progressbar" aria-valuenow="0" aria-valuemin="0" aria-valuemax="100">0%</div>
-                </div>
-                <div id="global-progress-text" aria-live="polite"></div>
-            </div>
-            <div id="settings-panel" class="settings-panel" hidden>
-                <section class="settings-section" aria-label="Affichage et préférences">
-                    <p class="settings-title">Affichage & Préférences</p>
-                    <div class="settings-row settings-row--stacked">
-                        <div class="theme-selector-container settings-block">
-                            <label for="theme-selector" class="theme-selector-label">Thème:</label>
-                            <select id="theme-selector" class="theme-selector" aria-label="Sélectionner un thème visuel">
-                            </select>
-                        </div>
-
-                        <div id="sound-control-widget" class="sound-control-widget settings-block">
-                            <label class="btn-like-switch" for="sound-toggle" aria-label="Activer/Désactiver les effets sonores">
-                                🔊 Effets Sonores
-                                <input type="checkbox" id="sound-toggle" checked>
-                            </label>
-                        </div>
-
-                        <div class="settings-block">
-                            <label class="btn-like-switch" for="logs-auto-open-toggle" aria-label="Activer/Désactiver l'ouverture auto du panneau de logs">
-                                📟 Auto-ouverture des logs
-                                <input type="checkbox" id="logs-auto-open-toggle">
-                            </label>
-                            <small class="settings-helper">Ouvrir automatiquement la popup de logs lors du lancement d'une étape.</small>
-                        </div>
-                    </div>
-                </section>
-
             </div>
         </div>
-
     </div>
 
-    <div id="topbar-spacer" aria-hidden="true"></div>
-
-    <div class="local-downloads-section card-like-section">
-        <h2>
-            <span class="section-icon">📥</span> Téléchargements Locaux
-        </h2>
-        <div class="local-downloads-list-container">
-            <ul id="local-downloads-list" class="status-list" aria-live="polite">
-                <li class="placeholder">Aucune activité de téléchargement locale récente.</li>
-            </ul>
+    <div id="settings-panel" class="settings-panel offcanvas offcanvas-end" tabindex="-1" aria-labelledby="settings-panel-title" hidden>
+        <div class="offcanvas-header border-bottom">
+            <h5 id="settings-panel-title" class="offcanvas-title d-flex align-items-center gap-2">
+                <i class="icon-base ti tabler-settings icon-20px text-primary"></i>
+                <span>Affichage &amp; Préférences</span>
+            </h5>
+            <button type="button" class="btn-close text-reset" data-bs-dismiss="offcanvas" aria-label="Fermer les réglages"></button>
         </div>
-    </div>
+        <div class="offcanvas-body d-flex flex-column gap-4">
+            <section class="settings-section" aria-label="Affichage et préférences">
+                <p class="settings-title small text-uppercase text-body-secondary fw-semibold mb-3">Thème &amp; Interface</p>
+                <div class="d-flex flex-column gap-3">
+                    <div class="theme-selector-container settings-block card border p-3">
+                        <label for="theme-selector" class="theme-selector-label form-label fw-medium mb-2">Thème visuel</label>
+                        <select id="theme-selector" class="form-select theme-selector" aria-label="Sélectionner un thème visuel">
+                        </select>
+                    </div>
 
-    <div class="workflow-wrapper compact-mode" id="workflow-wrapper">
-        <div class="steps-column" id="steps-column">
-            <section id="workflow-steps" class="workflow-pipeline" role="region" aria-label="Pipeline de traitement">
-                <div class="pipeline-timeline" role="list">
-                    <div class="timeline-axis" aria-hidden="true"></div>
-                    {% for step_key, config in steps_config.items() %}
-                    {% if config %}
-                    <div class="timeline-row">
-                        <div class="timeline-rail-column" aria-hidden="true">
-                            <div class="timeline-node" data-step="{{ step_key }}"></div>
-                        </div>
-                        <div class="timeline-cards-column">
-                            <div class="step timeline-step" id="step-{{ step_key }}" data-step-key="{{ step_key }}" data-step-name="{{ config.display_name }}" data-status="idle" role="listitem" tabindex="0">
-                                <div class="timeline-content">
-                            <div class="timeline-head">
-                                <div class="step-title-group">
-                                <h2><span class="step-icon">{% if step_key == 'STEP1' %}🗜️{% elif step_key == 'STEP2' %}✂️{% elif step_key == 'STEP3' %}🔊{% elif step_key == 'STEP4' %}👀{% elif step_key == 'STEP5' %}🧩{% elif step_key == 'STEP6' %}🧠{% elif step_key == 'STEP7' %}📦{% elif step_key == 'STEP8' %}🎬{% else %}⚙️{% endif %}</span>{{ config.display_name }}</h2>
-                                <span class="step-state-chip state-idle" id="state-chip-{{ step_key }}" aria-live="polite">Prêt</span>
-                                </div>
-                                <div class="step-selection-control">
-                                    <span class="step-selection-order-number" id="order-{{step_key}}"></span>
-                                    <input type="checkbox" class="custom-sequence-checkbox" data-step-key="{{ step_key }}" title="Sélectionner pour séquence personnalisée" aria-label="Sélectionner {{ config.display_name }} pour séquence personnalisée">
-                                </div>
-                            </div>
-                            <div class="node-actions step-controls">
-                                <button class="run-button" data-step="{{ step_key }}">Lancer</button>
-                                <button class="cancel-button" data-step="{{ step_key }}" disabled>Annuler</button>
-                            </div>
-                            <div class="timeline-body">
-                                <div class="status-line">
-                                    Statut:
-                                    <span id="status-{{ step_key }}" class="status-badge status-idle" aria-live="polite">Prêt</span>
-                                    <span class="timer" id="timer-{{ step_key }}"></span>
-                                </div>
-                                <div class="step-progress-container" id="progress-container-{{ step_key }}" style="display: none;">
-                                    <div class="progress-bar-wrapper">
-                                        <div class="progress-bar-step" id="progress-bar-{{ step_key }}" role="progressbar" aria-valuenow="0" aria-valuemin="0" aria-valuemax="100">0%</div>
-                                    </div>
-                                    <div class="progress-text-step" id="progress-text-{{ step_key }}" aria-live="polite"></div>
-                                </div>
-                                {% if config.specific_logs %}
-                                <div class="specific-log-controls-wrapper">
-                                    <h4>Logs Spécifiques :</h4>
-                                    <div id="log-panel-specific-buttons-container-{{ step_key }}">
-                                        {% for log_conf in config.specific_logs %}
-                                        <button class="specific-log-button" data-step="{{ step_key }}" data-log-index="{{ loop.index0 }}">{{ log_conf.name }}</button>
-                                        {% endfor %}
-                                    </div>
-                                </div>
-                                {% endif %}
-                            </div>
+                    <div id="sound-control-widget" class="sound-control-widget settings-block card border p-3">
+                        <div class="form-check form-switch d-flex align-items-center justify-content-between ps-0 mb-0">
+                            <label class="form-check-label d-flex align-items-center gap-2 mb-0" for="sound-toggle">
+                                <i class="icon-base ti tabler-volume icon-18px text-primary"></i>
+                                <span>Effets Sonores</span>
+                            </label>
+                            <input class="form-check-input ms-2" type="checkbox" role="switch" id="sound-toggle" aria-label="Activer/Désactiver les effets sonores" checked>
                         </div>
                     </div>
+
+                    <div class="settings-block card border p-3">
+                        <div class="form-check form-switch d-flex align-items-center justify-content-between ps-0 mb-2">
+                            <label class="form-check-label d-flex align-items-center gap-2 mb-0" for="logs-auto-open-toggle">
+                                <i class="icon-base ti tabler-terminal-2 icon-18px text-info"></i>
+                                <span>Auto-ouverture des logs</span>
+                            </label>
+                            <input class="form-check-input ms-2" type="checkbox" role="switch" id="logs-auto-open-toggle" aria-label="Activer/Désactiver l'ouverture auto du panneau de logs">
                         </div>
+                        <small class="settings-helper text-body-secondary d-block">Ouvrir automatiquement la fenêtre de logs lors du lancement d'une étape.</small>
                     </div>
-                    {% endif %}
-                    {% endfor %}
+
+                    <div class="settings-block card border p-3">
+                        <div class="form-check form-switch d-flex align-items-center justify-content-between ps-0 mb-2">
+                            <label class="form-check-label d-flex align-items-center gap-2 mb-0" for="auto-scroll-toggle">
+                                <i class="icon-base ti tabler-chevron-down icon-18px text-success"></i>
+                                <span>Centrage automatique</span>
+                            </label>
+                            <input class="form-check-input ms-2" type="checkbox" role="switch" id="auto-scroll-toggle" aria-label="Activer/Désactiver le centrage automatique sur l'étape active" checked>
+                        </div>
+                        <small class="settings-helper text-body-secondary d-block">Défiler automatiquement vers l'étape active durant une séquence.</small>
+                    </div>
                 </div>
-                <div class="timeline-scroll-spacer" aria-hidden="true"></div>
             </section>
-        </div>
-    </div>
-
-    <div id="sequence-summary-popup-overlay" class="popup-overlay" role="dialog" aria-modal="true" aria-labelledby="sequence-summary-title">
-        <div class="popup-content">
-            <h3 id="sequence-summary-title">Résumé de la Séquence</h3>
-            <ul id="sequence-summary-list" class="popup-list"></ul>
-            <button id="close-summary-popup" class="popup-cancel-button">Fermer</button>
-        </div>
-    </div>
-    <div id="custom-sequence-confirm-popup-overlay" class="popup-overlay" role="dialog" aria-modal="true" aria-labelledby="custom-sequence-confirm-title">
-        <div class="popup-content">
-            <h3 id="custom-sequence-confirm-title">Confirmer la Séquence Personnalisée</h3>
-            <p>
-                Les étapes suivantes seront lancées dans cet ordre :
-            </p>
-            <ul id="custom-sequence-confirm-list" class="popup-list"></ul>
-            <div class="popup-buttons">
-                <button id="confirm-run-custom-sequence-button" class="popup-confirm-button">Lancer la Séquence</button>
-                <button id="cancel-run-custom-sequence-button" class="popup-cancel-button">Annuler</button>
+            <div class="mt-auto pt-3 border-top small text-body-secondary d-flex justify-content-between">
+                <span>Raccourci réglages</span>
+                <kbd>S</kbd>
             </div>
         </div>
     </div>
 
-    <div id="system-monitor-widget" class="system-monitor-widget">
-        <div class="monitor-header">
-            <span class="monitor-icon">💻</span>
-            <span class="monitor-title">Moniteur Système</span>
-            <button id="system-monitor-minimize" class="monitor-close" aria-label="Réduire le moniteur" title="Réduire (affichage compact)">×</button>
-        </div>
-        <div id="monitor-compact-line" class="monitor-compact-line" aria-hidden="true" style="display:none;">
-            C: <span id="compact-cpu"></span> · R: <span id="compact-ram"></span> · G: <span id="compact-gpu"></span>
-        </div>
-        <div class="monitor-item">
-            <span class="monitor-label">CPU</span>
-            <div class="monitor-bar-container">
-                <div id="cpu-monitor-bar" class="monitor-bar"></div>
-            </div>
-            <span id="cpu-monitor-value" class="monitor-value">... %</span>
-        </div>
-        <div class="monitor-item">
-            <span class="monitor-label">RAM</span>
-            <div class="monitor-bar-container">
-                <div id="ram-monitor-bar" class="monitor-bar"></div>
-            </div>
-            <span id="ram-monitor-value" class="monitor-value">... %</span>
-        </div>
-        <div id="ram-monitor-details" class="monitor-details">... / ... GB</div>
-
-        <div id="gpu-monitor-section" style="display: none;">
-            <div class="monitor-item">
-                <span class="monitor-label">GPU</span>
-                <div class="monitor-bar-container">
-                    <div id="gpu-monitor-bar" class="monitor-bar"></div>
+    <div id="sequence-summary-popup-overlay" class="modal fade popup-overlay" role="dialog" aria-modal="true" aria-labelledby="sequence-summary-title" tabindex="-1">
+        <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
+            <div class="modal-content popup-content">
+                <div class="modal-header">
+                    <h3 id="sequence-summary-title" class="modal-title h5 mb-0">Résumé de la Séquence</h3>
+                    <button type="button" id="close-summary-popup-x" class="btn-close" aria-label="Fermer"></button>
                 </div>
-                <span id="gpu-monitor-value" class="monitor-value">... %</span>
-            </div>
-            <div id="gpu-monitor-details" class="monitor-details">... °C | ... / ... GB</div>
-        </div>
-        <div id="gpu-monitor-error" class="monitor-details" style="display: none; color: var(--red);"></div>
-    </div>
-
-    <div class="logs-overlay-container popup-overlay" id="logs-column-global" role="dialog" aria-modal="true" aria-labelledby="log-panel-title">
-        <div class="logs-content-wrapper">
-            <div class="log-panel-header">
-                <div class="log-panel-header-main">
-                    <span id="log-panel-title">Logs</span>
-                    <button id="close-log-panel" title="Fermer le panneau des logs" aria-label="Fermer le panneau des logs">×</button>
+                <div class="modal-body">
+                    <ul id="sequence-summary-list" class="popup-list list-group list-group-flush"></ul>
                 </div>
-                <div class="log-panel-subheader" id="log-panel-subheader" aria-live="polite">
-                    <span id="log-panel-context-step">Aucune étape active</span>
-                    <span id="log-panel-context-status"></span>
-                    <span id="log-panel-context-timer"></span>
+                <div class="modal-footer">
+                    <button type="button" id="close-summary-popup" class="btn btn-primary popup-cancel-button">Fermer</button>
                 </div>
-                <div class="log-panel-specific-buttons" id="log-panel-specific-buttons-container" aria-label="Logs spécifiques"></div>
-            </div>
-            <div class="log-container" id="main-log-container-panel">
-                <div class="log-header">
-                    Log Principal (<span id="current-step-log-name-panel">Aucune étape active</span>)
-                </div>
-                <div class="log-output" id="main-log-output-panel" aria-live="polite" aria-atomic="false"></div>
-            </div>
-            <div class="log-container" id="specific-log-container-panel" style="display:none;">
-                <div class="log-header" id="specific-log-header-text-panel">Log Spécifique</div>
-                <div class="specific-log-path" id="specific-log-path-info-panel"></div>
-                <div class="specific-log-output" id="specific-log-output-content-panel" aria-live="polite" aria-atomic="false"></div>
             </div>
         </div>
     </div>
 
+    <div id="custom-sequence-confirm-popup-overlay" class="modal fade popup-overlay" role="dialog" aria-modal="true" aria-labelledby="custom-sequence-confirm-title" tabindex="-1">
+        <div class="modal-dialog modal-dialog-centered">
+            <div class="modal-content popup-content">
+                <div class="modal-header">
+                    <h3 id="custom-sequence-confirm-title" class="modal-title h5 mb-0">Confirmer la Séquence Personnalisée</h3>
+                    <button type="button" id="cancel-run-custom-sequence-x" class="btn-close" aria-label="Annuler"></button>
+                </div>
+                <div class="modal-body">
+                    <p class="text-body-secondary mb-3">Les étapes suivantes seront lancées dans cet ordre :</p>
+                    <ul id="custom-sequence-confirm-list" class="popup-list list-group list-group-flush"></ul>
+                </div>
+                <div class="modal-footer popup-buttons">
+                    <button type="button" id="cancel-run-custom-sequence-button" class="btn btn-label-secondary popup-cancel-button">Annuler</button>
+                    <button type="button" id="confirm-run-custom-sequence-button" class="btn btn-primary popup-confirm-button">Lancer la Séquence</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="modal fade logs-overlay-container popup-overlay" id="logs-column-global" role="dialog" aria-modal="true" aria-labelledby="log-panel-title" tabindex="-1">
+        <div class="modal-dialog modal-xl modal-dialog-centered modal-dialog-scrollable">
+            <div class="modal-content logs-content-wrapper">
+                <div class="modal-header log-panel-header flex-column align-items-stretch">
+                    <div class="log-panel-header-main d-flex justify-content-between align-items-center w-100">
+                        <div class="d-flex align-items-center gap-2">
+                            <span class="avatar avatar-sm">
+                                <span class="avatar-initial rounded bg-label-primary">
+                                    <i class="icon-base ti tabler-terminal-2 icon-18px"></i>
+                                </span>
+                            </span>
+                            <h5 class="modal-title mb-0"><span id="log-panel-title">Logs</span></h5>
+                        </div>
+                        <button type="button" id="close-log-panel" class="btn-close" title="Fermer le panneau des logs" aria-label="Fermer le panneau des logs"></button>
+                    </div>
+                    <div class="log-panel-subheader d-flex flex-wrap align-items-center gap-2 mt-2" id="log-panel-subheader" aria-live="polite">
+                        <span id="log-panel-context-step" class="badge bg-label-primary">Aucune étape active</span>
+                        <span id="log-panel-context-status" class="badge bg-label-secondary"></span>
+                        <span id="log-panel-context-timer" class="small text-body-secondary font-monospace"></span>
+                    </div>
+                    <div class="log-panel-specific-buttons d-flex flex-wrap gap-2 mt-2" id="log-panel-specific-buttons-container" aria-label="Logs spécifiques"></div>
+                </div>
+                <div class="modal-body d-flex flex-column gap-4">
+                    <div class="log-container card border" id="main-log-container-panel">
+                        <div class="log-header card-header py-2 px-3 small fw-semibold d-flex align-items-center gap-2">
+                            <i class="icon-base ti tabler-terminal-2 icon-16px text-primary"></i>
+                            <span>Log Principal (<span id="current-step-log-name-panel">Aucune étape active</span>)</span>
+                        </div>
+                        <div class="log-output card-body p-3" id="main-log-output-panel" aria-live="polite" aria-atomic="false"></div>
+                    </div>
+                    <div class="log-container card border" id="specific-log-container-panel" style="display:none;">
+                        <div class="log-header card-header py-2 px-3 small fw-semibold" id="specific-log-header-text-panel">Log Spécifique</div>
+                        <div class="specific-log-path px-3 pt-2 small text-body-secondary font-monospace" id="specific-log-path-info-panel"></div>
+                        <div class="specific-log-output card-body p-3" id="specific-log-output-content-panel" aria-live="polite" aria-atomic="false"></div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
 
     <script id="steps-config-data" type="application/json">{{ steps_config | tojson | safe }}</script>
+    <script src="{{ url_for('static', filename='vendor/bootstrap.bundle.min.js') }}?v={{ cache_buster }}" defer></script>
     <script src="{{ url_for('static', filename='main.js') }}?v={{ cache_buster }}" type="module" defer></script>
 </body>
 

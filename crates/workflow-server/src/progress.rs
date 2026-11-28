@@ -8,6 +8,13 @@ use crate::state::WorkflowState;
 use regex::Regex;
 use std::collections::HashSet;
 
+#[derive(Clone, Copy)]
+enum Step3Stage {
+    Yamnet,
+    Ecapa,
+    JsonWrite,
+}
+
 pub struct ProgressParser {
     step: StepKey,
     total: Regex,
@@ -15,6 +22,8 @@ pub struct ProgressParser {
     processing: Regex,
     internal: Regex,
     internal_batches: Regex,
+    yamnet: Regex,
+    ecapa: Regex,
     post_total: Regex,
     post_current: Regex,
     post_progress: Regex,
@@ -24,10 +33,13 @@ pub struct ProgressParser {
     success_batch: Regex,
     success_finalize: Regex,
     success_extract: Regex,
+    skip_no_audio: Regex,
     failure: Regex,
     failure_batch: Regex,
     completed_items: HashSet<String>,
     files_completed: u64,
+    step3_item_fraction: f64,
+    ecapa_seen_for_item: bool,
 }
 
 impl ProgressParser {
@@ -50,6 +62,14 @@ impl ProgressParser {
             .expect("motif interne"),
             internal_batches: Regex::new(r"INTERNAL[_ ]PROGRESS\s*:\s*(\d+)\s*batches\s*-\s*(.*)")
                 .expect("motif batches"),
+            yamnet: Regex::new(
+                r"YAMNET[_ ]PROGRESS\s*:\s*(\d+)/(\d+)\s*(?:patches|fenêtres)\s*\((\d+)%\)(?:\s*-\s*(.*))?",
+            )
+            .expect("motif yamnet"),
+            ecapa: Regex::new(
+                r"ECAPA[_ ]PROGRESS\s*:\s*(\d+)/(\d+)\s*embeddings\s*\((\d+)%\)(?:\s*-\s*(.*))?",
+            )
+            .expect("motif ecapa"),
             post_total: Regex::new(r"^POST_TOTAL\s*:\s*(\d+)\s*$").expect("motif total post"),
             post_current: Regex::new(
                 r"^POST_CURRENT\s*:\s*(\d+)/(\d+)\s*(?:-|:)?\s*(.*)$",
@@ -68,10 +88,14 @@ impl ProgressParser {
                 .expect("motif finalisation"),
             success_extract: Regex::new(r"Extraction terminée pour (.*)$")
                 .expect("motif extraction"),
+            skip_no_audio: Regex::new(r"^\s*SKIP_NO_AUDIO\s*:\s*(.*)$")
+                .expect("motif skip no audio"),
             failure: Regex::new(r"^\s*Échec\s*:\s*(.*)$").expect("motif échec"),
             failure_batch: Regex::new(r"MS_BATCH_FAIL\s*:\s*(.*)$").expect("motif échec batch"),
             completed_items: HashSet::new(),
             files_completed: 0,
+            step3_item_fraction: 0.0,
+            ecapa_seen_for_item: false,
         }
     }
 
@@ -130,30 +154,46 @@ impl ProgressParser {
                 .get(2)
                 .and_then(|value| value.as_str().parse::<u64>().ok());
             let text = captures.get(3).map(|value| value.as_str().trim());
+            self.step3_item_fraction = 0.0;
+            self.ecapa_seen_for_item = false;
             if let Some(text) = text.filter(|value| !value.is_empty()) {
                 state.set_progress_text(self.step, html_escape(text));
             }
             if let Some(current) = current {
                 self.files_completed = current.saturating_sub(1);
                 state.set_progress(self.step, current, total, None, Some(None));
+            } else if self.step == StepKey::Step3 {
+                self.update_fractional_item(state, 0.0, None);
+            }
+        }
+        if self.step == StepKey::Step3 {
+            if let Some(captures) = self.yamnet.captures(trimmed) {
+                self.apply_step3_stage(&captures, Step3Stage::Yamnet, state);
+            }
+            if let Some(captures) = self.ecapa.captures(trimmed) {
+                self.apply_step3_stage(&captures, Step3Stage::Ecapa, state);
             }
         }
         if let Some(captures) = self.internal.captures(trimmed) {
-            let percent = captures
-                .get(3)
-                .and_then(|value| value.as_str().parse::<f64>().ok());
-            let text = captures.get(4).map(|value| value.as_str().trim());
-            let total = state.progress_total(self.step);
-            if total > 0 {
-                let fractional = (self.files_completed as f64 + percent.unwrap_or(0.0) / 100.0)
-                    .min(total as f64);
-                state.set_progress(
-                    self.step,
-                    self.files_completed.min(total),
-                    Some(total),
-                    text.filter(|value| !value.is_empty()).map(html_escape),
-                    Some(Some(fractional)),
-                );
+            if self.step == StepKey::Step3 {
+                self.apply_step3_stage(&captures, Step3Stage::JsonWrite, state);
+            } else {
+                let percent = captures
+                    .get(3)
+                    .and_then(|value| value.as_str().parse::<f64>().ok());
+                let text = captures.get(4).map(|value| value.as_str().trim());
+                let total = state.progress_total(self.step);
+                if total > 0 {
+                    let fractional = (self.files_completed as f64 + percent.unwrap_or(0.0) / 100.0)
+                        .min(total as f64);
+                    state.set_progress(
+                        self.step,
+                        self.files_completed.min(total),
+                        Some(total),
+                        text.filter(|value| !value.is_empty()).map(html_escape),
+                        Some(Some(fractional)),
+                    );
+                }
             }
         }
         if let Some(captures) = self.internal_batches.captures(trimmed) {
@@ -250,6 +290,7 @@ impl ProgressParser {
             .failure
             .captures(trimmed)
             .or_else(|| self.failure_batch.captures(trimmed))
+            .or_else(|| self.skip_no_audio.captures(trimmed))
         {
             let name = captures
                 .get(1)
@@ -297,11 +338,89 @@ impl ProgressParser {
         );
     }
 
+    fn parse_ratio(captures: &regex::Captures<'_>) -> f64 {
+        let current = captures
+            .get(1)
+            .and_then(|value| value.as_str().parse::<f64>().ok());
+        let total = captures
+            .get(2)
+            .and_then(|value| value.as_str().parse::<f64>().ok());
+        let percent = captures
+            .get(3)
+            .and_then(|value| value.as_str().parse::<f64>().ok());
+        match (current, total) {
+            (Some(done), Some(all)) if all > 0.0 => (done / all).clamp(0.0, 1.0),
+            _ => (percent.unwrap_or(0.0) / 100.0).clamp(0.0, 1.0),
+        }
+    }
+
+    fn stage_label(raw: Option<&str>, suffix: &str) -> Option<String> {
+        let cleaned = raw.map(str::trim).unwrap_or_default();
+        if cleaned.is_empty() {
+            None
+        } else {
+            Some(format!("{} — {suffix}", html_escape(cleaned)))
+        }
+    }
+
+    /// Agrège la progression intra-vidéo de STEP3 (YAMNet -> ECAPA -> JSON) de façon monotone.
+    fn apply_step3_stage(
+        &mut self,
+        captures: &regex::Captures<'_>,
+        stage: Step3Stage,
+        state: &WorkflowState,
+    ) {
+        let ratio = Self::parse_ratio(captures);
+        let (candidate, suffix) = match stage {
+            Step3Stage::Yamnet => (0.10 * ratio, "VAD YAMNet"),
+            Step3Stage::Ecapa => {
+                self.ecapa_seen_for_item = true;
+                (0.10 + 0.85 * ratio, "Diarisation ECAPA")
+            }
+            Step3Stage::JsonWrite => {
+                let target = if self.ecapa_seen_for_item {
+                    0.95 + 0.05 * ratio
+                } else if self.step3_item_fraction > 0.0 {
+                    0.10 + 0.90 * ratio
+                } else {
+                    ratio
+                };
+                (target, "Écriture JSON")
+            }
+        };
+        self.step3_item_fraction = self.step3_item_fraction.max(candidate).min(1.0);
+        let label = Self::stage_label(captures.get(4).map(|value| value.as_str()), suffix);
+        self.update_fractional_item(state, self.step3_item_fraction, label);
+    }
+
+    fn update_fractional_item(
+        &mut self,
+        state: &WorkflowState,
+        item_fraction: f64,
+        label: Option<String>,
+    ) {
+        let total = state.progress_total(self.step);
+        if total == 0 {
+            return;
+        }
+        let clamped = item_fraction.clamp(0.0, 1.0);
+        let fractional = (self.files_completed as f64 + clamped).min(total as f64);
+        state.set_progress(
+            self.step,
+            self.files_completed.min(total),
+            Some(total),
+            label,
+            Some(Some(fractional)),
+        );
+    }
+
     fn record_success(&mut self, name: String, state: &WorkflowState) {
         if !name.is_empty() && !self.completed_items.insert(name.clone()) {
             return;
         }
         self.files_completed += 1;
+        self.step3_item_fraction = 0.0;
+        self.ecapa_seen_for_item = false;
         let total = state.progress_total(self.step);
         let current = if total > 0 {
             self.files_completed.min(total)
@@ -454,5 +573,114 @@ mod tests {
             .log
             .unwrap()
             .is_empty());
+    }
+
+    #[test]
+    fn step3_yamnet_ecapa_and_json_progress_remain_monotonic() {
+        // Given: une exécution STEP3 sur 1 vidéo avec VAD YAMNet, ECAPA et écriture JSON
+        let state = WorkflowState::new();
+        let mut parser = ProgressParser::new(StepKey::Step3);
+        parser.process("TOTAL_VIDEOS_TO_PROCESS: 1", &state);
+        parser.process("PROCESSING_VIDEO: clip.mp4", &state);
+
+        // When: YAMNet avance à 50% puis 100%, puis ECAPA à 50% et 100%, puis JSON à 11%
+        parser.process("YAMNET_PROGRESS: 50/100 patches (50%) - clip.mp4", &state);
+        let status = state.step_status(StepKey::Step3, false).unwrap();
+        assert!((status.progress_current_fractional.unwrap() - 0.05).abs() < 1e-9);
+        assert_eq!(status.progress_text, "clip.mp4 — VAD YAMNet");
+
+        parser.process("YAMNET_PROGRESS: 100/100 patches (100%) - clip.mp4", &state);
+        parser.process(
+            "ECAPA_PROGRESS: 100/200 embeddings (50%) - clip.mp4",
+            &state,
+        );
+        let status = state.step_status(StepKey::Step3, false).unwrap();
+        assert!((status.progress_current_fractional.unwrap() - 0.525).abs() < 1e-9);
+        assert_eq!(status.progress_text, "clip.mp4 — Diarisation ECAPA");
+
+        parser.process(
+            "ECAPA_PROGRESS: 200/200 embeddings (100%) - clip.mp4",
+            &state,
+        );
+        parser.process(
+            "INTERNAL_PROGRESS: 500/4367 frames (11%) - clip.mp4",
+            &state,
+        );
+
+        // Then: l'écriture JSON continue entre 95% et 100% sans jamais revenir à 11%
+        let status = state.step_status(StepKey::Step3, false).unwrap();
+        let frac = status.progress_current_fractional.unwrap();
+        assert!(frac > 0.95 && frac < 0.96, "fraction inattendue: {frac}");
+        assert_eq!(status.progress_text, "clip.mp4 — Écriture JSON");
+    }
+
+    #[test]
+    fn step3_multi_video_and_skip_no_audio_advance_correctly() {
+        // Given: deux vidéos STEP3 dont la première est muette
+        let state = WorkflowState::new();
+        let mut parser = ProgressParser::new(StepKey::Step3);
+        parser.process("TOTAL_VIDEOS_TO_PROCESS: 2", &state);
+        parser.process("PROCESSING_VIDEO: silent.mp4", &state);
+        parser.process("SKIP_NO_AUDIO: /tmp/silent.mp4", &state);
+
+        // When: la deuxième vidéo démarre puis atteint 50% d'ECAPA
+        parser.process("PROCESSING_VIDEO: voice.mp4", &state);
+        let start_status = state.step_status(StepKey::Step3, false).unwrap();
+        assert_eq!(start_status.progress_current, 1);
+        assert!((start_status.progress_current_fractional.unwrap() - 1.0).abs() < 1e-9);
+
+        parser.process(
+            "ECAPA_PROGRESS: 50/100 embeddings (50%) - voice.mp4",
+            &state,
+        );
+
+        // Then: la fraction progresse au-delà du premier palier puis termine à 2/2
+        let mid_status = state.step_status(StepKey::Step3, false).unwrap();
+        assert!((mid_status.progress_current_fractional.unwrap() - 1.525).abs() < 1e-9);
+
+        parser.process(
+            "Succès: voice.json créé (2 segments, 100 frames, 1.00 s)",
+            &state,
+        );
+        let done_status = state.step_status(StepKey::Step3, false).unwrap();
+        assert_eq!(done_status.progress_current, 2);
+        assert_eq!(done_status.progress_total, 2);
+        assert_eq!(done_status.progress_current_fractional, None);
+    }
+
+    #[test]
+    fn step3_without_speech_maps_internal_progress_after_yamnet() {
+        // Given: une vidéo sans parole où ECAPA est sauté après YAMNet
+        let state = WorkflowState::new();
+        let mut parser = ProgressParser::new(StepKey::Step3);
+        parser.process("TOTAL_VIDEOS_TO_PROCESS: 1", &state);
+        parser.process("PROCESSING_VIDEO: music.mp4", &state);
+        parser.process(
+            "YAMNET_PROGRESS: 100/100 patches (100%) - music.mp4",
+            &state,
+        );
+
+        // When: écriture JSON à 50% sans aucun ECAPA_PROGRESS préalable
+        parser.process("INTERNAL_PROGRESS: 50/100 frames (50%) - music.mp4", &state);
+
+        // Then: la fraction monte à 55% (10% + 90% * 0.5) sans redescendre
+        let status = state.step_status(StepKey::Step3, false).unwrap();
+        assert!((status.progress_current_fractional.unwrap() - 0.55).abs() < 1e-9);
+    }
+
+    #[test]
+    fn step3_progress_before_total_does_not_mutate_fraction() {
+        // Given: un parseur STEP3 avant réception de TOTAL_VIDEOS_TO_PROCESS
+        let state = WorkflowState::new();
+        let mut parser = ProgressParser::new(StepKey::Step3);
+
+        // When: ECAPA_PROGRESS arrive alors que total vaut 0
+        parser.process("ECAPA_PROGRESS: 32/64 embeddings (50%) - clip.mp4", &state);
+
+        // Then: aucune fraction invalide n'est publiée
+        let status = state.step_status(StepKey::Step3, false).unwrap();
+        assert_eq!(status.progress_total, 0);
+        assert_eq!(status.progress_current, 0);
+        assert_eq!(status.progress_current_fractional, None);
     }
 }

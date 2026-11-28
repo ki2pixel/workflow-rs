@@ -9,10 +9,10 @@ description: Maintenir l'overlay de logs de la copie frontend legacy (focus trap
 
 L'overlay de logs vit dans la copie frontend `assets/web` :
 
-- HTML : `assets/web/templates/index_new.html` (`#logs-column-global`,
+- HTML : `assets/web/templates/index_new.html` (`#logs-column-global` `.modal.fade`,
   header, boutons de logs spécifiques).
-- CSS : `assets/web/static/css/` (layout, overlay, responsive).
-- JS : `uiUpdater.js`, `eventHandlers.js`, `popupManager.js`,
+- CSS : `assets/web/static/vendor/vuexy-core.css`, `assets/web/static/css/vuexy-workflow.css`.
+- JS : `uiUpdater.js`, `eventHandlers.js`, `popupManager.js` (Bootstrap 5 `Modal` + repli natif),
   `sequenceManager.js`.
 - État : `AppState` (`logPanel`, préférence d'auto-ouverture).
 
@@ -28,7 +28,7 @@ L'overlay de logs vit dans la copie frontend `assets/web` :
    Rust la désactive par défaut (`ui.autoOpenLogOverlay = false`) ; le toggle
    Settings et la préférence persistée restent effectifs.
 6. `prefers-reduced-motion` respecté.
-7. Mobile : `95vw` × `90vh` sous 900 px (`logs.css`).
+7. Mobile : responsive Bootstrap `.modal-xl` / `max-height: 88vh` (`vuexy-workflow.css`).
 
 ## Checklist d'implémentation
 
@@ -63,7 +63,7 @@ L'overlay de logs vit dans la copie frontend `assets/web` :
 | Auto-ouverture ignorée | Préférence `AppState` |
 | Logs non mis à jour | `fetchAndDisplayLogsForPanel`, polling `apiService` |
 | Étapes visibles derrière l'overlay | `workflowWrapper.logs-active`, `hideNonActiveSteps` |
-| Mobile cassé | `95vw`/`90vh` de `logs.css` |
+| Mobile cassé | `.logs-content-wrapper` dans `vuexy-workflow.css` |
 | Conflit de merge | Fichier modifié directement dans Rust |
 
 ## Règles

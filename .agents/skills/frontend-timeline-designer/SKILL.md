@@ -1,16 +1,17 @@
 ---
 name: frontend-timeline-designer
-description: Maintenir la copie du frontend legacy (timeline, AppState, DOMBatcher, Minijinja) en documentant les écarts assumés.
+description: Maintenir le frontend Vuexy de workflow-rs (timeline, AppState, DOMBatcher, Minijinja) et ses écarts documentés (D-085).
 ---
 
 # Frontend Timeline Designer
 
 ## Portée
 
-`assets/web` est une **copie** du frontend natif de `workflow_mediapipe` :
+`assets/web` est l'interface web **Vuexy / Bootstrap 5.3.5** dédiée à `workflow-rs` (D-085 ; le dépôt Python `workflow_mediapipe` reste intact comme rollback `:5003`) :
 
-- `assets/web/templates/index_new.html` : page principale ;
-- `assets/web/static/` : modules ES, CSS, utilitaires ;
+- `assets/web/templates/index_new.html` : dashboard 2 colonnes sans sidebar (`layout-without-menu`), timeline, panneau latéral télémétrie/téléchargements, offcanvas Réglages, modales Bootstrap 5 ;
+- `assets/web/static/vendor/` : `vuexy-core.css`, `tabler-subset.css`, `bootstrap.bundle.min.js` (v5.3.5 sans `eval`, 100 % hors-ligne/CSP) ;
+- `assets/web/static/` : modules ES natifs, CSS (`variables.css`, `themes.css`, `base.css`, `vuexy-workflow.css`), utilitaires ;
 - `assets/web/sound-design/` : sons du panneau.
 
 Le serveur Rust ne modifie pas ces fichiers. Il les sert après un prétraitement
@@ -51,8 +52,11 @@ logique UI.
 | `static/utils/DOMDiff.js` | Diff DOM |
 | `static/utils/PollingManager.js` | Polling centralisé |
 | `static/apiService.js` | Requêtes et jeton worker |
-| `static/css/layout.css` | Layout général |
-| `static/css/base.css` | Styles de base |
+| `static/themeManager.js` | Bascule `data-bs-theme` Vuexy Dark/Light |
+| `static/css/variables.css` | Tokens mappés sur `--bs-*` |
+| `static/css/themes.css` | Surcharges Dark/Light |
+| `static/css/base.css` | Base accessibilité & reduced-motion |
+| `static/css/vuexy-workflow.css` | Styles timeline, logs, télémétrie, toasts |
 
 ## Patterns à respecter
 

@@ -5,7 +5,7 @@ import { runStepSequence } from './sequenceManager.js';
 import { defaultSequenceableStepsKeys } from './constants.js';
 import { showNotification } from './utils.js';
 import { openPopupUI, closePopupUI, showCustomSequenceConfirmUI } from './popupManager.js';
-import { scrollToStepImmediate } from './scrollManager.js';
+import { scrollToStepImmediate, isAutoScrollEnabled, setAutoScrollEnabled } from './scrollManager.js';
 import { soundEvents } from './soundManager.js';
 import { appState } from './state/AppState.js';
 import { setAutoOpenLogOverlay, getAutoOpenLogOverlay } from './state.js';
@@ -46,9 +46,7 @@ export function initializeEventHandlers() {
                 }
 
                 scrollToStepImmediate(stepKey, { scrollDelay: 0 });
-
                 soundEvents.workflowStart();
-
                 await api.runStepAPI(stepKey);
             } catch (error) {
                 console.error('[EVENT] Error in run button handler:', error);
@@ -73,14 +71,23 @@ export function initializeEventHandlers() {
     const logsAutoOpenToggle = dom.getLogsAutoOpenToggle();
     if (logsAutoOpenToggle) {
         logsAutoOpenToggle.checked = getAutoOpenLogOverlay();
-        // Subscribe to stay in sync if updated elsewhere
         appState.subscribeToProperty('ui.autoOpenLogOverlay', (enabled) => {
             logsAutoOpenToggle.checked = !!enabled;
         });
         logsAutoOpenToggle.addEventListener('change', (event) => {
             const enabled = event.target.checked;
             setAutoOpenLogOverlay(enabled);
-            console.log(`[EVENT] Auto log overlay ${enabled ? 'enabled' : 'disabled'} by user`);
+        });
+    }
+
+    const autoScrollToggle = document.getElementById('auto-scroll-toggle');
+    if (autoScrollToggle) {
+        autoScrollToggle.checked = isAutoScrollEnabled();
+        appState.subscribeToProperty('ui.autoScroll', (enabled) => {
+            autoScrollToggle.checked = !!enabled;
+        });
+        autoScrollToggle.addEventListener('change', (event) => {
+            setAutoScrollEnabled(event.target.checked);
         });
     }
 
@@ -103,7 +110,6 @@ export function initializeEventHandlers() {
                     ui.updateMainLogOutputUI(`<i>Erreur chargement log principal: ${error.message}</i>`);
                 }
             }
-            // Pass the clicked button to enable loading state (spinner + disabled)
             await api.fetchSpecificLogAPI(stepKey, logIndex, button.textContent.trim(), button);
         });
     });
@@ -112,9 +118,9 @@ export function initializeEventHandlers() {
     if (runAllButton) {
         runAllButton.addEventListener('click', async () => {
             if (getIsAnySequenceRunning()) {
-                showNotification("Séquence déjà en cours.", 'warning'); return;
+                showNotification("Séquence déjà en cours.", 'warning');
+                return;
             }
-            // Play workflow start sound for complete sequence 1-8
             soundEvents.workflowStart();
             await runStepSequence(defaultSequenceableStepsKeys, "Séquence 1-8");
         });
@@ -125,10 +131,8 @@ export function initializeEventHandlers() {
         checkbox.addEventListener('change', (event) => {
             const stepKey = event.target.dataset.stepKey;
             const stepCard = document.getElementById(`step-${stepKey}`);
-            const orderNumberEl = document.getElementById(`order-${stepKey}`);
             let currentOrder = getSelectedStepsOrder();
 
-            // Play checkbox interaction sound
             soundEvents.checkboxInteraction();
 
             if (event.target.checked) {
@@ -174,7 +178,8 @@ export function initializeEventHandlers() {
                 return;
             }
             if (getIsAnySequenceRunning()) {
-                showNotification("Une autre séquence est déjà en cours.", 'warning'); return;
+                showNotification("Une autre séquence est déjà en cours.", 'warning');
+                return;
             }
             showCustomSequenceConfirmUI();
         });
@@ -186,15 +191,14 @@ export function initializeEventHandlers() {
         confirmRunCustomSequenceButton.addEventListener('click', async () => {
             closePopupUI(customSequenceConfirmOverlay);
             if (getIsAnySequenceRunning()) {
-                showNotification("Une autre séquence est déjà en cours.", 'warning'); return;
+                showNotification("Une autre séquence est déjà en cours.", 'warning');
+                return;
             }
-            // Loading state on confirm button and disable run-custom while executing
             try {
                 confirmRunCustomSequenceButton.setAttribute('data-loading', 'true');
                 confirmRunCustomSequenceButton.disabled = true;
                 if (runCustomSequenceButton) runCustomSequenceButton.disabled = true;
 
-                // Play workflow start sound for custom sequence
                 soundEvents.workflowStart();
                 await runStepSequence(getSelectedStepsOrder(), "Séquence Personnalisée");
             } finally {
@@ -211,10 +215,23 @@ export function initializeEventHandlers() {
             closePopupUI(customSequenceConfirmOverlay);
         });
     }
+    const cancelRunCustomSequenceX = document.getElementById('cancel-run-custom-sequence-x');
+    if (cancelRunCustomSequenceX) {
+        cancelRunCustomSequenceX.addEventListener('click', () => {
+            closePopupUI(customSequenceConfirmOverlay);
+        });
+    }
+
     const closeSummaryPopupButton = dom.getCloseSummaryPopupButton();
     const sequenceSummaryOverlay = dom.getSequenceSummaryPopupOverlay();
     if (closeSummaryPopupButton) {
         closeSummaryPopupButton.addEventListener('click', () => {
+            closePopupUI(sequenceSummaryOverlay);
+        });
+    }
+    const closeSummaryPopupX = document.getElementById('close-summary-popup-x');
+    if (closeSummaryPopupX) {
+        closeSummaryPopupX.addEventListener('click', () => {
             closePopupUI(sequenceSummaryOverlay);
         });
     }
@@ -250,7 +267,6 @@ export function initializeEventHandlers() {
                 if (dom.getSoundStatus()) {
                     dom.getSoundStatus().textContent = enabled ? 'Activé' : 'Désactivé';
                 }
-                console.log(`[EVENT] Sound effects ${enabled ? 'enabled' : 'disabled'} by user`);
             });
         });
     }

@@ -161,7 +161,7 @@ function appendItalicLineToMainLog(panelEl, message) {
 
 export async function cancelStepAPI(stepKey) {
     if (appState.getStateProperty('activeStepKeyForLogsPanel') === stepKey) {
-        appendItalicLineToMainLog(dom.mainLogOutputPanel, 'Annulation en cours...');
+        appendItalicLineToMainLog(dom.getMainLogOutputPanel(), 'Annulation en cours...');
     }
 
     try {
@@ -179,7 +179,7 @@ export async function cancelStepAPI(stepKey) {
         showNotification(data.message || "Annulation demandée", 'info');
 
         if (appState.getStateProperty('activeStepKeyForLogsPanel') === stepKey) {
-            appendItalicLineToMainLog(dom.mainLogOutputPanel, data.message || 'Annulation demandée');
+            appendItalicLineToMainLog(dom.getMainLogOutputPanel(), data.message || 'Annulation demandée');
         }
     } catch (error) {
         console.error(`Erreur annulation ${stepKey}:`, error);
@@ -187,7 +187,7 @@ export async function cancelStepAPI(stepKey) {
         errorHandler.handleApiError(`cancel/${stepKey}`, error, { stepKey });
 
         if (appState.getStateProperty('activeStepKeyForLogsPanel') === stepKey) {
-            appendItalicLineToMainLog(dom.mainLogOutputPanel, `Erreur communication pour annulation: ${error.toString()}`);
+            appendItalicLineToMainLog(dom.getMainLogOutputPanel(), `Erreur communication pour annulation: ${error.toString()}`);
         }
     }
 }

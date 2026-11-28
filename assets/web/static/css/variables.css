@@ -1,76 +1,67 @@
 :root {
-    /* Backgrounds */
-    --bg-dark: #1e1e2f;
-    --bg-card: #2c2c3e;
-    --bg-secondary: #2c2c3e; /* Secondary background for widgets */
-    --bg-tertiary: #3a3a4e; /* Tertiary background for disabled elements */
-    --bg-hover: rgba(121, 134, 203, 0.1);
-    --log-bg: #161625;
+    /* Palette Vuexy mappée sur les variables Bootstrap 5.3 (--bs-*) */
+    --bg-dark: var(--bs-body-bg, #25293c);
+    --bg-card: var(--bs-paper-bg, #2f3349);
+    --bg-secondary: var(--bs-paper-bg, #2f3349);
+    --bg-tertiary: #3a3e57;
+    --bg-hover: rgba(var(--bs-primary-rgb, 115, 103, 240), 0.12);
+    --log-bg: #1b1e2e;
 
-    /* Text */
-    --text-primary: #e0e0e0;
-    --text-secondary: #a0a0b0;
-    --text-muted: #707080; /* Muted text for disabled states */
-    --text-bright: #f0f0f0;
-    --log-text: #c0c0d0;
-    --font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
+    /* Textes */
+    --text-primary: var(--bs-heading-color, #cfcde4);
+    --text-secondary: var(--bs-body-color, #acabc1);
+    --text-muted: var(--bs-secondary-color, #76778e);
+    --text-bright: #eef0ff;
+    --log-text: #d0cee6;
+    --font-family: var(--bs-font-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif);
 
-    /* UI Elements */
-    --border-color: #39394d;
-    --border-color-translucent: #39394d88;
-    --border-bright: #4a4a5e;
-    --touch-target-min: 44px;
-    --button-compact-padding: 12px;
-    --topbar-height: 68px;
+    /* Bordures & dimensions */
+    --border-color: var(--bs-border-color, #44485e);
+    --border-color-translucent: var(--bs-border-color-translucent, rgba(255, 255, 255, 0.12));
+    --border-bright: #595e7a;
+    --touch-target-min: 38px;
+    --button-compact-padding: 8px 14px;
+    --topbar-height: 74px;
 
-    --motion-duration-fast: 120ms;
+    /* Mouvements */
+    --motion-duration-fast: 140ms;
     --motion-duration-medium: 220ms;
-    --motion-duration-slow: 420ms;
+    --motion-duration-slow: 360ms;
     --motion-ease-standard: cubic-bezier(0.4, 0, 0.2, 1);
     --motion-ease-emphasized: cubic-bezier(0.2, 0.8, 0.2, 1);
-    --motion-ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
-    --motion-ease-in-expo: cubic-bezier(0.7, 0, 0.84, 0);
 
-    /* Standard Colors */
-    --accent-primary: #7986cb;
-    --accent-secondary: #ff8a65;
-    --green: #66bb6a;
-    --red: #ef5350;
-    --yellow: #ffee58;
-    --blue: #42a5f5;
-    --orange: #ffb74d;
+    /* Couleurs sémantiques consommées par le JS (uiUpdater, popupManager) */
+    --accent-primary: var(--bs-primary, #7367f0);
+    --accent-secondary: var(--bs-info, #00bad1);
+    --green: var(--bs-success, #28c76f);
+    --red: var(--bs-danger, #ff4c51);
+    --yellow: var(--bs-warning, #ff9f43);
+    --blue: var(--bs-info, #00bad1);
+    --orange: var(--bs-warning, #ff9f43);
 
-    /* Status Colors (Hex) */
-    --status-running: #4dabf7;
-    --status-success: #4caf50;
-    --status-error: #e53935;
-    --status-warning: #ff9800;
-    --status-idle: #9e9e9e;
+    --status-running: var(--bs-info, #00bad1);
+    --status-success: var(--bs-success, #28c76f);
+    --status-error: var(--bs-danger, #ff4c51);
+    --status-warning: var(--bs-warning, #ff9f43);
+    --status-idle: var(--bs-secondary, #808390);
 
-    /* RGB Values (for rgba usage) */
-    --accent-primary-rgb: 121 134 203;
-    --accent-secondary-rgb: 255 138 101;
-    --status-running-rgb: 77 171 247;
-    --status-success-rgb: 76 175 80;
-    --status-error-rgb: 229 57 53;
-    --status-warning-rgb: 255 152 0;
-    --status-idle-rgb: 158 158 158;
+    --accent-primary-rgb: 115 103 240;
+    --accent-secondary-rgb: 0 186 209;
+    --status-running-rgb: 0 186 209;
+    --status-success-rgb: 40 199 111;
+    --status-error-rgb: 255 76 81;
+    --status-warning-rgb: 255 159 67;
+    --status-idle-rgb: 128 131 144;
 
-    /* Pipeline Visualization Variables */
-    --pipeline-node-size: 80px;
-    --pipeline-connector-width: 3px;
-    --pipeline-gap: 2rem;
-    --pipeline-card-radius: 20px;
-    --pipeline-card-padding: 1.5rem;
-    --pipeline-card-max-width: 980px;
-    --pipeline-node-dot-size: 18px;
+    /* Variables Timeline */
+    --pipeline-gap: 1.25rem;
+    --pipeline-card-radius: 0.5rem;
+    --pipeline-node-dot-size: 16px;
     --pipeline-node-border-width: 3px;
-    --pipeline-rail-column-width: 110px;
-    --pipeline-rail-gap: 1.25rem;
-    --pipeline-axis-width: 4px;
-    --pipeline-card-alignment-offset: calc((var(--pipeline-rail-column-width) + var(--pipeline-rail-gap)) / 2);
+    --pipeline-rail-column-width: 44px;
+    --pipeline-rail-gap: 1rem;
+    --pipeline-axis-width: 2px;
 
-    /* Pipeline Status Colors mapped to Status Colors */
     --pipeline-color-idle: var(--status-idle);
     --pipeline-color-running: var(--status-running);
     --pipeline-color-success: var(--status-success);

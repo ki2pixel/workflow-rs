@@ -194,11 +194,9 @@ reste actif.
 - `workflow-steps/src/qa/mod.rs` : lecture du masque avec les outils
   `ffmpeg`/`ffprobe` configurés.
 - `workflow-cli/src/main.rs` : commandes `email`, flags `--no-email` et
-  `--no-mission-overlay`, chargement des missions par lot, audit
-  `format_cohorts`.
-- `config/config.toml` : `[email_proxy]` désactivé par défaut,
-  `mission_overlay = false`, `mission_end_card_max_s = 5.0`,
-  `a2_mission_mask = false`.
+  `--no-mission-overlay`, chargement des missions par lot (dont le chargement global borné pour `a7_global_fallback`), audit `format_cohorts`.
+- `workflow-steps/src/post/a7.rs` : depuis D-082/D-083 (`a7_global_fallback`), repli inter-lots dans `[génération − 30 j, génération + 1 j]` avec retrait des suffixes `_TAT_*` et des préfixes de régie (`M6 - `, `W9 - `, `TEVA - `, `Gulli - `, `6ter - `, `PP - `, `Paris Première - `) et matching flou (`≥ 5` tokens communs, `Jaccard ≥ 0,60` ou `Sørensen-Dice ≥ 0,75`).
+- `config/config.toml` : dans le code, `[email_proxy].enabled`, `mission_overlay`, `a2_mission_mask` et `a7_global_fallback` valent `false` par défaut (`mission_end_card_max_s = 5.0`) ; en production, `[email_proxy].enabled = true`, `mission_overlay = true` et `a7_global_fallback = true` (D-083), tandis que `a2_mission_mask` reste `false`.
 
 ## Validation (2026-11-12)
 

@@ -13,25 +13,27 @@
 ## 2. Structure d'accessibilité
 
 ```html
-<div class="logs-overlay-container popup-overlay" id="logs-column-global">
-  <div class="logs-content-wrapper">
-    <div class="log-panel-header">
-      <div class="log-panel-header-main">
-        <span id="log-panel-title">Logs</span>
-        <button id="close-log-panel" aria-label="Fermer le panneau des logs">×</button>
+<div class="modal fade logs-overlay-container popup-overlay" id="logs-column-global" role="dialog" aria-modal="true" aria-labelledby="log-panel-title" tabindex="-1">
+  <div class="modal-dialog modal-xl modal-dialog-scrollable">
+    <div class="modal-content logs-content-wrapper">
+      <div class="modal-header log-panel-header">
+        <div class="log-panel-header-main">
+          <span id="log-panel-title">Logs</span>
+          <button id="close-log-panel" aria-label="Fermer le panneau des logs">×</button>
+        </div>
+        <div class="log-panel-subheader" id="log-panel-subheader" aria-live="polite">
+          <span id="log-panel-context-step"></span>
+          <span id="log-panel-context-status"></span>
+          <span id="log-panel-context-timer"></span>
+        </div>
+        <div class="log-panel-specific-buttons"
+             id="log-panel-specific-buttons-container"
+             aria-label="Logs spécifiques"></div>
       </div>
-      <div class="log-panel-subheader" id="log-panel-subheader" aria-live="polite">
-        <span id="log-panel-context-step"></span>
-        <span id="log-panel-context-status"></span>
-        <span id="log-panel-context-timer"></span>
+      <div class="modal-body log-container" id="main-log-container-panel">
+        <div class="log-output" id="main-log-output-panel"
+             aria-live="polite" aria-atomic="false"></div>
       </div>
-      <div class="log-panel-specific-buttons"
-           id="log-panel-specific-buttons-container"
-           aria-label="Logs spécifiques"></div>
-    </div>
-    <div class="log-container" id="main-log-container-panel">
-      <div class="log-output" id="main-log-output-panel"
-           aria-live="polite" aria-atomic="false"></div>
     </div>
   </div>
 </div>

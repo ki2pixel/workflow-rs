@@ -2,11 +2,13 @@
 
 > Statut : intégré à la production le 2026-10-27 ; bypass direct SDM ajouté
 > le 2026-10-28, bypass archive-only LPHDF le 2026-10-29, gate OCR A2
-> opt-in ajouté le 2026-11-07.
+> opt-in ajouté le 2026-11-07, déclenchement SDM par mission le 2026-11-16,
+> garde-fous Corpus 4 activés en production le 2026-11-22.
 > Décisions : **D-030** (A3 en review, A1/A2 durcis), **D-031** (A5 v2,
 > hash échantillonné, A6 mesuré), **D-032** (écriture du projet assisté),
 > **D-034** (bypass direct des vidéos SDM), **D-051** (QA 1.3, module
-> `vision`, gate OCR A2).
+> `vision`, gate OCR A2), **D-080** (template SDM par mission `sdm.png`),
+> **D-082** / **D-083** (garde-fous Corpus 4 A1/A2/A7 et priors d'émissions).
 > Code : `crates/workflow-steps/src/post/`, hook dans
 > `crates/workflow-steps/src/step8.rs`, commande `workflow-cli post`.
 
@@ -580,6 +582,8 @@ Validation :
 
 ## Configuration
 
+Extrait de `config/config.toml` (production) ; les indicateurs opt-in (`mission_template`, `a1_native_ambiguous_guard`, `a1_66m_prior`, `a2_review_triage`, `a2_ocr`, `a2_logo_prior`, `a2_logo_detector`, `mission_overlay`, `a7_global_fallback`) valent `false` par défaut dans `PostConfig::default()` et `a2_emission_priors` est vide par défaut :
+
 ```toml
 [steps.step8.post]
 enabled = true
@@ -603,14 +607,12 @@ a1_margin = 1.015
 a1_defer_on_a3 = false
 # D-058 option A : raffiner un apply A1 avec le natif v2 (désactivé par défaut).
 a1_refine_native = false
-# D-082 : garde natif sur la bande ambiguë 950-990 px et prior 66 Minutes.
-a1_native_ambiguous_guard = false
-a1_66m_prior = false
+# D-082 / D-083 : garde natif sur 950–990 px et prior `66 Minutes` (actifs en prod).
+a1_native_ambiguous_guard = true
+a1_66m_prior = true
 a2_margin = 1.05
-# D-082 : triage conservateur des revues A2 et priors par émission.
-a2_review_triage = false
-# [steps.step8.post.a2_emission_priors."Les Marseillais"]
-# review_only = true
+# D-082 / D-083 : triage conservateur des revues A2 (actif en prod).
+a2_review_triage = true
 # P2 validé sur copies (2026-11-08) : gap < 0,7 en revue pour amplitude >= 200 px (R6).
 a3_relaxed_gap = false
 # Gate OCR A2 (D-051), activé en production le 2026-11-08 (D-055).
@@ -619,11 +621,21 @@ a2_ocr_det = "qa/PP-OCRv6_det_small.onnx"
 a2_ocr_rec = "qa/PP-OCRv6_rec_small.onnx"
 a2_ocr_threads = 8
 # a2_ocr_onnxruntime = "/chemin/vers/libonnxruntime.so"
-# Registre spatial des logos source (D-052), annotation seule.
-a2_logo_prior = false
+# Registre spatial des logos source (D-052), pilote activé (D-062).
+a2_logo_prior = true
 a2_logo_catalog = "qa/source_logos.toml"
-# D-082 : fallback global A7 par titre, borné à [-30 j, +1 j].
-a7_global_fallback = false
+# A7 : habillage par mission (D-064) et fallback global borné [-30 j, +1 j] (D-083).
+mission_overlay = true
+mission_end_card_max_s = 5.0
+a2_mission_mask = false
+a7_global_fallback = true
+
+# Priors A2 par émission (déclarés en fin de table, D-083) :
+[steps.step8.post.a2_emission_priors."Un Jour Un Doc"]
+review_banner_apply = true
+
+[steps.step8.post.a2_emission_priors."Les Marseillais"]
+review_only = true
 ```
 
 `template_prefixes` remplace le champ scalaire `template_prefix`, encore
@@ -632,8 +644,12 @@ refuse un préfixe vide et tout chevauchement entre préfixes de template ou
 avec `archive_only_prefixes`. `mission_template = false` désactive le second
 déclencheur et restaure le comportement strictement basé sur le nom (D-080).
 
-Les cinq garde-fous Corpus 4 (D-082) sont désactivés par défaut. Le fallback
-A7 exige une date de mission exploitable dans `[génération − 30 j,
+Les cinq garde-fous Corpus 4 (D-082) sont désactivés par défaut dans le code
+(`PostConfig::default()`) et activés en production depuis le 2026-11-22 (D-083).
+Leur résolution A2 résout l'émission dans l'ordre : nom de la source → stem du
+projet → logos demandés par la mission A7 → PNG unique de `docs/` (fail-closed) ;
+`review_only` prime sur `review_banner_apply` et protège la décision du triage.
+Le fallback A7 exige une date de mission exploitable dans `[génération − 30 j,
 génération + 1 j]` ; `received_at` prime sur `stored_at` et une date absente
 ou invalide est refusée. Sans `mtime` de projet, le fallback est désactivé.
 `match_source` n'est ajouté au bloc `mission` que lorsque
@@ -782,17 +798,24 @@ identiques entre baseline et variante. Aucune écriture sous `/mnt/cache`,
   statique n'est appliqué. R2 et R6 sont validés sur copies (68/54/356,
   2026-11-08) mais restent opt-in jusqu'à activation en production.
 - A1 ne couvre pas les bords non noirs ni les recadrages sémantiques ; ces cas
-  restent en `review`.
+  restent en `review`. Avec `a1_native_ambiguous_guard = true` et
+  `a1_66m_prior = true` en production (D-083), la bande 950–990 px exige la
+  confirmation de `native_letterbox` et les applies de `66 Minutes` passent
+  en revue.
 - A2 OCR est **activé explicitement** (`a2_ocr = true` en production depuis
   D-055 ; défaut du code `false`) et coûte 15–25 s par projet avec 2
   threads, 13,2 s avec 8 ; il ne couvre que le texte, pas les logos
-  purement visuels. Les bandeaux sombres restent en `review` (niveau 1), les
+  purement visuels. Les bandeaux sombres confirmés par OCR restent en `review`
+  hors `a2_review_triage = true` (D-083 active le triage conservateur et les
+  priors `"Un Jour Un Doc"` / `"Les Marseillais"` en production) ; les
   logos (< 35 %) ne sont jamais recadrés et les bandes partielles 35–50 % ne
   sont appliquées que si l'OCR confirme un texte persistant et stable.
+- `a2_logo_prior = true` en pilote (D-062) tandis que `a2_logo_detector` reste
+  `false` (annotation seule).
 - A6 est un template SDM mesuré ; un projet multi-segment ou keyframé part en
   `review`. Le profil est volontairement figé.
-- Les artefacts ne sont pas encore exposés dans l'interface web ou le panneau
-  CEP ; ils sont consultables sous `docs/post/`.
+- Les artefacts ne sont pas encore exposés dans l'interface web Vuexy ou le
+  panneau CEP ; ils sont consultables sous `docs/post/`.
 - Le post-traitement ajoute du temps au STEP8 ; le timeout serveur doit en
   tenir compte sur les vidéos très longues.
 - Le bypass direct est limité au profil MP4 H.264 1920×1080 25 fps CFR ; les

@@ -42,6 +42,10 @@ renommé.
 6. Fusion des segments adjacents et écriture des frames 1 à `total_frames` à
    25 fps, avec `speaker_stats` brut STEP3.
 
+### Progression temps réel
+
+STEP3 émet des jalons structurés vers stdout/journal : `YAMNET_PROGRESS: <n>/<total> patches (<p>%) - <vidéo>` toutes les 50 fenêtres (et sur la dernière), `ECAPA_PROGRESS: <n>/<total> embeddings (<p>%) - <vidéo>` par batch ECAPA, `INTERNAL_PROGRESS: <frame>/<total> frames (<p>%) - <vidéo>` pendant l'écriture JSON et `SKIP_NO_AUDIO: <vidéo>` en l'absence de piste audio. Le serveur (`progress.rs`) agrège ces jalons de façon monotone par vidéo (`0→10 %` YAMNet, `10→95 %` ECAPA, `95→100 %` JSON, ou `10→100 %` sans parole).
+
 ## Parité
 
 | Cas | Frames | Segments | Locuteurs | Diff JSON brut |

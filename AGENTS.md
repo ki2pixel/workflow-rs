@@ -46,7 +46,7 @@ documentation map `docs/README.md`, and
 - `crates/workflow-bridge`: After Effects JSON bridge (`cuts` and manifest
   modes). The CEP panel still calls Python (D-022).
 - `crates/workflow-tpu`: dynamic TFLite/Edge TPU FFI plus the spike binary.
-- `assets/web` is a copy of the legacy frontend; `assets/models/*` binaries and
+- `assets/web` is the Vuexy v10.11.1 / Bootstrap 5.3.5 dashboard (D-085); `assets/models/*` binaries and
   `vendor/*.so*` are gitignored. Only the model manifests, the QA probe
   (`qa/dinov2_logo_probe.json`), the source-logo catalogue
   (`qa/source_logos.toml`) and the READMEs are versioned.
@@ -56,7 +56,7 @@ documentation map `docs/README.md`, and
 ## Commands
 
 ```sh
-cargo test --workspace                                    # 739 listed (737 run + 2 ignored), no hardware
+cargo test --workspace                                    # 744 listed (742 run + 2 ignored), no hardware
 cargo test -p workflow-steps step6 --lib                  # filter one step/test
 cargo fmt --check
 cargo clippy --workspace --all-targets -- -D warnings
@@ -136,8 +136,8 @@ python3 scripts/audit-a7-benchmark.py <audit.json> [--split 2026-10] # Markdown
   `docs/exploitation/RETENTION.md` and `docs/exploitation/SWITCH-PUBLIC.md`;
   read the relevant one before changing deployed state.
 - No native desktop client: the Tauri/GTK/WebKit PoC was abandoned (D-028).
-  The UI is `assets/web` served by the server; do not reintroduce Tauri, GTK,
-  WebKit or zbus dependencies without a new decision.
+  The UI is `assets/web` (Vuexy v10.11.1, D-085) served by the server; do not
+  reintroduce Tauri, GTK, WebKit or zbus dependencies without a new decision.
 
 ## Parity contracts
 
@@ -160,7 +160,10 @@ python3 scripts/audit-a7-benchmark.py <audit.json> [--split 2026-10] # Markdown
 - A2 `a2_logo_prior` is the spatial logo registry, default-off and enabled as
   a pilot in `config/config.toml` (D-062); it can change the A2 action
   (confirm, veto or review) within the A2 guards. `a2_logo_detector` stays
-  `false` and is annotation-only.
+  `false` and is annotation-only. Corpus 4 post-STEP8 guards
+  (`a1_native_ambiguous_guard`, `a1_66m_prior`, `a2_review_triage`,
+  `a2_emission_priors`, `a7_global_fallback`) also default to off/empty in
+  code and are enabled in `config/config.toml` (D-082, D-083).
 - A7 mission sidecars are `schema: 2`; keep `requested`, `source` and
   `known_absent` additive. `tail_overlay` never extends the composition
   (`tail_s = 0`) and mutes the MOV audio; `d > main + 1 ms` is a review, never
@@ -192,7 +195,7 @@ python3 scripts/audit-a7-benchmark.py <audit.json> [--split 2026-10] # Markdown
 - STEP2 needs an ONNX Runtime 1.23 CUDA library (path in `[steps.step2]`) and a
   CUDA GPU. CPU devices are diagnostic/test paths, not the production config.
 - STEP1–STEP4 need `ffmpeg`/`ffprobe`; RAR archives need `unrar`; STEP8 needs
-  `effectcraft-cli` 0.24. `scripts/switch-rust.sh check` reports missing items.
+  `effectcraft-cli` (≥ 0.13 required; 0.25.1 installed). `scripts/switch-rust.sh check` reports missing items.
 
 ## Conventions
 

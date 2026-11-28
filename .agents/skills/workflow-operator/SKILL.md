@@ -139,15 +139,15 @@ la sync, démarre le serveur et ouvre Firefox. Pour un usage agent, préférer
 
 ## 6. Frontend et AE
 
-- `assets/web` est une copie du frontend legacy ; ne pas y ajouter de logique
-  Rust.
-- `assets/effectcraft/MediaSolution.jsx` est une copie du panel ; STEP8 ne le
+- `assets/web` est l'interface web Vuexy v10.11.1 / Bootstrap 5.3.5 de
+  `workflow-rs` (D-085) ; ne pas y ajouter de logique Rust ni de dépendance npm.
+- `assets/effectcraft/MediaSolution.jsx` est la copie du panel ; STEP8 ne le
   modifie pas.
 - Le panneau CEP et les JSX continuent d'appeler Python (D-022).
 
 ## 7. Tests et docs
 
-- `cargo test --workspace` (732 tests listés, 730 exécutés + 2 ignorés, sans
+- `cargo test --workspace` (744 tests listés, 742 exécutés + 2 ignorés, sans
   matériel).
 - `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`.
 - Parité : `scripts/shadow-step56.py`, `scripts/validate-lot5.py`,

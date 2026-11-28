@@ -2,8 +2,8 @@
 
 | Champ | Valeur |
 | --- | --- |
-| Version | 1.10 |
-| Date | 2026-11-16 |
+| Version | 1.11 |
+| Date | 2026-11-28 |
 | Source | `workflow_mediapipe` à l'état du dépôt |
 | Portée | Ce que l'application Rust doit reproduire pour remplacer l'application Flask sans régression |
 
@@ -369,9 +369,14 @@ Progression sur `stdout`, parsée en continu :
 
 - `TOTAL_VIDEOS_TO_PROCESS: N` ou `TOTAL_VIDEO_TO_PROCESS: N`.
 - `PROCESSING_VIDEO: <nom>`.
+- `YAMNET_PROGRESS: <n>/<total> patches (<p>%) - <nom>` et
+  `ECAPA_PROGRESS: <n>/<total> embeddings (<p>%) - <nom>` (STEP3 ; le serveur
+  agrège de façon monotone `0→10 %` YAMNet, `10→95 %` ECAPA, puis
+  `INTERNAL_PROGRESS` `95→100 %` ou `10→100 %` sans parole).
 - `INTERNAL_PROGRESS: <n>/<total> frames (<p>%) - <nom>`.
 - `INTERNAL_PROGRESS: <n> batches - <nom>`.
 - `[Progression-MultiLine] texte || texte` remplace le texte de progression, les `||` devenant des retours à la ligne.
+- `SKIP_NO_AUDIO: <nom>` (D-002) et `SKIP_TEMPLATE: <nom>` (D-034/D-035).
 - Succès : `Succès: ... créé`, `Succès: analyse audio terminée pour ...`, `Finalisation terminée pour '...'`, `MS_BATCH_OK: ...`.
 - Échec : `Échec: ... échoué`, `MS_BATCH_FAIL: ...`.
 - Post-traitement STEP8 : `POST_TOTAL: N`,
@@ -595,21 +600,36 @@ atteint `arrondi(32 × hauteur_source / 1080)` (minimum 1 px) est rétrogradé e
 et les différés A3 conservent leur décision. Le schéma des artefacts reste
 `schema = 1` ; toutes les nouvelles clés sont additives.
 
-Depuis D-082, cinq garde-fous Corpus 4 sont disponibles mais désactivés par
-défaut : `a1_native_ambiguous_guard`, `a1_66m_prior`, `a2_review_triage`,
-`a2_emission_priors` (table vide) et `a7_global_fallback`. Le fallback A7
-n'accepte une mission que si `received_at` (ou, à défaut, `stored_at`) tombe
-dans `[génération − 30 j, génération + 1 j]` ; une date absente ou invalide est
+Depuis D-082, cinq garde-fous Corpus 4 sont disponibles dans le code avec
+des valeurs par défaut désactivées (`false` / table vide) :
+`a1_native_ambiguous_guard`, `a1_66m_prior`, `a2_review_triage`,
+`a2_emission_priors` et `a7_global_fallback`. Le fallback A7 n'accepte une
+mission que si `received_at` (ou, à défaut, `stored_at`) tombe dans
+`[génération − 30 j, génération + 1 j]` ; une date absente ou invalide est
 refusée et un `mtime` de projet indisponible désactive le fallback
-(fail-closed). Lorsque `a7_global_fallback = true`, le bloc `mission` gagne
-`match_source` (`lot` ou `global_fallback`) ; sans le drapeau, les sidecars
-`_mission.json` et `post.json` restent identiques aux sorties antérieures.
+(fail-closed). Il retire les suffixes `_TAT_*` ainsi que les préfixes de régie
+(`M6 - `, `W9 - `, `TEVA - `, `Gulli - `, `6ter - `, `PP - `,
+`Paris Première - `) et accepte un matching flou à ≥ 5 tokens communs avec
+`Jaccard ≥ 0,60` ou `Sørensen-Dice ≥ 0,75`. Lorsque `a7_global_fallback = true`,
+le bloc `mission` gagne `match_source` (`lot` ou `global_fallback`) ; sans le
+drapeau, les sidecars `_mission.json` et `post.json` restent identiques aux
+sorties antérieures. Côté A2, `apply_emission_prior` s'exécute avant
+`triage_reviews` (protégeant `review_only` du triage), avec résolution
+d'émission en cascade (source → stem → logos de mission A7 → PNG unique de
+`docs/`, fail-closed). Depuis le 2026-11-22 (D-083), ces cinq garde-fous sont
+activés dans `config/config.toml`, avec `"Un Jour Un Doc"` en
+`review_banner_apply` et `"Les Marseillais"` en `review_only`.
+
+Depuis D-081, `MediaSolution.jsx` protège `decodeURI` par `safeDecodeURI`
+(tolérance aux `%` littéraux dans les noms CSV) et `step8` distingue une erreur
+de l'étape 0 (`prefs.set`, bloquante) d'une erreur de l'étape 1
+(`file.runScript`, rapport d'échec publié avec `MS_BATCH_RESULT`).
 
 After Effects : `scripts/after_effects/MediaSolution-CEP/` en ExtendScript ES3 appelle Python via `system.callSystem()`. Le contrat JSON `{ "status": "ok", "data": ... }` et le préfixe `[PY] Error:` sont conservés. Le remplacement par `workflow-bridge.exe` est abandonné (D-022) : la production cible Linux et le panneau CEP continue d'appeler Python.
 
 ## 8. Configuration unifiée
 
-Le `.env` actuel dépasse 300 lignes et la majorité des clés sert à choisir entre des méthodes supprimées. La cible est un `config.toml` validé au démarrage, avec surcharge par variables d'environnement pour les secrets. Décision du 2026-10-22 : ce format TOML est retenu. Le fichier de production compte 183 clés terminales ; `config/env.map.toml` documente 152 correspondances.
+Le `.env` actuel dépasse 300 lignes et la majorité des clés sert à choisir entre des méthodes supprimées. La cible est un `config.toml` validé au démarrage, avec surcharge par variables d'environnement pour les secrets. Décision du 2026-10-22 : ce format TOML est retenu. Le fichier de production compte 184 clés terminales ; `config/env.map.toml` documente 152 correspondances.
 
 Sections : `[server]`, `[paths]`, `[legacy]`, `[webhook]`, `[download]`, `[steps]`, `[steps.filter]`, `[steps.stepN]` (dont `[steps.step8.post]`), `[retention]` et `[hardware]`.
 
@@ -641,9 +661,11 @@ Clés à ne pas porter : `STEP3_METHOD`, `STEP3_USE_LEMONFOX`, `STEP3_DEEPINFRA_
 - Le no-op de STEP4 quand aucune vidéo n'a besoin de tracking.
 - Le 204 sur `/favicon.ico`.
 - Le jeton dans la balise meta et l'en-tête `X-Worker-Token`.
-- La CSP déclarée dans le template ; le serveur Rust l'émet aussi en en-tête HTTP (`Content-Security-Policy`), avec `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer` et `Permissions-Policy` restreignant caméra, micro et géolocalisation.
+- La CSP déclarée dans le template ; le serveur Rust l'émet aussi en en-tête HTTP (`Content-Security-Policy`), avec `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer` et `Permissions-Policy` restreignant caméra, micro et géolocalisation. Les ressources sous `/static/` reçoivent `Cache-Control: no-store, no-cache, must-revalidate, max-age=0` et `Pragma: no-cache`.
 
 Corrections assumées dans la version Rust :
+
+- Refonte visuelle Vuexy v10.11.1 (`D-085`) dans `assets/web` (Bootstrap 5.3.5 hors-ligne, thème sombre par défaut, jauge disque, nom GPU et widget Webhook) tout en préservant les contrats HTTP/JSON et les IDs DOM ; la référence de focus du popup vit hors d'`AppState` (`D-084`), et le legacy Python `:5003` reste intact.
 
 - Écriture atomique de STEP4, via temporaire et renommage.
 - Sérialisation des étapes lourdes par verrou matériel, même si l'API actuelle autorise deux étapes différentes en parallèle.

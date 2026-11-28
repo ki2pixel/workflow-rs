@@ -86,7 +86,7 @@ Les routes et formes de réponse sont celles de `docs/architecture/CONTRAT-ENVIR
 | `GET /get_specific_log/<STEP>/<index>` | non | journal propre ou journal principal |
 | `GET /api/ping` | oui | `{"status":"pong","worker_type":"ubuntu_new","runtime":"rust"}` |
 | `GET /sound-design/<fichier>` | non | `ServeDir` avec protection de traversée |
-| `GET /static/*` | non | fichiers copiés depuis le frontend Python |
+| `GET /static/*` | non | fichiers statiques Vuexy v10.11.1 / ES Modules (`Cache-Control: no-store`, D-085) |
 
 Le frontend envoie `X-Worker-Token` depuis la balise `meta`. Sans jeton :
 401. Jeton non configuré : 500. Les routes mutantes ne sont jamais anonymes.
@@ -104,7 +104,11 @@ Le frontend envoie `X-Worker-Token` depuis la balise `meta`. Sans jeton :
   Python. Depuis le lot 8, `/api/csv_monitor_status` et
   `/api/csv_downloads_status` sont servies par `workflow-ingest` ;
   `/api/performance/frontend` reste un stub. `/api/system_monitor` expose les
-  métriques réelles CPU/RAM/disque et la GPU via `nvidia-smi`.
+  métriques réelles CPU/RAM/disque et le nom + métriques GPU via `nvidia-smi`.
+- Depuis D-085, `assets/web` repose sur Vuexy v10.11.1 (Bootstrap 5.3.5 sans
+  `eval`, thème sombre par défaut, panneau latéral télémétrie + webhook) tout
+  en conservant les contrats HTTP/JSON et les IDs DOM ; Python `:5003` garde
+  son interface historique pour le rollback.
 
 ## Commandes d'étape
 
@@ -150,7 +154,11 @@ dans `/mnt/cache`. Le contrôle est reproductible avec :
 - `scripts/start-rust.sh` n'affiche dans le terminal que les lignes écrites
   après le démarrage courant, pour ne pas rejouer les anciennes erreurs.
 - Progression dérivée des lignes `TOTAL_*`, `PROCESSING_VIDEO`,
-  `REDUCING_JSON`, `PREPROCESS_AE`, `INTERNAL_PROGRESS`, `Succès`, `MS_BATCH_*`.
+  `REDUCING_JSON`, `PREPROCESS_AE`, `YAMNET_PROGRESS` (0→10 % par vidéo
+  STEP3), `ECAPA_PROGRESS` (10→95 %), `INTERNAL_PROGRESS` (95→100 % ou
+  10→100 % sans parole en STEP3 ; fractionnel dans les autres étapes),
+  `POST_TOTAL`/`POST_CURRENT`/`POST_PROGRESS`/`POST_DONE` (phase `"post"`),
+  `SKIP_NO_AUDIO`, `Succès`, `MS_BATCH_*`.
 - Timeout par étape : `steps.default_timeout_s`, sauf STEP1
   (`steps.step1.timeout_s`), STEP7 (`steps.step7.timeout_s`) et STEP8
   (`steps.step8.timeout_s`).

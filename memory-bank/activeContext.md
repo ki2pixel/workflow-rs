@@ -6,6 +6,10 @@
 
 ## Dernière session
 
+- [2026-11-28 22:42:00] - **Synchronisation documentaire (`/docs-updater`)** :
+  - Audit structurel et métrique complet (9 crates, 71 338 lignes Rust, `cargo clippy` et `cargo fmt` verts, `cargo test --workspace` = 744 tests listés / 742 passés / 2 ignorés, 184 clés terminales dans `config/config.toml`, `effectcraft-cli 0.25.1`).
+  - Alignement de `README.md`, `AGENTS.md`, `docs/README.md`, `docs/architecture/CONTRAT-ENVIRONNEMENT.md` (`1.11`), `parity/DRIFT.md`, `docs/lots/{LOT-1-STEP8,LOT-4-STEP3,LOT-5-ORCHESTRATOR,LOT-9-POST-STEP8,LOT-12-A7-MISSIONS}.md`, `docs/etudes/SPEC-RUST-CORPUS4-POST-STEP8.md`, `docs/exploitation/{SWITCH-PUBLIC,SYNC-BACKENDS}.md`, des règles/skills `.agents/` et de la `memory-bank/` sur `D-070` → `D-085` (Vuexy `D-085`, focus overlay `D-084`, STEP3 `YAMNET_PROGRESS`/`ECAPA_PROGRESS`, Corpus 4 `D-082`/`D-083`, fuzzy/cascade `b6ec066`, `effectcraft-cli` et noms `.desktop` réels).
+
 - [2026-11-28 22:21:30] **Correctifs logs & progression STEP3** :
   - `assets/web/static/utils/logPatterns.js` : exclusion des compteurs à zéro (`(?<!\b0+\s+)`) dans `LOG_ERROR_PATTERN` pour que `0 échec(s)` n'apparaisse plus en rouge, et ajout de `succès` à `LOG_SUCCESS_PATTERN`.
   - `crates/workflow-steps/src/step3/mod.rs` & `crates/workflow-server/src/progress.rs` : émission de `YAMNET_PROGRESS` toutes les 50 fenêtres + prise en compte monotone de `YAMNET_PROGRESS` (`0→10 %`), `ECAPA_PROGRESS` (`10→95 %`), `INTERNAL_PROGRESS` (`95→100 %`, ou `10→100 %` sans parole) et `SKIP_NO_AUDIO`.
@@ -343,7 +347,7 @@
   natif (D-028).
 - Webhook Rust activé dans la configuration depuis le 2026-10-23
   (`enabled = true`) ; il ne tourne que si le serveur est démarré.
-- 689 tests unitaires listés (687 exécutés + 2 ignorés) ; pas de CI.
+- 744 tests unitaires listés (742 exécutés + 2 ignorés) ; pas de CI.
 - Audit backend du 2026-10-24 remédié : 33 corrigés, 3 documentés
   (C3 → D-025, C4 → D-015, C8 → D-024).
 - Audit backend du 2026-11-16 : actions P1 (AUD-01, AUD-02, AUD-03) remédiées

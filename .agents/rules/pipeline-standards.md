@@ -29,12 +29,12 @@ Complément technique à `.agents/rules/codingstandards.md` détaillant les inva
 - `archive_only_prefixes` (`W9 - LPHDF`) : STEP7 archive le CSV, STEP8 ignore la vidéo sans `.ecproj`. Le mode archive-only reste strictement basé sur le nom. Préfixes vides ou chevauchants interdits.
 - A6 trace `template.trigger` (`name` / `mission` / `none`) et `template.mission` ; `template.prefix` reste vide pour un déclenchement mission.
 
-## 4. Post-traitement A5/A6/A7 (D-030 → D-069)
+## 4. Post-traitement A5/A6/A7 (D-030 → D-083)
 
 - **Immutabilité du brut** : le `.ecproj` brut n'est jamais modifié. Publication de `<stem>_assist.ecproj`, sidecar `<stem>_mission.json` (`schema: 2`) et rapports `post.json`, `review.json`, `audit.json` sous `<docs>/post/<projet_assisté>/`.
-- **A1** : veto pillarbox latéral : barre gauche/droite ≥ `round(32 × h_source / 1080)` rétrograde l'`apply` en `review` (confiance 0,4, D-063).
-- **A2** : `a2_logo_prior` (registre spatial, D-062). Conflit A1/A2 arbitré en `review`.
-- **A7 (Missions)** : `requested`, `source` (`local_docs` / `central_fallback`), `known_absent` additifs. Local `docs/` prioritaire, repli sur `assets/mission_overlays` (D-066). `tail_overlay` conserve `tail_s = 0` et coupe l'audio. Durée > main + 1 ms bascule en `review` (D-065).
+- **A1** : veto pillarbox latéral : barre gauche/droite ≥ `round(32 × h_source / 1080)` rétrograde l'`apply` en `review` (confiance 0,4, D-063). Garde-fous Corpus 4 activés en production (D-083) : `a1_native_ambiguous_guard` (natif sur 950–990 px, sans second appel ffmpeg ni réécriture géométrique) et `a1_66m_prior` (`66 Minutes` → `review`).
+- **A2** : `a2_logo_prior` (registre spatial, D-062) et `a2_ocr` (D-051/D-055). Conflit A1/A2 arbitré en `review`. Garde-fous Corpus 4 (D-083) : `a2_review_triage` conservateur et `a2_emission_priors` résolus en cascade (source → stem → mission → PNG `docs/` unique) avec `review_only` prioritaire sur `review_banner_apply`.
+- **A7 (Missions)** : `requested`, `source` (`local_docs` / `central_fallback`), `known_absent` additifs. Local `docs/` prioritaire, repli sur `assets/mission_overlays` (D-066, D-069). `tail_overlay` conserve `tail_s = 0` et coupe l'audio ; durée > main + 1 ms → `review` (D-065). `a7_global_fallback = true` (D-083) étend la recherche aux missions dans `[génération − 30 j, génération + 1 j]` (retrait préfixes de régie + matching flou Dice/Jaccard, `match_source` additif).
 - Échec du post = échec STEP8. Options : `--no-post`, `--no-email`, `post run --report-only`.
 
 ## 5. Contrôle Qualité QA read-only (D-036 à D-049, D-067)

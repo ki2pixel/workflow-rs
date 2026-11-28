@@ -198,8 +198,8 @@ le wrapper sort avec `143` et l'enfant n'est plus présent. Un timeout de 1 s
 
 ## Limites
 
-- `effectcraft-cli` 0.13 est requis pour `run prefs.set file.runScript` et pour
-  l'ouverture des `.ecproj` produits.
+- `effectcraft-cli` (≥ 0.13 requis pour `run prefs.set file.runScript` et pour
+  l'ouverture des `.ecproj` produits ; validé sur `0.24.1` pour le lot 122 et installé en `0.25.1` sur la machine de référence).
 - Le driver contient le panel complet (environ 82 Kio) ; les anciens drivers et
   fichiers de progression sont purgés au-delà de `max_drivers_kept`.
 - La validation Windows/After Effects du pont CEP reste hors-scope de ce lot.

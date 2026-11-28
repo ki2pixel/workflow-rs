@@ -1,10 +1,13 @@
 # Spécification Rust — corrections post-STEP8 issues du Corpus_Exemple_4
 
 > **Statut** : spécification implémentée derrière des flags désactivés par
-> défaut, avec tests unitaires et validation locale. Le shadow run full corpus a
-> été exécuté en lecture seule ; ses résultats corrigés sont intégrés ci-dessous.
-> Les flags restent à valider avant activation en production (4 faux applies A1
-> résiduels, 4 récupérations A7 plausibles).
+> défaut dans le code (`PostConfig::default()`), avec tests unitaires et
+> validation locale. Le shadow run full corpus et les canaries ont validé les
+> garde-fous ; après les raffinements A7/A2 (`b6ec066` : matching flou Dice/Jaccard
+> et cascade d'émission), les cinq garde-fous (`a1_native_ambiguous_guard`,
+> `a1_66m_prior`, `a2_review_triage`, `a2_emission_priors`, `a7_global_fallback`)
+> ont été activés en production dans `config/config.toml` le 2026-11-22 (D-083).
+> Les lots suivants (A3/A4/A5 §5) restent à l'état d'étude.
 > **Source** : `benchmark_corpus4/out/RAPPORT-CORPUS4-POST-STEP8.md`,
 > 1 200 projets mesurables, 40 572 segments appariés.
 > **Cible** : `workflow-rs`, `crates/workflow-steps/src/post/` et

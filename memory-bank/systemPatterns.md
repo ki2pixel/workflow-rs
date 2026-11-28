@@ -123,7 +123,7 @@ comportement legacy sont dans `parity/DRIFT.md`.
 ## 11. Tests
 
 - Tests inline `#[cfg(test)]`, pas de dossier `tests/`.
-- `cargo test --workspace` : 739 tests listés (737 exécutés + 2 ignorés).
+- `cargo test --workspace` : 744 tests listés (742 exécutés + 2 ignorés).
 - Pas de CI : exécution manuelle.
 - Les tests ne touchent ni le matériel, ni `/mnt/cache`, ni `runtime/`.
 - La parité se mesure avec les scripts de shadow/validation.
@@ -166,10 +166,9 @@ comportement legacy sont dans `parity/DRIFT.md`.
   Contrairement au legacy, la copie Rust désactive l'auto-ouverture par
   défaut (`ui.autoOpenLogOverlay = false`) ; le toggle Settings reste
   fonctionnel et une valeur persistée par l'opérateur reste prioritaire.
-- Écart assumé : la barre `.workflow-controls` de la topbar est centrée
-  (`justify-content: center`, `controls.css`) au lieu d'être calée à gauche
-  comme dans le legacy. `.sequence-controls` centre aussi ses lignes en cas de
-  wrap ; le media query 768 px conserve la disposition mobile en colonne.
+  Depuis la refonte Vuexy (`D-085`), la barre `.workflow-controls` et le layout
+  suivent les classes flex Bootstrap 5 dans `index_new.html` et `vuexy-workflow.css`
+  (remplaçant les anciens réglages de `controls.css`).
 - Écart assumé : la carte STEP8 suit aussi le post-traitement A5/A6. Quand
   `progress_phase = "post"`, la barre passe en orange, le badge affiche
   « Post-traitement » et le texte du serveur (`Post-traitement A5/A6 : i/N —
@@ -284,22 +283,31 @@ comportement legacy sont dans `parity/DRIFT.md`.
   template SDM mesuré et court-circuite A1–A4.
 - Un conflit A1/A2 part en `review`. Un échec de post-traitement fait échouer
   STEP8 côté CLI.
-- A7 (D-064 → D-069) résout la mission email, écrit `<stem>_mission.json`
-  (`schema: 2`) uniquement si l'assist est publié, et ajoute `requested`,
-  `source` (`local_docs` / `central_fallback`) et `known_absent` de façon
+- A7 (D-064 → D-069, D-082/D-083) résout la mission email, écrit
+  `<stem>_mission.json` (`schema: 2`) uniquement si l'assist est publié, et
+  ajoute `requested`, `source` (`local_docs` / `central_fallback`),
+  `known_absent` et `match_source` (si `a7_global_fallback = true`) de façon
   additive. `docs/` local gagne ; `assets/mission_overlays` est le repli ;
-  `tail_overlay` ne prolonge jamais la comp et coupe l'audio du MOV.
-- Depuis D-051, A2 dispose d'un gate OCR opt-in (`a2_ocr = false`) : preuve
-  additive sous `details.ocr`, veto si le texte change, override de
-  géométrie borné, bandeaux sombres laissés en `review` avec scale proposé.
-  Les garde-fous durs (largeur, hauteur, persistance, `temporal_std`,
-  keyframes, bande haute) restent inchangés.
+  `tail_overlay` ne prolonge jamais la comp et coupe l'audio du MOV. En
+  production (D-083), `a7_global_fallback = true` étend la recherche aux
+  missions dans `[génération − 30 j, génération + 1 j]` avec retrait des
+  préfixes de régie et matching flou (`Dice ≥ 0,75` / `Jaccard ≥ 0,60`).
+- Depuis D-051, A2 dispose d'un gate OCR opt-in (`a2_ocr = false` en code,
+  `true` en production depuis D-055) : preuve additive sous `details.ocr`, veto
+  si le texte change, override de géométrie borné, bandeaux sombres laissés en
+  `review` avec scale proposé (promus si confirmés sous `a2_review_triage`).
+  En production (D-062, D-083), `a2_logo_prior = true`,
+  `a2_review_triage = true`, `a2_emission_priors` (`"Un Jour Un Doc"`,
+  `"Les Marseillais"`), `a1_native_ambiguous_guard = true` et
+  `a1_66m_prior = true` sont actifs dans `config/config.toml` (défauts code à
+  `false` / vide) ; les garde-fous durs restent inchangés.
 - Configuration : `[steps.step8.post]` ; `--no-post` désactive le hook ;
   `workflow-cli post run --report-only` calcule les rapports sans publier.
 - Progression : `POST_TOTAL`, `POST_CURRENT`, `POST_PROGRESS` et `POST_DONE`
-  prolongent la barre STEP8. Le hook STEP8 les écrit sur `stdout` avec
-  `MS_BATCH_*` pour préserver l'ordre ; `post run` les met sur `stderr` et
-  garde son JSON sur `stdout`. `POST_CURRENT` change le texte,
-  `POST_PROGRESS` avance la barre après le projet ; le serveur expose
-  `progress_phase = "post"`.
+  prolongent la barre STEP8 (et côté STEP3, `YAMNET_PROGRESS`/`ECAPA_PROGRESS`
+  alimentent l'avancement monotone `0→10→95→100 %` dans `progress.rs`). Le hook
+  STEP8 écrit `POST_*` sur `stdout` avec `MS_BATCH_*` pour préserver l'ordre ;
+  `post run` les met sur `stderr` et garde son JSON sur `stdout`. `POST_CURRENT`
+  change le texte, `POST_PROGRESS` avance la barre après le projet ; le serveur
+  expose `progress_phase = "post"`.
 - Détail : `docs/lots/LOT-9-POST-STEP8.md`, `docs/lots/LOT-12*.md`.

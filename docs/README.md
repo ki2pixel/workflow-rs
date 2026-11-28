@@ -4,7 +4,7 @@
 | --- | --- |
 | Type | Index |
 | Statut | Actif |
-| Date | 2026-11-13 |
+| Date | 2026-11-28 |
 | Portée | Navigation, taxonomie et règles de maintenance de `docs/` |
 | Voir aussi | `../README.md`, `../AGENTS.md`, `../parity/DRIFT.md`, `../memory-bank/activeContext.md` |
 
@@ -84,7 +84,7 @@ Le contrat est complété par [`../parity/DRIFT.md`](../parity/DRIFT.md) pour le
 | STEP6 | [`lots/LOT-1-STEP6.md`](lots/LOT-1-STEP6.md) | Lot 1 | Référence |
 | STEP7 | [`lots/LOT-1-STEP7.md`](lots/LOT-1-STEP7.md) | Lot 1 | Référence |
 | STEP8 | [`lots/LOT-1-STEP8.md`](lots/LOT-1-STEP8.md) | Lot 1 | Référence |
-| A5/A6, bypass direct SDM/archive-only, template SDM multi-préfixes (D-061) et déclenchement par mission (D-080), gate OCR A2 opt-in (post-STEP8) | [`lots/LOT-9-POST-STEP8.md`](lots/LOT-9-POST-STEP8.md) | Lot 9 | Référence |
+| A5/A6, bypass direct SDM/archive-only, template SDM multi-préfixes (D-061) et par mission (D-080), gate OCR A2 opt-in (D-051/D-055) et garde-fous Corpus 4 (D-082/D-083) | [`lots/LOT-9-POST-STEP8.md`](lots/LOT-9-POST-STEP8.md) | Lot 9 | Référence |
 | A1 — veto latéral des sources pillarboxées (D-063) | [`lots/LOT-11-A1-VETO-LATERAL.md`](lots/LOT-11-A1-VETO-LATERAL.md) | Lot 11 | Référence |
 | A7 — logos de mission depuis les emails (`email_proxy.php`, D-064) | [`lots/LOT-12-A7-MISSIONS.md`](lots/LOT-12-A7-MISSIONS.md) | Lot 12 | Référence |
 | A7 — parseur, alias et `tail_overlay` (D-065) | [`lots/LOT-12.1-PARSEUR-ALIAS-TAIL.md`](lots/LOT-12.1-PARSEUR-ALIAS-TAIL.md) | Lot 12.1 | Référence |
@@ -130,10 +130,11 @@ Ordre de lecture pour une bascule : `SYNC-BACKENDS` → `SWITCH-PUBLIC` →
 Toute nouvelle décision durable suit la convention
 `decisions/DECISION-<SUJET>.md`, avec une entrée datée dans
 [`../memory-bank/decisionLog.md`](../memory-bank/decisionLog.md). Les décisions
-D-063 à D-067 et D-069 (lots 11 à 12.3) sont consignées dans le journal des
-décisions et dans les fiches `lots/` correspondantes ; elles n'ont pas d'ADR
-séparé. D-068 (archivage de la memory-bank) est documentée dans le journal des
-décisions.
+D-063 à D-085 (lots 11 à 12.3, audits backend/frontend, template mission D-080,
+STEP8 D-081, garde-fous Corpus 4 D-082/D-083, overlay D-084 et refonte Vuexy
+D-085) sont consignées dans le journal des décisions et dans les fiches
+`lots/` ou `validation/audits/` correspondantes ; elles n'ont pas d'ADR
+séparé.
 
 ## 7. Études
 
@@ -144,7 +145,7 @@ décisions.
 | [`etudes/ETUDE-LOGOS-BANDEAUX-POST-QA.md`](etudes/ETUDE-LOGOS-BANDEAUX-POST-QA.md) | Benchmark des sept dépôts logos/sous-titres, diagnostic A2/QA sur le corpus Camille et architecture cible du gate OCR (D-051). | Référence |
 | [`etudes/ETUDE-CORPUS-GOOD-POST-STEP8.md`](etudes/ETUDE-CORPUS-GOOD-POST-STEP8.md) | Étude comparative A1–A6 sur 75 triplets GOOD : matrices A3, validation export, règles de marge A1, seuil A2 et tri A3. | Référence |
 | [`etudes/ETUDE-CORPUS-248-POST-STEP8.md`](etudes/ETUDE-CORPUS-248-POST-STEP8.md) | Audit post-STEP8 sur 248 projets finalisés : précision/rappel A1–A5, 7 faux applies pillarbox, 35 revues A2 avec bandeau, et shadow evaluation des flags `a2_logo_prior`/`a2_logo_detector` (D-062 : prior en pilote, détecteur `false`). | Référence |
-| [`etudes/ETUDE-CORPUS4-POST-STEP8.md`](etudes/ETUDE-CORPUS4-POST-STEP8.md) | Audit post-STEP8 sur 1 200 projets 2026 : A1/A2 fiables mais 39 faux applies A1 dont 32 sur un projet de scènes sombres, 38 revues A7 manquées par un mauvais binding de lot (dont seulement 3 avec une mission de moins de 30 jours), triage A2 des revues et couverture logos. Spécification Rust : [`SPEC-RUST-CORPUS4-POST-STEP8.md`](etudes/SPEC-RUST-CORPUS4-POST-STEP8.md) ; shadow run full corpus : [`SHADOW-RUN-CORPUS4.md`](etudes/SHADOW-RUN-CORPUS4.md). Flags `a1_native_ambiguous_guard`, `a1_66m_prior`, `a2_review_triage`, `a2_emission_priors`, `a7_global_fallback` implémentés désactivés par défaut (D-082, audit 2026-11-22 : fallback A7 fail-closed, natif A1 non rejoué, triage A2 revérifié). | Référence |
+| [`etudes/ETUDE-CORPUS4-POST-STEP8.md`](etudes/ETUDE-CORPUS4-POST-STEP8.md) | Audit post-STEP8 sur 1 200 projets 2026 : A1/A2 fiables mais 39 faux applies A1 dont 32 sur un projet de scènes sombres, 38 revues A7 manquées par un mauvais binding de lot (dont seulement 3 avec une mission de moins de 30 jours), triage A2 des revues et couverture logos. Spécification Rust : [`SPEC-RUST-CORPUS4-POST-STEP8.md`](etudes/SPEC-RUST-CORPUS4-POST-STEP8.md) ; shadow run full corpus : [`SHADOW-RUN-CORPUS4.md`](etudes/SHADOW-RUN-CORPUS4.md). Flags `a1_native_ambiguous_guard`, `a1_66m_prior`, `a2_review_triage`, `a2_emission_priors`, `a7_global_fallback` implémentés désactivés par défaut dans le code (D-082) et activés en production dans `config/config.toml` le 2026-11-22 (D-083). | Référence |
 | [`etudes/ETUDE-VSLETTERBOX-A1.md`](etudes/ETUDE-VSLETTERBOX-A1.md) | Étude d'opportunité du détecteur `vapoursynth-letterbox` pour A1 : EWMA 5σ, masque de contours, précision 1 px, limites et spike natif opt-in (D-057). | Référence |
 | [`etudes/ETUDE-GROUNDING-DINO-A2.md`](etudes/ETUDE-GROUNDING-DINO-A2.md) | Spike Grounding DINO pour A2 et les logos source : 242 frames, prompts, ROI, persistance temporelle, latence/VRAM, Replicate vs local, ONNX (D-060). | Preuve |
 | [`etudes/ETUDE-YOLO-ONNX-A2.md`](etudes/ETUDE-YOLO-ONNX-A2.md) | Approche B : détecteur local ONNX/YOLOX-Nano en Rust (`ort`) pour logos inconnus et lower-thirds. Lots B0 à B2.1 exécutés : exports FP32/FP16, benchmark CUDA, fine-tuning YOLOX-Nano 416, pilote `report_only` sur 13 projets, consolidation temporelle et cache de frames. Détecteur annotation-only, désactivé par défaut (`a2_logo_detector = false`). | Preuve |

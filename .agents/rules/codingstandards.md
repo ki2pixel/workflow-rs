@@ -15,7 +15,7 @@ description: Standards obligatoires de workflow-rs (Rust) : stack, structure des
 - **Configuration** : `config/config.toml`, `deny_unknown_fields`. Secrets par environnement (`WORKFLOW_SERVER_SECRET_KEY`, `WORKFLOW_SERVER_WORKER_TOKEN`), jamais dans le TOML.
 - **Erreurs** : `thiserror` pour les types publics de bibliothèque (`ConfigError`, `MissionError`, `StepError`, `ArchiveError`, `IngestError`, `SyncError`, `WorkflowServerError`) ; `TpuError` en `Display` manuel. `anyhow` aux frontières CLI/serveur/scripts et en interne des étapes lourdes STEP2/3/4/7/8 (D-026).
 - **Zéro `unwrap()`** en production ; `expect()` réservé aux invariants locaux documentés.
-- **Logs** : `tracing` sur stderr ; aucun `println!` de debug. Exceptions contractuelles : `TOTAL_*`, `MS_BATCH_*`, `POST_*`, `DIRECT_TEMPLATE_TOTAL`, `ARCHIVE_ONLY_TOTAL`, le passthrough `effectcraft-cli` et les sorties JSON des commandes CLI.
+- **Logs** : `tracing` sur stderr ; aucun `println!` de debug. Exceptions contractuelles : `TOTAL_*`, `MS_BATCH_*`, `POST_*`, `YAMNET_PROGRESS`, `ECAPA_PROGRESS`, `INTERNAL_PROGRESS`, `SKIP_*`, `DIRECT_TEMPLATE_TOTAL`, `ARCHIVE_ONLY_TOTAL`, le passthrough `effectcraft-cli` et les sorties JSON des commandes CLI.
 - **Performance** : emprunts prioritaires sur les clones. Éviter les allocations par frame dans STEP2/3/4. Déduplication par `HashSet` (D-071).
 
 ## 2. Intégrité des données et JSON

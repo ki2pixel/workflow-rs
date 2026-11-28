@@ -28,16 +28,16 @@ Le contexte injecte aussi les cartes d'étapes et le jeton worker.
 
 ## Principe directeur
 
-**Rester un miroir, avec des écarts explicites.** Le dépôt Python est en
-lecture seule : une évolution UI est recopiée depuis le legacy si elle y existe
-déjà, sinon elle est faite dans `assets/web` et documentée dans
-`memory-bank/systemPatterns.md`. Le serveur Rust doit rester un miroir, sauf
-adaptations assumées (par exemple l'auto-ouverture des logs désactivée par
-défaut).
+**Interface Vuexy propre tout en préservant les contrats.** Depuis la refonte
+Vuexy v10.11.1 (`D-085`), `assets/web` diverge visuellement du frontend Python
+legacy (`/home/kidpixel/workflow_mediapipe`, conservé intact pour le rollback
+`:5003`). Toute évolution UI est effectuée dans `assets/web` et documentée dans
+`memory-bank/systemPatterns.md`, sans modifier le dépôt Python ni casser les
+contrats HTTP/JSON, les IDs DOM ou la CSP stricte sans `eval`.
 
-Si une adaptation Rust est indispensable (par exemple un chemin d'API ou une
-préférence par défaut), la documenter et la tester, mais ne pas réécrire la
-logique UI.
+Si une adaptation est indispensable (chemin d'API, préférence par défaut,
+composant Vuexy), la documenter et la tester côté Rust/navigateur sans
+introduire de dépendance npm ni de logique métier dans le frontend.
 
 ## Structure clé
 
@@ -75,13 +75,16 @@ logique UI.
 
 ## Workflow de modification
 
-1. Vérifier si le changement existe déjà dans le dépôt Python (lecture seule).
-2. Si oui, recopier le fichier depuis le legacy.
-3. Si non, faire le changement dans `assets/web` et le documenter dans
-   `memory-bank/systemPatterns.md` ; ne jamais écrire dans le dépôt Python.
-4. Relancer les tests de rendu du crate `workflow-server`.
-5. Vérifier que `index_new.html` ne contient plus `url_for(` ni `| tojson`.
-6. Vérifier que les IDs/classes consommés par le JS n'ont pas changé.
+1. Effectuer les changements directement dans `assets/web` (thème Vuexy
+   v10.11.1 / Bootstrap 5.3.5, `D-085`) et documenter tout écart dans
+   `memory-bank/systemPatterns.md` ; ne jamais écrire dans le dépôt Python
+   `/home/kidpixel/workflow_mediapipe`.
+2. Conserver `focusedElementBeforePopup` hors d'`AppState` (`D-084`) et la
+   sémantique ARIA de `#logs-column-global` (`D-079`).
+3. Relancer les tests de rendu du crate `workflow-server`.
+4. Vérifier que `index_new.html` ne contient plus `url_for(` ni `| tojson`.
+5. Vérifier que les IDs/classes consommés par le JS n'ont pas changé et que la
+   CSP reste stricte (zéro `eval`, zéro CDN).
 
 ## Tests
 

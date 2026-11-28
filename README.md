@@ -40,8 +40,10 @@ Linux et le panneau CEP continue d'appeler Python.
 
 ## État
 
-- Interface : page web legacy `assets/web` ; aucun client desktop natif n'est
-  maintenu (décision D-028).
+- Interface : tableau de bord web Vuexy v10.11.1 / Bootstrap 5.3.5 (`assets/web`,
+  mode sombre par défaut, CSP stricte hors-ligne, jauge Disque, nom GPU et carte
+  Webhook — D-085, D-084) ; aucun client desktop natif n'est maintenu (D-028).
+  Le frontend Python legacy reste intact sur `:5003` pour le rollback.
 - Lot 0.1 validé : `libtensorflowlite_c.so` compilé, BlazeFace et FaceMesh identiques au bit près aux références Python, 10 000 invocations stables.
 - Lot 0.2 terminé : contrat d'environnement et table de correspondance des clés.
 - Lot 0.3 terminé : 23 cas de parité, 14 étapes réelles sur quatre projets (244, 245, 249, 250) identiques à la production, 9 cas synthétiques déterministes.
@@ -127,6 +129,21 @@ Linux et le panneau CEP continue d'appeler Python.
   classe les revues de couverture comme résolues. R2 (`a1_defer_on_a3`) et R6
   (`a3_relaxed_gap`) restent opt-in, désactivés par défaut ; ils ont été
   validés sur copies (68/54/356) le 2026-11-08.
+- Depuis D-082 / D-083 (2026-11-22), les cinq garde-fous Corpus 4 post-STEP8
+  (désactivés par défaut dans le code) sont activés en production dans
+  `config/config.toml` : `a1_native_ambiguous_guard` (second avis natif
+  950–990 px), `a1_66m_prior` (`66 Minutes` → `review`), `a2_review_triage`
+  (triage conservateur des revues A2), `a2_emission_priors` (`"Un Jour Un Doc"`
+  en `review_banner_apply`, `"Les Marseillais"` en `review_only`, résolution en
+  cascade source → stem → mission → PNG unique de `docs/`) et
+  `a7_global_fallback` (repli inter-lots borné à `[génération − 30 j,
+  génération + 1 j]`, retrait des préfixes de régie et matching flou
+  Dice ≥ 0,75 / Jaccard ≥ 0,60).
+- Depuis D-080 (`mission_template = true` en production), une mission unique du
+  lot demandant exclusivement `sdm.png` déclenche le template direct SDM et A6
+  même sans préfixe dans le nom ; depuis D-081, `MediaSolution.jsx` tolère les
+  `%` non encodés (`safeDecodeURI`) et STEP8 publie le rapport d'échec même
+  lorsqu'une erreur survient à l'étape 1 (`file.runScript`).
 - Depuis D-063, A1 rétrograde en `review` (confiance 0,4) tout `apply` dont
   une barre latérale gauche ou droite atteint
   `arrondi(32 × hauteur_source / 1080)` : 32 px en 1080p, 21 px en 720p,
@@ -201,6 +218,7 @@ Linux et le panneau CEP continue d'appeler Python.
 
 - `docs/README.md` : index de la documentation, taxonomie et guide d'orientation.
 - `docs/architecture/CONTRAT-ENVIRONNEMENT.md` : routes, états, schémas, fichiers, intégrations.
+- `docs/architecture/CONTRAT-EMAIL-PROXY.md` : contrat API `email_proxy.php` et schémas de missions A7.
 - `config/config.toml` : configuration typée ; secrets par variables d'environnement.
 - `config/env.map.toml` : correspondance entre l'ancien `.env` et le futur `config.toml`.
 - `assets/models/manifest.toml` : rôles, tailles et SHA-256 des modèles copiés.
@@ -231,6 +249,10 @@ Linux et le panneau CEP continue d'appeler Python.
 - `docs/lots/STEP2-WINDOWS.md` : protocole optionnel de validation STEP2 CUDA sous Windows (cible Linux en production).
 - `docs/exploitation/RETENTION.md` : rétention des données Rust et cohabitation avec le workflow Python legacy.
 - `docs/validation/audits/2026-10-24-audit-backend-rust.md` : audit backend (architecture, concurrence, sécurité, contrats), constats P0/P1/P2, audit croisé Gemini Web et plan de remédiation.
+- `docs/validation/audits/2026-11-16-audit-backend-rust.md` : audit backend (SSRF, SQLite/Tokio, durabilité I/O, isolation `paths.base`) ; constats P1 (D-070) et P2/P3 (D-071) remédiés.
+- `docs/validation/audits/2026-11-16-audit-frontend-rust.md` : audit frontend zéro-build (XSS, monitoring, AppState, CSS, Worker, ARIA) ; constats AUD-FE-01 → AUD-FE-12 clos (D-074 → D-079).
+- `docs/etudes/ETUDE-CORPUS4-POST-STEP8.md`, `SPEC-RUST-CORPUS4-POST-STEP8.md` et `SHADOW-RUN-CORPUS4.md` : étude, spécification et shadow run Corpus 4 (1 203 projets) ; garde-fous activés en production (D-082, D-083).
+- `assets/web/README.md` : interface web Vuexy v10.11.1 et écarts documentés avec le legacy (`D-084`, `D-085`).
 - `docs/decisions/DECISION-ABANDON-TAURI.md` : décision D-028, motifs de l'abandon du client desktop Tauri et procédure de restauration.
 - `docs/etudes/ETUDE-STEP9-AGENTIQUE.md` : étude d'opportunité et de faisabilité du post-STEP8 (recadrage 9:16, nettoyage, habillage, rendu), confrontation des scénarios déterministe, QA agentique et co-monteur.
 - `docs/etudes/SPIKE-STEP9-PROTOCOLE.md` : protocole de spike isolé, corpus 298/300 puis 19 paires / 32 vidéos, métriques, critères d'acceptation et d'arrêt.

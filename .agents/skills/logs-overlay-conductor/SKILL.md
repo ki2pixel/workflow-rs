@@ -18,9 +18,10 @@ L'overlay de logs vit dans la copie frontend `assets/web` :
 
 ## Principes UX
 
-1. Overlay plein écran ; `aria-hidden` est togglé par `popupManager`. Les
-   popups de séquence portent `role="dialog"`/`aria-modal`, pas l'overlay de
-   logs.
+1. Modale plein écran Bootstrap 5 (`.modal.fade`); `aria-hidden` est togglé par
+   `popupManager`, et `#logs-column-global` porte `role="dialog"`,
+   `aria-modal="true"` et `aria-labelledby="log-panel-title"` (D-079, D-085),
+   comme les modales de séquence.
 2. Focus trap complet et restauration du focus à la fermeture.
 3. Header contextuel : étape active, statut, timer.
 4. Boutons « logs spécifiques » regroupés et accessibles au clavier.
@@ -46,12 +47,13 @@ L'overlay de logs vit dans la copie frontend `assets/web` :
 
 ## Workflow de modification
 
-1. Vérifier si le changement existe dans le dépôt Python legacy.
-2. Si oui, recopier le fichier dans `assets/web`.
-3. Si non, faire le changement dans `assets/web` et le documenter ; ne jamais
-   écrire dans le dépôt Python.
-4. Relancer `cargo test -p workflow-server --lib`.
-5. Vérifier le rendu avec une config isolée.
+1. Effectuer les changements directement dans `assets/web` (l'interface Rust
+   Vuexy v10.11.1 diverge visuellement du legacy depuis `D-085`) ; ne jamais
+   écrire dans le dépôt Python `/home/kidpixel/workflow_mediapipe`.
+2. Conserver la référence de focus transitoire hors d'`AppState` (`D-084`) et
+   les attributs ARIA de `#logs-column-global` (`D-079`).
+3. Relancer `cargo test -p workflow-server --lib`.
+4. Vérifier le rendu et la CSP avec une config isolée.
 
 ## Diagnostics
 
@@ -64,7 +66,7 @@ L'overlay de logs vit dans la copie frontend `assets/web` :
 | Logs non mis à jour | `fetchAndDisplayLogsForPanel`, polling `apiService` |
 | Étapes visibles derrière l'overlay | `workflowWrapper.logs-active`, `hideNonActiveSteps` |
 | Mobile cassé | `.logs-content-wrapper` dans `vuexy-workflow.css` |
-| Conflit de merge | Fichier modifié directement dans Rust |
+| Gel pendant polling | Vérifier que `focusedElementBeforePopup` reste hors `AppState` (`D-084`) |
 
 ## Règles
 
@@ -72,7 +74,8 @@ L'overlay de logs vit dans la copie frontend `assets/web` :
 - Ne pas casser les hooks `.specific-log-button`, `data-step`, `aria-*`.
 - Ne pas utiliser `innerHTML` sans échappement.
 - Ne pas remplacer `PollingManager` par un `setInterval`.
-- Ne pas modifier `assets/web` si le changement peut être fait dans le legacy.
+- Ne pas écrire dans `/home/kidpixel/workflow_mediapipe` ni réintroduire
+  `focusedElementBeforePopup` dans `AppState` (`D-084`).
 
 ## Références
 

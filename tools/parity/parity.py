@@ -375,7 +375,11 @@ def build_env(case: dict[str, Any], step: dict[str, Any], ctx: dict[str, Any]) -
         ld_paths.append(existing)
     python = Path(expand(step["command"][0], ctx))
     venv_root = python.parent.parent
-    for candidate in (venv_root / "lib" / "python3.10" / "site-packages", venv_root / "lib"):
+    for candidate in (
+        venv_root / "lib" / "python3.11" / "site-packages",
+        venv_root / "lib" / "python3.10" / "site-packages",
+        venv_root / "lib",
+    ):
         if candidate.exists():
             for nvidia_dir in candidate.glob("nvidia/*/lib"):
                 ld_paths.insert(0, str(nvidia_dir))

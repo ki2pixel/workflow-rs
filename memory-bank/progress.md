@@ -2,7 +2,7 @@
 
 ## Statut actuel
 
-| Composant | État au 2026-11-28 | Référence |
+| Composant | État au 2026-12-19 | Référence |
 | --- | --- | --- |
 | Pipeline STEP1 → STEP8 | Huit étapes portées et validées ; STEP7 publie et archive, STEP8 est headless (`effectcraft-cli`, D-081). | `docs/lots/LOT-*.md`, `parity/DRIFT.md` |
 | Post-traitement A5/A6/A7 | A5/A6 en production depuis D-032 ; A7 résout les missions, la banque centrale, le masque QA MOV (D-064 → D-067) et reprend un asset local corrompu sur la banque (D-069). Garde-fous Corpus 4 activés (D-083) : fallback A7 (préfixes régie + matching flou `b6ec066`), natif A1, prior 66 Minutes, triage A2 et priors UJUD/Marseillais. Brut jamais modifié ; `_assist.ecproj` publié hors `--report-only`. | `docs/lots/LOT-9-POST-STEP8.md`, `docs/lots/LOT-12*.md`, D-083 |
@@ -20,6 +20,19 @@
   si le serveur est démarré.
 - Verrou matériel : `/tmp/workflow-rs-hw.lock` ; runtime `runtime/`, sortie
   finalisée `/mnt/cache`.
+- Aucune tâche active.
+- [2026-12-19 22:31:00] - Reconstruction complète via `uv` (`CPython 3.11.14`)
+  de `/mnt/venv_ext4/transnet_cv5_env` (4,4 Go, 29/29 paquets applicatifs
+  exacts) et `/mnt/venv_ext4/env` (370 Mo, 182/182 paquets + `pbr==7.1.3` +
+  `setuptools==81.0.0`) après upgrade Ubuntu 22.04 → 24.04.5 LTS ; backups hors
+  `/mnt/venv_ext4/` supprimés après validation (freezes 32 Ko conservés).
+  Chemins `python3.10` → `python3.11` alignés dans `config/config.toml`,
+  `scripts/pilot-b2-logo-detector.py`, `tools/parity/parity.py` (repli
+  `python3.10` conservé), `yolo_bench.rs`, skills et `LOT-2-STEP2.md`.
+  Validé par `pip check`, inférence CUDA Python, `config check`, `cargo fmt`,
+  `cargo clippy -D warnings`, `cargo test --workspace` (742 passés, 2 ignorés)
+  et STEP2 réelle sur `237 Camille` (21 scènes, 2 484 trames, 3,59 s, CSV
+  `\r\n` strict). Legacy `workflow_mediapipe` non modifié.
 - [2026-11-28 22:42:00] - Synchronisation documentaire complète (`/docs-updater`) :
   alignement de `README.md`, `AGENTS.md`, `docs/README.md`,
   `CONTRAT-ENVIRONNEMENT.md` (`1.11`), `parity/DRIFT.md`, `LOT-{1,4,5,9,12}*.md`,

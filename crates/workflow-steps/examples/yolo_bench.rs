@@ -12,7 +12,7 @@
 //!   --model /tmp/opencode/yolo-a2/onnx/yolox_nano_640.onnx \
 //!   --frames /tmp/opencode/yolo-a2/frames/selection.json \
 //!   --kind yolox --size 640 --device cuda \
-//!   --onnxruntime /mnt/venv_ext4/transnet_cv5_env/lib/python3.10/site-packages/onnxruntime/capi/libonnxruntime.so.1.23.2 \
+//!   --onnxruntime /mnt/venv_ext4/transnet_cv5_env/lib/python3.11/site-packages/onnxruntime/capi/libonnxruntime.so.1.23.2 \
 //!   --warmup 20 --iters 100 --output /tmp/opencode/yolo-a2/bench/yolox640.json
 //! ```
 //!

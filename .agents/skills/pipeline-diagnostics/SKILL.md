@@ -104,7 +104,7 @@ cargo run -p workflow-tpu --bin workflow-tpu-spike -- \
 
 ```sh
 nvidia-smi --query-gpu=name,driver_version,memory.total --format=csv
-ls -l /mnt/venv_ext4/transnet_cv5_env/lib/python3.10/site-packages/onnxruntime/capi/libonnxruntime.so.1.23.2
+ls -l /mnt/venv_ext4/transnet_cv5_env/lib/python3.11/site-packages/onnxruntime/capi/libonnxruntime.so.1.23.2
 ```
 
 - `steps.step2.device = "cuda"` est le chemin nominal.

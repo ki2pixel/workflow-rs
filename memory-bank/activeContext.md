@@ -2,9 +2,17 @@
 
 ## Tâche en cours
 
-**Aucune tâche active bloquante** — Refonte visuelle frontend Vuexy v10.11.1 (`D-085`) et correctifs post-revue (coloration des journaux `0 échec(s)`/`Succès:` et progression temps réel STEP3 `YAMNET_PROGRESS`/`ECAPA_PROGRESS`) validés par tests JS, Playwright Brave E2E, `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` (742 passés / 2 ignorés) et `cargo build --release -p workflow-server -p workflow-cli`.
+**Aucune tâche active** — Reconstruction complète via `uv` (`CPython 3.11.14`) des venvs `/mnt/venv_ext4/transnet_cv5_env` et `/mnt/venv_ext4/env` après upgrade Ubuntu 22.04 → 24.04.5 LTS, alignement des chemins `python3.10` → `python3.11` dans `workflow-rs`, validation CUDA synthétique et réelle (`237 Camille`), `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings` et `cargo test --workspace` (742 passés / 2 ignorés).
 
 ## Dernière session
+
+- [2026-12-19 22:31:00] - **Reconstruction `transnet_cv5_env` et `env` en Python 3.11 (`uv`) & validation STEP2 réelle** :
+  - Cause : l'upgrade Ubuntu 22.04 → 24.04.5 LTS a basculé `/usr/bin/python3` vers `3.12.3`, cassant les deux venvs créés en `3.10.12`.
+  - Sauvegarde hors `/mnt/venv_ext4/` (6,9 Go total, 1,1 Go libres initialement) dans `/home/kidpixel/.cache/venv-backups/20261219/`, export exact des freezes depuis `*.dist-info/METADATA`, reconstruction propre via `uv 0.10.2` sur `cpython-3.11.14-linux-x86_64-gnu` (indépendant des futurs upgrades Ubuntu), puis suppression des dossiers de backup (freezes/métadonnées 32 Ko conservés ; `/` : 23 Go libres, `/mnt/venv_ext4` : 1,2 Go libres).
+  - `/mnt/venv_ext4/transnet_cv5_env` (4,4 Go) : 29/29 paquets applicatifs exacts (`onnxruntime-gpu==1.23.2`, `nvidia-cudnn-cu12==9.23.1.3`, `numpy==2.2.6`, `opencv-python==4.13.0.92`, `opencv-python-headless==4.13.0.92`, `scenedetect==0.7`), `pip check` OK, inférence CUDA `transnetv2.onnx` (`EXHAUSTIVE`, `use_tf32=0`, `[8, 100, 27, 48, 3]` → `[8, 100, 1]`, `load=0.35s`, `infer=0.68s`) OK.
+  - `/mnt/venv_ext4/env` (370 Mo) : 182/182 paquets applicatifs exacts (dont les 15 absents de `requirements_env.txt` et `ijson==3.5.0` backend `yajl2_c`) + `pbr==7.1.3` (`bandit 1.7.5` OK) + `setuptools==81.0.0` (`<82`, `pkg_resources` OK avec warning de dépréciation) ; `pip check` OK.
+  - Alignement `python3.10` → `python3.11` dans `config/config.toml`, `scripts/pilot-b2-logo-detector.py`, `tools/parity/parity.py` (fallback `python3.10` conservé), `crates/workflow-steps/examples/yolo_bench.rs`, `.agents/skills/{onnx-runtime-cuda-expert/SKILL.md,pipeline-diagnostics/SKILL.md,pipeline-diagnostics/resources/env_health_checklist.md}` et `docs/lots/LOT-2-STEP2.md`. Dépôt legacy `/home/kidpixel/workflow_mediapipe` non modifié (`tests/integration/test_step2_cv5_integration.py:35` reste en `python3.10`).
+  - Validations : `workflow-cli config check`, `py_compile`, `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` (742 passés / 0 échec / 2 ignorés), test STEP2 CUDA synthétique en `/tmp`, et STEP2 réelle sur `runtime/projets_extraits/237 Camille/docs/Le rêve prémonitoire de Marguerite sur son casting à la Star Ac !.mp4` (21 scènes, 2 484 trames, 3,59 s, CSV `\r\n` strict).
 
 - [2026-11-28 22:42:00] - **Synchronisation documentaire (`/docs-updater`)** :
   - Audit structurel et métrique complet (9 crates, 71 338 lignes Rust, `cargo clippy` et `cargo fmt` verts, `cargo test --workspace` = 744 tests listés / 742 passés / 2 ignorés, 184 clés terminales dans `config/config.toml`, `effectcraft-cli 0.25.1`).

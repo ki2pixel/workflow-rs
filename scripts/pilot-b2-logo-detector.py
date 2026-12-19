@@ -36,11 +36,11 @@ CLI = ROOT / "target/release/workflow-cli"
 CONFIG = ROOT / "config/config.toml"
 MODEL = ROOT / "assets/models/qa/logo_yolox_nano_a2.onnx"
 CUDA_ORT = Path(
-    "/mnt/venv_ext4/transnet_cv5_env/lib/python3.10/site-packages/"
+    "/mnt/venv_ext4/transnet_cv5_env/lib/python3.11/site-packages/"
     "onnxruntime/capi/libonnxruntime.so.1.23.2"
 )
 NVIDIA_ROOT = Path(
-    "/mnt/venv_ext4/transnet_cv5_env/lib/python3.10/site-packages/nvidia"
+    "/mnt/venv_ext4/transnet_cv5_env/lib/python3.11/site-packages/nvidia"
 )
 
 DETECTOR_BLOCK = """\

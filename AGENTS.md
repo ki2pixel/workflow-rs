@@ -145,6 +145,9 @@ python3 scripts/audit-a7-benchmark.py <audit.json> [--split 2026-10] # Markdown
 - Keep documented quirks, e.g. STEP1's scan ignores `.tar.gz`/`.tar.bz2`/
   `.tar.xz` (D-016), STEP3 no-audio exits 0 with no artifact (D-002), and STEP4
   requires `<stem>.csv` and `_audio.json` by default (D-004).
+- STEP1 enforces exact 1920×1080 resolution on non-preserved videos
+  (`scale=1920:1080:flags=lanczos` after `yadif`/`fps` in a single GPU/CPU pass,
+  hardcoded constants; preserved `.mov` stay untouched per D-010) (D-088).
 - A1 applies a lateral pillarbox veto: any `apply` with a left or right bar
   ≥ `round(32 × source_height / 1080)` becomes `review` (confidence 0.4) with
   additive `details.lateral_min`; narrower bars keep the current decision
@@ -152,7 +155,11 @@ python3 scripts/audit-a7-benchmark.py <audit.json> [--split 2026-10] # Markdown
 - A2 `a2_logo_prior` is the spatial logo registry, default-off and enabled as
   a pilot in `config/config.toml` (D-062); it can change the A2 action
   (confirm, veto or review) within the A2 guards. `a2_logo_detector` stays
-  `false` and is annotation-only. Corpus 4 post-STEP8 guards
+  `false` and is annotation-only. `a2_ocr` defaults to `false` in code and is
+  enabled in production (D-055); D-087 enables `a2_ocr_device = "cuda"` (with
+  CPU fallback), `workers = 24`, `overlap_stages = true` and
+  `a2_band_threads = 64` while keeping historical defaults in `PostConfig`.
+  Corpus 4 post-STEP8 guards
   (`a1_native_ambiguous_guard`, `a1_66m_prior`, `a2_review_triage`,
   `a2_emission_priors`, `a7_global_fallback`) also default to off/empty in
   code and are enabled in `config/config.toml` (D-082, D-083).
@@ -189,12 +196,14 @@ python3 scripts/audit-a7-benchmark.py <audit.json> [--split 2026-10] # Markdown
   (frozen tool, D-086); it rewrites the manifest.
 - TFLite C API: `scripts/build-tflite-c.sh` produces
   `vendor/libtensorflowlite_c.so`. STEP3/4 also need
-  `vendor/libedgetpu.so.1` and an accessible `/dev/apex_0`. STEP3 (ECAPA) and
-  A2 OCR load `vendor/libonnxruntime.so.1.23.2`.
+  `vendor/libedgetpu.so.1` and an accessible `/dev/apex_0`. STEP3 (ECAPA) loads
+  `vendor/libonnxruntime.so.1.23.2`; A2 OCR CUDA uses the `transnet_cv5_env`
+  (`python3.11`) GPU runtime with `vendor/libonnxruntime.so.1.23.2` as CPU
+  fallback (D-087).
 - STEP2 needs an ONNX Runtime 1.23 CUDA library (path in `[steps.step2]`) and a
   CUDA GPU. CPU devices are diagnostic/test paths, not the production config.
 - STEP1–STEP4 need `ffmpeg`/`ffprobe`; RAR archives need `unrar`; STEP8 needs
-  `effectcraft-cli` (≥ 0.13 required; 0.25.1 installed). `scripts/switch-rust.sh check` reports missing items.
+  `effectcraft-cli` (≥ 0.13 required; 0.27.0 installed). `scripts/switch-rust.sh check` reports missing items.
 
 ## Conventions
 

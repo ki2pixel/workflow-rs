@@ -1,11 +1,17 @@
 # Lot 8 — Ingestion webhook, historique et téléchargement
 
+> Mise à jour D-086 (2026-12-21) : le legacy Python est archivé dans
+> `/home/kidpixel/workflow_mediapipe.zip`. Les commandes `sync-backends.sh`,
+> le serveur `:5003` et les routes Python-only décrits dans §9 reflètent la
+> bascule historique du 2026-10-23 ; Rust est désormais l'unique backend et
+> moniteur (`webhook.enabled = true` dans `config/config.toml`).
+
 | Champ | Valeur |
 | --- | --- |
 | Version | 1.0 |
 | Date | 2026-10-23 |
 | Portée | Moniteur webhook, normalisation d'URL, historique SQLite, échecs/cooldown, téléchargement R2/Dropbox, statuts CSV |
-| Statut | Implémenté et validé sur la base réelle ; moniteur désactivé par défaut |
+| Statut | Implémenté et validé sur la base réelle ; moniteur désactivé par défaut dans le code (actif en production dans `config/config.toml`) |
 
 ## 1. Pourquoi ce lot
 

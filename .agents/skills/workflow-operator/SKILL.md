@@ -1,6 +1,6 @@
 ---
 name: workflow-operator
-description: Exploiter le pipeline Rust workflow-rs (8 étapes, CLI, serveur 5004, verrous, sync) sans toucher au legacy Python.
+description: Exploiter le pipeline Rust workflow-rs (8 étapes, CLI, serveur 5004, verrous) sans toucher à l'archive legacy Python (D-086).
 ---
 
 # Opérateur workflow-rs
@@ -132,9 +132,9 @@ un usage agent, préférer `switch-rust.sh`.
 - `step7 finalize` supprime la source par défaut ; utiliser `--no-delete` ou
   `--dry-run` pour un test.
 - `retention plan` avant `retention apply`.
-- `sync --apply` réécrit les deux bases : arrêter les deux serveurs, faire un
-  dry-run, puis laisser la sync créer sa sauvegarde sous
-  `runtime/backups/sync/<horodatage>`.
+- La commande `workflow-cli sync` et `scripts/sync-backends.sh` ont été retirées
+  avec l'archivage du legacy Python (D-086) ; `history import` reste disponible
+  pour importer une base compatible en lecture seule.
 
 ## 6. Frontend et AE
 
@@ -146,11 +146,12 @@ un usage agent, préférer `switch-rust.sh`.
 
 ## 7. Tests et docs
 
-- `cargo test --workspace` (744 tests listés, 742 exécutés + 2 ignorés, sans
+- `cargo test --workspace` (725 tests listés, 723 exécutés + 2 ignorés, sans
   matériel).
 - `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`.
-- Parité : `scripts/shadow-step56.py`, `scripts/validate-lot5.py`,
-  `scripts/validate-step1.py`, `tools/parity/parity.py`.
+- Parité : `scripts/shadow-step56.py`, `scripts/validate-lot5.py`, ainsi que
+  les outils gelés `scripts/validate-step1.py` et `tools/parity/parity.py`
+  (archive legacy extraite requise, D-086).
 - Docs : `README.md`, `docs/lots/LOT-*.md`, `docs/architecture/CONTRAT-ENVIRONNEMENT.md`,
   `parity/DRIFT.md`, `memory-bank/`.
 

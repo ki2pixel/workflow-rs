@@ -1,8 +1,10 @@
 # Lot 5 — Orchestrateur Rust et bascule contrôlée
 
-> Mise à jour lot 6 : STEP1 est désormais porté en Rust. Les mentions
-> d'indisponibilité de STEP1 ci-dessous décrivent l'état livré au lot 5 et sont
-> levées par `docs/lots/LOT-6-STEP1.md`.
+> Mise à jour lot 6 / D-086 : STEP1 est désormais porté en Rust et le legacy
+> Python est archivé dans `/home/kidpixel/workflow_mediapipe.zip`. Les mentions
+> d'indisponibilité de STEP1, du port `:5003`, du verrou `workflow-hw.lock` et
+> du dual-run ci-dessous décrivent l'état historique livré au lot 5 (STEP1 levé
+> par `docs/lots/LOT-6-STEP1.md` ; garde-fous legacy retirés par D-086).
 
 ## Objectif
 
@@ -223,5 +225,5 @@ et STEP4.
   obligatoire avant activation (`D-018`, `D-021`).
 - La validation Windows/After Effects et le JSX sont abandonnés (D-022) : le
   panneau CEP continue d'appeler Python.
-- Le verrou Rust est distinct du verrou Python : ne pas lancer de STEP2/3/4
-  matérielle des deux côtés simultanément pendant la période de dual-run.
+- Le verrou Rust (`/tmp/workflow-rs-hw.lock`) est le seul verrou matériel
+  depuis l'archivage du legacy Python (D-086).

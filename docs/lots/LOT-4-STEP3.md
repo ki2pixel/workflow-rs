@@ -1,5 +1,9 @@
 # Lot 4 — STEP3 audio
 
+> Mise à jour lot 5 / D-086 : STEP3 est branché à l'orchestrateur Rust
+> (`workflow-server` `:5004`, route `/run/STEP3`) et le legacy Python est
+> archivé dans `/home/kidpixel/workflow_mediapipe.zip`.
+
 ## Objectif
 
 Porter `workflow_scripts/step3/run_audio_diarization_tpu.py` en Rust, avec un

@@ -2,8 +2,8 @@
 
 | Champ | Valeur |
 | --- | --- |
-| Version | 1.12 |
-| Date | 2026-12-21 |
+| Version | 1.13 |
+| Date | 2026-12-22 |
 | Source | `workflow_mediapipe` (archive `/home/kidpixel/workflow_mediapipe.zip`, D-086) |
 | Portée | Comportement observable que l'application Rust reproduit (sans régression) |
 
@@ -642,7 +642,7 @@ After Effects : `scripts/after_effects/MediaSolution-CEP/` en ExtendScript ES3 a
 
 Le `.env` historique dépasse 300 lignes et la majorité des clés sert à choisir entre des méthodes supprimées. La cible est un `config.toml` validé au démarrage, avec surcharge par variables d'environnement pour les secrets. Décision du 2026-10-22 : ce format TOML est retenu. Le fichier `config/env.map.toml` est un document historique de correspondance (gelé par D-086).
 
-Sections : `[server]`, `[paths]`, `[webhook]`, `[download]`, `[steps]`, `[steps.filter]`, `[steps.stepN]` (dont `[steps.step8.post]`), `[retention]` et `[hardware]`. La section `[legacy]` a été retirée avec `workflow-cli sync` (D-086).
+Sections : `[server]`, `[paths]`, `[webhook]`, `[email_proxy]`, `[download]`, `[steps]`, `[steps.filter]`, `[steps.stepN]` (dont `[steps.step8.post]`), `[retention]` et `[hardware]`. La section `[legacy]` a été retirée avec `workflow-cli sync` (D-086).
 
 Correspondance complète dans `config/env.map.toml`. Les règles de validation sont les suivantes :
 

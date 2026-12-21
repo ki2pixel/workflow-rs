@@ -81,8 +81,9 @@ find assets/models -maxdepth 2 -type f | sort
   `ecapa_tdnn_speaker_float.onnx`.
 - Modèles STEP4 : BlazeFace, FaceMesh, blendshapes, EfficientDet, variantes
   CPU de test, paire co-compilée.
-- Pour régénérer depuis le legacy : `python3 scripts/import-models.py`
-  (outil de copie, pas un fallback pipeline).
+- Pour régénérer depuis l'archive legacy extraite :
+  `WORKFLOW_LEGACY_ROOT=<dossier extrait> python3 scripts/import-models.py`
+  (outil gelé de copie, pas un fallback pipeline, D-086).
 
 ### 6. TPU
 
@@ -106,7 +107,9 @@ nvidia-smi --query-gpu=name,driver_version,memory.total --format=csv
 ls -l /mnt/venv_ext4/transnet_cv5_env/lib/python3.11/site-packages/onnxruntime/capi/libonnxruntime.so.1.23.2
 ```
 
-- `steps.step2.device = "cuda"` est le chemin nominal.
+- `steps.step2.device = "cuda"` est le chemin nominal (ce runtime GPU est
+  aussi utilisé par l'OCR A2 CUDA avec repli CPU
+  `vendor/libonnxruntime.so.1.23.2`, D-087).
 - Le mode `--device cpu` est un mode de test explicite.
 - Vérifier `cuda_lib_dirs` et `auto_cuda_libs` si le préchargement échoue.
 - `use_tf32 = false` et `cudnn_algo_search = true` sont les réglages de
@@ -167,5 +170,5 @@ lsof /tmp/workflow-rs-hw.lock 2>/dev/null || true
 - `docs/architecture/CONTRAT-ENVIRONNEMENT.md`
 - `docs/exploitation/SWITCH-PUBLIC.md`
 - `docs/exploitation/RETENTION.md`
-- `docs/exploitation/SYNC-BACKENDS.md`
+- `docs/exploitation/SYNC-BACKENDS.md` (historique, D-086)
 - `resources/env_health_checklist.md`

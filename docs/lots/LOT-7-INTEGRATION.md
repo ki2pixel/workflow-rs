@@ -1,5 +1,9 @@
 # Lot 7 — Intégration réelle et bascule contrôlée
 
+> Mise à jour D-086 (2026-12-21) : la bascule 5003/5004 et le rollback Python
+> décrits ci-dessous sont historiques. Le legacy Python est archivé dans
+> `/home/kidpixel/workflow_mediapipe.zip` et Rust `:5004` est l'unique backend.
+
 ## Objectif
 
 Vérifier que les étapes Rust s'enchaînent sur des données de production sans

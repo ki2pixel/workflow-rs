@@ -21,7 +21,8 @@ sur Coral Edge TPU : VAD YAMNet Split, embeddings ECAPA-TDNN et AHC, avec un
 Le lot 5 ajoute le serveur d'orchestration Rust sur le port 5004, avec état
 thread-safe, contrat de polling, séquence, arrêt, SQLite et verrou isolés, et
 exécution des étapes par sous-processus `workflow-cli`. Le lot 6 porte STEP1 :
-extraction sécurisée des archives et normalisation MP4 / H.264 / 25 fps. Les
+extraction sécurisée des archives et normalisation MP4 / H.264 / 1920×1080 /
+25 fps (D-088). Les
 huit étapes disposent désormais d'une implémentation Rust ; aucune commande
 Python n'est lancée en repli. Le lot 8 porte l'ingestion : moniteur webhook,
 normalisation d'URL, historique SQLite, cooldown des échecs, téléchargement
@@ -80,9 +81,16 @@ Linux et le panneau CEP continue d'appeler Python.
   inchangé ; `<vidéo>_9x16_assist.ecproj` et `post.json`/`review.json`/
   `audit.json` sont toujours produits. Validation 295 au pixel (0/255) et
   parité de décisions avec le prototype sur 268/187/191/181. Depuis D-051,
-  un gate OCR A2 opt-in (`a2_ocr = false`) confirme un bandeau texte stable
+  un gate OCR A2 opt-in (`a2_ocr = false` par défaut dans le code, activé en
+  production depuis D-055) confirme un bandeau texte stable
   ou oppose un veto aux sous-titres changeants ; la preuve est ajoutée sous
-  `details.ocr`, sans changer le schéma `post.json`. Détail dans
+  `details.ocr`, sans changer le schéma `post.json`. Depuis D-087, le
+  post-traitement parallélise les `cropdetect` A1 (`workers = 24`), les frames
+  OCR (préchargées et partagées sur le lot), le scan A2 (`a2_band_threads = 64`,
+  `overlap_stages = true`) et passe PP-OCRv6 sur CUDA (`a2_ocr_device = "cuda"`
+  via le runtime TransNet `python3.11`, repli CPU
+  `vendor/libonnxruntime.so.1.23.2`), ramenant `237/264/266/271/273` de
+  91,8 s à 28,2 s à parité stricte. Détail dans
   `docs/lots/LOT-9-POST-STEP8.md`. Depuis D-052, un registre spatial versionné
   des logos de programme annote A2 (`a2_logo_prior`, désactivé par défaut) ;
   D-062 l'active en pilote dans `config/config.toml`, tandis que
@@ -222,7 +230,7 @@ Linux et le panneau CEP continue d'appeler Python.
 - `docs/architecture/CONTRAT-ENVIRONNEMENT.md` : routes, états, schémas, fichiers, intégrations.
 - `docs/architecture/CONTRAT-EMAIL-PROXY.md` : contrat API `email_proxy.php` et schémas de missions A7.
 - `config/config.toml` : configuration typée ; secrets par variables d'environnement.
-- `config/env.map.toml` : correspondance entre l'ancien `.env` et le futur `config.toml`.
+- `config/env.map.toml` : correspondance historique entre l'ancien `.env` et `config/config.toml` (gelée par D-086).
 - `assets/models/manifest.toml` : rôles, tailles et SHA-256 des modèles copiés.
 - `docs/lots/LOT-1-STEP5.md` : parité, performance et limites du port STEP5.
 - `docs/lots/LOT-1-STEP6.md` : parité, performance et limites du port STEP6.
@@ -230,7 +238,7 @@ Linux et le panneau CEP continue d'appeler Python.
 - `docs/lots/LOT-1-BRIDGE.md` : parité et limites du pont After Effects.
 - `docs/lots/LOT-1-STEP7.md` : archivage, publication et manifeste STEP7.
 - `docs/lots/LOT-1-STEP8.md` : pilotage headless EffectCraft, gate scripting, timeout, annulation et hook A5/A6.
-- `docs/lots/LOT-9-POST-STEP8.md` : post-traitement A5/A6, projet `_assist`, artefacts, template SDM et validations.
+- `docs/lots/LOT-9-POST-STEP8.md` : post-traitement A5/A6, projet `_assist`, artefacts, template SDM, optimisation A1/A2 et OCR CUDA (D-087) et validations.
 - `docs/lots/LOT-12-A7-MISSIONS.md` : logos de mission email A7, cache, sidecar et classification MOV.
 - `docs/lots/LOT-12.1-PARSEUR-ALIAS-TAIL.md` : parseur (lignes coupées, parenthèses, `\'`), alias, `known_absent`, `tail_overlay` et sidecar `schema: 2`.
 - `docs/lots/LOT-12.2-BANQUE-CENTRALE.md` : banque centrale `assets/mission_overlays`, ordre de résolution local/banque, provenance, reprise sur asset local corrompu (D-069) et validation 1080×1920.
@@ -242,8 +250,8 @@ Linux et le panneau CEP continue d'appeler Python.
 - `docs/lots/LOT-3-STEP4.md` : cascade Coral STEP4, parité, performance, backend CPU de test et limites.
 - `docs/lots/LOT-4-STEP3.md` : VAD YAMNet Split, ECAPA-TDNN, AHC, parité STEP3 et limites.
 - `docs/lots/LOT-5-ORCHESTRATOR.md` : serveur axum, contrat HTTP, isolation, séquence, bascule contrôlée et limites.
-- `docs/lots/LOT-6-STEP1.md` : extraction ZIP/RAR/TAR, assainissement, normalisation vidéo et limites STEP1.
-- `docs/lots/LOT-7-INTEGRATION.md` : séquence réelle STEP2 → STEP8, parité STEP5/6 et bascule contrôlée 5003/5004.
+- `docs/lots/LOT-6-STEP1.md` : extraction ZIP/RAR/TAR, assainissement, normalisation vidéo 1920×1080 (D-088) et limites STEP1.
+- `docs/lots/LOT-7-INTEGRATION.md` : séquence réelle STEP2 → STEP8, parité STEP5/6 et bascule contrôlée 5003/5004 (historique, D-086).
 - `docs/lots/LOT-8-INGESTION.md` : moniteur webhook, historique, téléchargement reprenable et migration.
 - `docs/exploitation/SYNC-BACKENDS.md` : document historique de la synchronisation Python ↔ Rust (procédure obsolète depuis D-086).
 - `docs/validation/VALIDATION-STEP1-8.md` : séquence complète STEP1 → STEP8 sur `1720 Camille.zip`, isolation et contrôles d'intégrité.
@@ -450,7 +458,7 @@ mêmes IDs, bbox et champs de parole ; il mesure 44,2 s sur `real_244` et
   et lancer `WORKFLOW_LEGACY_ROOT=<dossier extrait> python3 scripts/import-models.py`
   (outil gelé, D-086).
 - `libtensorflowlite_c.so`, produit par `scripts/build-tflite-c.sh`.
-- `vendor/libonnxruntime.so.1.23.2` pour ECAPA STEP3 et l'OCR A2.
+- `vendor/libonnxruntime.so.1.23.2` pour ECAPA STEP3 et en repli CPU de l'OCR A2 (en production, `a2_ocr_device = "cuda"` utilise le runtime GPU de `/mnt/venv_ext4/transnet_cv5_env/lib/python3.11/site-packages/onnxruntime/capi/libonnxruntime.so.1.23.2`, D-087).
 - `libedgetpu.so.1` (paquet Coral) et un `/dev/apex_0` accessible. Sur la
   machine de référence, la bibliothèque est copiée dans
   `vendor/libedgetpu.so.1` (ignorée par git) et `config/config.toml` pointe

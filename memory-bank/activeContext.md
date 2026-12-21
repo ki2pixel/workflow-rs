@@ -6,6 +6,10 @@
 
 ## Dernière session
 
+- [2026-12-22 00:42:00] - **Synchronisation documentaire (`/docs-updater`)** :
+  - Audit structurel et métrique vérifié : 8 crates, 69 324 lignes Rust, `TODO|FIXME|HACK` = 0, `unwrap\(|expect\(` = 1 381 (tests/invariants inclus), `cargo clippy --workspace --all-targets -- -D warnings` vert, `cargo test --workspace -- --list` = 725 tests (723 exécutés + 2 ignorés), `config/config.toml` = 188 clés terminales (8 sections racines), `effectcraft-cli 0.27.0` installé, 0 lien Markdown cassé.
+  - Écarts corrigés : `README.md` (D-087 OCR CUDA/parallélisme A1/A2, état réel `a2_ocr`, D-088 dans l'intro et `LOT-6`, `env.map.toml` gelé, `LOT-7` historique), `AGENTS.md` (`effectcraft-cli 0.27.0`, résumés D-087/D-088 et runtime GPU OCR), `docs/README.md` (date `2026-12-22`, D-086 → D-088), `docs/architecture/CONTRAT-ENVIRONNEMENT.md` (`1.13`, ajout de `[email_proxy]` §8), `docs/lots/LOT-1-STEP8.md` (`0.27.0`), `docs/lots/{LOT-2-STEP2,LOT-3-STEP4,LOT-4-STEP3,LOT-5-ORCHESTRATOR,LOT-7-INTEGRATION,LOT-8-INGESTION}.md` (retrait des mentions obsolètes « non branché » / dual-run / `sync-backends.sh`), `.agents/skills/workflow-operator/SKILL.md` (`725` tests, retrait `sync --apply`), `.agents/skills/workflow-docs-updater-plus/resources/docs_sync_checklist.md` (retrait `sync --help`), `.agents/skills/pipeline-diagnostics/SKILL.md` (`WORKFLOW_LEGACY_ROOT`, OCR CUDA D-087, `SYNC-BACKENDS` historique), `.agents/workflows/enhance_complex.md` (`8 crates`) et `.agents/rules/prompt-injection-guard.md` (retrait `sync --apply`).
+
 - [2026-12-21] - **Profil STEP1 1920×1080 et redimensionnement 4K/720p (D-088)** :
   - `workflow-steps/src/step1/normalize.rs` : `ffprobe` lit `width,height` du premier flux vidéo (résolution absente = erreur d'analyse), `is_conformant` exige exactement 1920×1080 (constantes en dur), filtre `scale=1920:1080:flags=lanczos` ajouté après `yadif`/`fps` dans la passe unique GPU/CPU, log de redimensionnement et du succès avec résolution finale, avertissement sur artefacts aval existants.
   - Rattrapage : `step1 normalize-only` sélectionne sans `--force` les 4K et 720p déjà extraits ; `runtime/` et `/mnt/cache` non modifiés.

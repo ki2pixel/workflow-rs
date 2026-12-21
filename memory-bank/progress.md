@@ -2,7 +2,7 @@
 
 ## Statut actuel
 
-| Composant | État au 2026-12-21 | Référence |
+| Composant | État au 2026-12-22 | Référence |
 | --- | --- | --- |
 | Pipeline STEP1 → STEP8 | Huit étapes portées et validées ; STEP1 conformise toute vidéo non préservée en 1920×1080 (4K/720p redimensionnés, D-088) ; STEP7 publie et archive, STEP8 est headless (`effectcraft-cli`, D-081). | `docs/lots/LOT-*.md`, `parity/DRIFT.md` |
 | Post-traitement A5/A6/A7 | A5/A6 en production depuis D-032 ; A7 résout les missions, la banque centrale, le masque QA MOV (D-064 → D-067) et reprend un asset local corrompu sur la banque (D-069). Garde-fous Corpus 4 activés (D-083) : fallback A7 (préfixes régie + matching flou `b6ec066`), natif A1, prior 66 Minutes, triage A2 et priors UJUD/Marseillais. Brut jamais modifié ; `_assist.ecproj` publié hors `--report-only`. | `docs/lots/LOT-9-POST-STEP8.md`, `docs/lots/LOT-12*.md`, D-083 |
@@ -21,6 +21,16 @@
 - Verrou matériel : `/tmp/workflow-rs-hw.lock` ; runtime `runtime/`, sortie
   finalisée `/mnt/cache`.
 - Aucune tâche active.
+- [2026-12-22 00:42:00] - Synchronisation documentaire (`/docs-updater`) :
+  audit complet (8 crates, 69 324 lignes Rust, `clippy -D warnings` vert,
+  725 tests listés / 723 exécutés + 2 ignorés, 188 clés TOML dans 8 sections,
+  `effectcraft-cli 0.27.0`, 0 lien Markdown cassé) et alignement de
+  `README.md`, `AGENTS.md`, `docs/README.md`, `CONTRAT-ENVIRONNEMENT.md`
+  (`1.13`, section `[email_proxy]`), `LOT-{1-STEP8,2,3,4,5,7,8}.md`,
+  `.agents/skills/{workflow-operator,workflow-docs-updater-plus,pipeline-diagnostics}`,
+  `.agents/workflows/enhance_complex.md` et
+  `.agents/rules/prompt-injection-guard.md` sur D-086/D-087/D-088 et les vrais
+  chiffres. Aucun changement de code ni de production.
 - [2026-12-21] - Profil STEP1 1920×1080 (D-088) : sonde `width,height`,
   conformité exacte 1920×1080, filtre `scale=1920:1080:flags=lanczos` dans la
   passe unique GPU/CPU, avertissement artefacts aval, rattrapage

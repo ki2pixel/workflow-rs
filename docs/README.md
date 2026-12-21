@@ -4,7 +4,7 @@
 | --- | --- |
 | Type | Index |
 | Statut | Actif |
-| Date | 2026-11-28 |
+| Date | 2026-12-22 |
 | Portée | Navigation, taxonomie et règles de maintenance de `docs/` |
 | Voir aussi | `../README.md`, `../AGENTS.md`, `../parity/DRIFT.md`, `../memory-bank/activeContext.md` |
 
@@ -76,7 +76,7 @@ Le contrat est complété par [`../parity/DRIFT.md`](../parity/DRIFT.md) pour le
 
 | Étape | Document | Lot | Statut |
 | --- | --- | --- | --- |
-| STEP1 | [`lots/LOT-6-STEP1.md`](lots/LOT-6-STEP1.md) | Lot 6 | Référence |
+| STEP1 (extraction, normalisation 1920×1080 D-088) | [`lots/LOT-6-STEP1.md`](lots/LOT-6-STEP1.md) | Lot 6 | Référence |
 | STEP2 | [`lots/LOT-2-STEP2.md`](lots/LOT-2-STEP2.md) | Lot 2 | Référence |
 | STEP3 | [`lots/LOT-4-STEP3.md`](lots/LOT-4-STEP3.md) | Lot 4 | Référence |
 | STEP4 | [`lots/LOT-3-STEP4.md`](lots/LOT-3-STEP4.md) | Lot 3 | Référence |
@@ -84,7 +84,7 @@ Le contrat est complété par [`../parity/DRIFT.md`](../parity/DRIFT.md) pour le
 | STEP6 | [`lots/LOT-1-STEP6.md`](lots/LOT-1-STEP6.md) | Lot 1 | Référence |
 | STEP7 | [`lots/LOT-1-STEP7.md`](lots/LOT-1-STEP7.md) | Lot 1 | Référence |
 | STEP8 | [`lots/LOT-1-STEP8.md`](lots/LOT-1-STEP8.md) | Lot 1 | Référence |
-| A5/A6, bypass direct SDM/archive-only, template SDM multi-préfixes (D-061) et par mission (D-080), gate OCR A2 opt-in (D-051/D-055) et garde-fous Corpus 4 (D-082/D-083) | [`lots/LOT-9-POST-STEP8.md`](lots/LOT-9-POST-STEP8.md) | Lot 9 | Référence |
+| A5/A6, bypass direct SDM/archive-only, template SDM multi-préfixes (D-061) et par mission (D-080), gate OCR A2 opt-in (D-051/D-055), garde-fous Corpus 4 (D-082/D-083) et optimisation parallèle / OCR CUDA (D-087) | [`lots/LOT-9-POST-STEP8.md`](lots/LOT-9-POST-STEP8.md) | Lot 9 | Référence |
 | A1 — veto latéral des sources pillarboxées (D-063) | [`lots/LOT-11-A1-VETO-LATERAL.md`](lots/LOT-11-A1-VETO-LATERAL.md) | Lot 11 | Référence |
 | A7 — logos de mission depuis les emails (`email_proxy.php`, D-064) | [`lots/LOT-12-A7-MISSIONS.md`](lots/LOT-12-A7-MISSIONS.md) | Lot 12 | Référence |
 | A7 — parseur, alias et `tail_overlay` (D-065) | [`lots/LOT-12.1-PARSEUR-ALIAS-TAIL.md`](lots/LOT-12.1-PARSEUR-ALIAS-TAIL.md) | Lot 12.1 | Référence |
@@ -100,8 +100,8 @@ La numérotation des lots ne suit pas celle des étapes : `LOT-3-STEP4` et
 | --- | --- | --- |
 | [`lots/LOT-1-BRIDGE.md`](lots/LOT-1-BRIDGE.md) | Pont After Effects `cuts` et `analyze_manifest` ; disponible, le panneau CEP reste sur Python (D-022). | Référence |
 | [`lots/LOT-1-SHADOW.md`](lots/LOT-1-SHADOW.md) | Validation shadow STEP5/STEP6 sur 19 vidéos et 20 projets. | Preuve |
-| [`lots/LOT-5-ORCHESTRATOR.md`](lots/LOT-5-ORCHESTRATOR.md) | Serveur axum, contrat de polling, séquence, arrêt et bascule 5003/5004. | Référence |
-| [`lots/LOT-7-INTEGRATION.md`](lots/LOT-7-INTEGRATION.md) | Séquence réelle STEP2 → STEP8 et rollback contrôlé. | Référence |
+| [`lots/LOT-5-ORCHESTRATOR.md`](lots/LOT-5-ORCHESTRATOR.md) | Serveur axum, contrat de polling, séquence, arrêt et bascule 5003/5004 (historique, D-086). | Référence |
+| [`lots/LOT-7-INTEGRATION.md`](lots/LOT-7-INTEGRATION.md) | Séquence réelle STEP2 → STEP8 et rollback contrôlé (historique, D-086). | Référence |
 | [`lots/LOT-8-INGESTION.md`](lots/LOT-8-INGESTION.md) | Webhook, normalisation d'URL, historique SQLite, cooldown et téléchargement R2/Dropbox. | Référence |
 | [`lots/STEP2-WINDOWS.md`](lots/STEP2-WINDOWS.md) | Protocole de validation STEP2 CUDA sous Windows, différé et non exécuté (D-022). | Historique |
 | [`lots/LOT-10-QA.md`](lots/LOT-10-QA.md) | Contrôle QA read-only après export humain : Stage 0, OCR PP-OCRv6, logos avec masque `.ecproj` (PNG et MOV alpha, D-067), vérificateur DINOv2 actif par défaut (opt-out), visage YuNet, sidecar de mission A7 (D-064), `qa.json` séparé et auto-approbation conditionnelle. | Référence |
@@ -130,11 +130,12 @@ Rust est le seul backend depuis D-086. Pour une exposition publique, lire
 Toute nouvelle décision durable suit la convention
 `decisions/DECISION-<SUJET>.md`, avec une entrée datée dans
 [`../memory-bank/decisionLog.md`](../memory-bank/decisionLog.md). Les décisions
-D-063 à D-085 (lots 11 à 12.3, audits backend/frontend, template mission D-080,
-STEP8 D-081, garde-fous Corpus 4 D-082/D-083, overlay D-084 et refonte Vuexy
-D-085) sont consignées dans le journal des décisions et dans les fiches
-`lots/` ou `validation/audits/` correspondantes ; elles n'ont pas d'ADR
-séparé.
+D-063 à D-088 (lots 11 à 12.3, audits backend/frontend, template mission D-080,
+STEP8 D-081, garde-fous Corpus 4 D-082/D-083, overlay D-084, refonte Vuexy
+D-085, décommissionnement legacy D-086, accélération post-STEP8 / OCR CUDA
+D-087 et profil STEP1 1920×1080 D-088) sont consignées dans le journal des
+décisions et dans les fiches `lots/` ou `validation/audits/` correspondantes ;
+elles n'ont pas d'ADR séparé.
 
 ## 7. Études
 

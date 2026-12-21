@@ -7,7 +7,7 @@
 - [ ] `docs/README.md` : index, taxonomie et table de correspondance.
 - [ ] `docs/architecture/CONTRAT-ENVIRONNEMENT.md` : routes, états, schémas, fichiers.
 - [ ] `docs/lots/LOT-*.md` : périmètre, parité, performance, limites.
-- [ ] `docs/exploitation/SYNC-BACKENDS.md` : fusion Python ↔ Rust.
+- [ ] `docs/exploitation/SYNC-BACKENDS.md` : archive historique (D-086).
 - [ ] `docs/exploitation/SWITCH-PUBLIC.md` : bascule et rollback.
 - [ ] `docs/exploitation/RETENTION.md` : rétention.
 - [ ] `docs/validation/VALIDATION-STEP1-8.md` : validation de bout en bout.
@@ -40,7 +40,10 @@ cargo run -p workflow-cli -- step5 --help
 cargo run -p workflow-cli -- step6 --help
 cargo run -p workflow-cli -- step7 --help
 cargo run -p workflow-cli -- step8 --help
-cargo run -p workflow-cli -- sync --help
+cargo run -p workflow-cli -- post --help
+cargo run -p workflow-cli -- qa --help
+cargo run -p workflow-cli -- email --help
+cargo run -p workflow-cli -- retention --help
 cargo run -p workflow-cli -- history --help
 cargo run -p workflow-cli -- webhook --help
 ```

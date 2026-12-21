@@ -120,6 +120,6 @@ baseline sur les quatre cas et la VRAM pic reste sous la baseline.
 - Le journal `runtime/logs/step2/transnet_pytorch_*.log` est écrit avec un
   horodatage, comme le fichier Python. Les lignes sont aussi envoyées sur
   stdout pour la progression temps réel.
-- STEP2 n'est pas encore branché à l'orchestrateur Flask ; la double exécution
-  shadow et le branchement à l'orchestrateur restent au lot 5 ; l'application
-  Python legacy reste active en parallèle.
+- Branché à l'orchestrateur Rust (`workflow-server` `:5004`, route `/run/STEP2`)
+  depuis le lot 5 ; le legacy Python est archivé dans
+  `/home/kidpixel/workflow_mediapipe.zip` (D-086).

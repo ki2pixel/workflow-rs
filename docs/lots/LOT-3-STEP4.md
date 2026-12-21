@@ -183,6 +183,6 @@ de 50 trames a aussi exercé le détecteur d'objets CPU.
 - Le détecteur EfficientDet-Lite2 et les anciens champs de configuration sont
   conservés dans le manifeste ou acceptés pour compatibilité, mais le chemin
   STEP4 utilise `detect_edgetpu.tflite`.
-- STEP4 n'est pas encore branché à l'orchestrateur Rust ; l'application Python
-  legacy reste le workflow actif. La double exécution shadow et le branchement
-  appartiennent aux lots suivants.
+- Branché à l'orchestrateur Rust (`workflow-server` `:5004`, route `/run/STEP4`)
+  depuis le lot 5 ; le legacy Python est archivé dans
+  `/home/kidpixel/workflow_mediapipe.zip` (D-086).

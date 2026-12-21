@@ -25,12 +25,12 @@ comportement legacy sont dans `parity/DRIFT.md`.
   de `paths.downloads` si elle est vide ; `WORKFLOW_PATHS_BASE` isole donc tout
   le runtime (D-071).
 - Le serveur et la CLI refusent `history_db`, `projects`, `archives`, `logs` et
-  `downloads` hors `paths.base`, ainsi qu'un `paths.projects` dans le dépôt
-  legacy. `steps.step1.source_dir` suit `paths.downloads` par défaut ; une
-  valeur explicite reste prioritaire. Le serveur refuse en plus le port 5003 ;
-  `validate_common` refuse le verrou Python.
+  `downloads` hors `paths.base`. `steps.step1.source_dir` suit
+  `paths.downloads` par défaut ; une valeur explicite reste prioritaire.
   Un hôte non-loopback exige `server.allow_remote = true`, et
   `allow_remote = true` exige une `secret_key` non vide et non préfixée `dev-`.
+  Les garde-fous spécifiques au legacy (port 5003, `workflow-hw.lock`, racine
+  Python) ont été retirés par D-086.
 - La purge des orphelins se limite aux fichiers `.part`, `.tmp`, `.*.tmp.*` et
   aux dossiers `_temp_*` émis par le pipeline.
 - `runtime/` est la production locale ; `/mnt/cache` est la sortie finalisée.
@@ -40,11 +40,11 @@ comportement legacy sont dans `parity/DRIFT.md`.
 ## 3. Erreurs
 
 - `thiserror` pour les types publics (`ConfigError`, `MissionError`,
-  `StepError`, `ArchiveError`, `IngestError`, `SyncError`,
-  `WorkflowServerError`) ; `TpuError` implémente `Display` manuellement.
-- `anyhow` pour les détails internes de l'ingestion, de la sync, du CLI et du
-  serveur, et dans les étapes lourdes STEP2/3/4/7/8 (D-026). Les points d'entrée
-  publics d'ingestion et de sync restent typés.
+  `StepError`, `ArchiveError`, `IngestError`, `WorkflowServerError`) ;
+  `TpuError` implémente `Display` manuellement.
+- `anyhow` pour les détails internes de l'ingestion, du CLI et du serveur, et
+  dans les étapes lourdes STEP2/3/4/7/8 (D-026). Les points d'entrée publics
+  d'ingestion restent typés.
 - Pas de `unwrap()` en production ; `expect()` réservé aux invariants locaux.
 - Les erreurs de config citent la clé et la valeur fautives.
 - Les étapes retournent un rapport avec succès/échec et un code de sortie.
@@ -108,17 +108,20 @@ comportement legacy sont dans `parity/DRIFT.md`.
 - `download_failures` porte le cooldown exponentiel.
 - Le moniteur refuse une base vide et exige
   `steps.step1.source_dir == paths.downloads`.
-- Un seul moniteur actif (Python ou Rust).
-- Les échecs Python ne sont pas importés.
+- Rust est le seul moniteur (legacy Python archivé, D-086).
+- Les échecs d'une base historique externe ne sont pas importés.
 
-## 10. Sync
+## 10. Historique et décommissionnement legacy
 
-- `workflow-cli sync` fusionne l'historique, la liste STEP1 et les archives
-  STEP7.
-- Sans `--apply`, dry-run.
-- Les deux serveurs doivent être arrêtés.
-- Sauvegarde sous `runtime/backups/sync/<timestamp>`.
-- Les archives STEP7 sont copiées ou hardlinkées par `(projet, hash)`.
+- `workflow-cli history import --from <base>` importe une base compatible en
+  lecture seule ; `history audit` et `history stats` restent disponibles.
+- `workflow-cli sync`, le crate `workflow-sync`, `scripts/sync-backends.sh`, la
+  section `[legacy]` du TOML et la synchronisation au démarrage de
+  `start-rust.sh` ont été supprimés (D-086).
+- Le dépôt Python legacy est archivé dans
+  `/home/kidpixel/workflow_mediapipe.zip` puis supprimé ; `runtime/` est
+  désormais l'unique état de production. Les sauvegardes historiques
+  `runtime/backups/sync/` ne sont plus alimentées.
 
 ## 11. Tests
 
@@ -152,8 +155,8 @@ comportement legacy sont dans `parity/DRIFT.md`.
 ## 14. Frontend
 
 - Refonte visuelle Vuexy v10.11.1 (`D-085`) : `assets/web` diverge volontairement du
-  legacy Python sans modifier `/home/kidpixel/workflow_mediapipe` ni les contrats
-  HTTP Rust (`docs/architecture/CONTRAT-ENVIRONNEMENT.md`).
+  legacy Python (archivé dans `/home/kidpixel/workflow_mediapipe.zip`, D-086)
+  sans changer les contrats HTTP Rust (`docs/architecture/CONTRAT-ENVIRONNEMENT.md`).
 - Shell Bootstrap 5.3.5 `layout-without-menu` à 2 colonnes (`col-xl-8` timeline +
   `col-xl-4` panneau latéral sticky), thème sombre `data-bs-theme="dark"` par
   défaut (`Vuexy Dark` / `Vuexy Light`).

@@ -1,6 +1,13 @@
 # Corpus et harnais de parité
 
-Le harnais mesure l'application Python legacy, fige ses sorties et compare
+> **Statut : gelé (D-086).** Le dépôt Python legacy qui servait de référence et
+> fournissait le venv `../workflow_mediapipe/coral_env/bin/python` est archivé
+> dans `/home/kidpixel/workflow_mediapipe.zip`, puis supprimé. Les documents,
+> manifestes et empreintes de ce dossier restent comme preuves historiques ;
+> les commandes ci-dessous ne sont rejouables qu'après extraction de l'archive
+> et pointage des chemins (`OLD_BASE`, `--python-repo`, venv extrait).
+
+Le harnais mesurait l'application Python legacy, figeait ses sorties et comparait
 l'implémentation Rust. Il n'est pas livré en production.
 
 ## Disposition

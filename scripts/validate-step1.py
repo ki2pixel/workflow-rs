@@ -2,9 +2,13 @@
 """Valide STEP1 Rust contre le script Python sur une archive synthétique.
 
 Le script Python est copié dans un arbre temporaire avec une configuration
-minimale : aucune écriture dans `workflow_mediapipe`, aucun accès réseau. Les
-deux implémentations traitent la même archive avec CPU et un seul worker, puis
-les fichiers de `docs/` sont comparés au bit près.
+minimale : aucune écriture dans le dépôt source, aucun accès réseau. Les deux
+implémentations traitent la même archive avec CPU et un seul worker, puis les
+fichiers de `docs/` sont comparés au bit près.
+
+Outil gelé (D-086) : le dépôt legacy est archivé dans
+`/home/kidpixel/workflow_mediapipe.zip`. Pour relancer cette validation,
+extraire l'archive et passer `--python-repo <dossier extrait>`.
 """
 from __future__ import annotations
 

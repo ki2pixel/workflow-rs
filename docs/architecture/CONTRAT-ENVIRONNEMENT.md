@@ -2,12 +2,14 @@
 
 | Champ | Valeur |
 | --- | --- |
-| Version | 1.11 |
-| Date | 2026-11-28 |
-| Source | `workflow_mediapipe` à l'état du dépôt |
-| Portée | Ce que l'application Rust doit reproduire pour remplacer l'application Flask sans régression |
+| Version | 1.12 |
+| Date | 2026-12-21 |
+| Source | `workflow_mediapipe` (archive `/home/kidpixel/workflow_mediapipe.zip`, D-086) |
+| Portée | Comportement observable que l'application Rust reproduit (sans régression) |
 
-Ce document décrit le comportement observable, pas l'implémentation Python. Il sert de cahier des charges au lot 1 et de référence au harnais de parité. Les chemins cités sont relatifs à `<BASE>`, la racine de l'application actuelle.
+Ce document décrit le comportement observable, pas l'implémentation Python. Il sert de cahier des charges au lot 1 et de référence au harnais de parité. Les chemins cités sont relatifs à `<BASE>`, la racine historique de l'application Python.
+
+Depuis D-086, le dépôt Python legacy est archivé dans `/home/kidpixel/workflow_mediapipe.zip` puis supprimé : Rust est le seul backend actif, sans synchronisation inter-backends. Les mentions de Gunicorn, du port 5003 et des routes non portées décrivent le contrat historique.
 
 Voir aussi `../parity/DRIFT.md` pour les écarts mesurés pendant la baseline et les décisions de portage associées.
 
@@ -25,7 +27,7 @@ Trois boucles d'arrière-plan tournent dans le processus :
 
 La nouvelle application utilise le port 5004 et une racine de travail distincte. Elle ne partage ni la base SQLite, ni les répertoires, ni le verrou matériel.
 
-Le lot 5 implémente ce contrat pour les STEP2 à STEP8 et le lot 6 pour STEP1 : `POST /run/STEP1` extrait les archives puis normalise les projets, sans appel Python. Le lot 8 porte le moniteur webhook, l'historique SQLite, le téléchargement R2/Dropbox et les statuts CSV. Les routes cache, statistiques, diagnostics et `/api/audio/*` restent dans le serveur Python legacy. Voir `docs/lots/LOT-5-ORCHESTRATOR.md`, `docs/lots/LOT-6-STEP1.md` et `docs/lots/LOT-8-INGESTION.md` pour le détail et les écarts volontaires.
+Le lot 5 implémente ce contrat pour les STEP2 à STEP8 et le lot 6 pour STEP1 : `POST /run/STEP1` extrait les archives puis normalise les projets, sans appel Python. Le lot 8 porte le moniteur webhook, l'historique SQLite, le téléchargement R2/Dropbox et les statuts CSV. Les routes cache, statistiques, diagnostics et `/api/audio/*` étaient laissées au serveur Python legacy et ont disparu avec son archivage (D-015, D-086). Voir `docs/lots/LOT-5-ORCHESTRATOR.md`, `docs/lots/LOT-6-STEP1.md` et `docs/lots/LOT-8-INGESTION.md` pour le détail et les écarts volontaires.
 
 ## 2. API HTTP
 
@@ -61,8 +63,8 @@ Blueprint API, préfixe `/api` :
 | GET | `/api/csv_downloads_status` | non | Téléchargements actifs et récents |
 | GET | `/api/stats/dashboard` | non | Tableau de bord |
 | GET | `/api/stats/history?type=&limit=` | non | Historique, `type ∈ {api, system, all}`, `1 ≤ limit ≤ 500` |
-| POST | `/api/audio/lemonfox` | oui | Conservé dans le legacy Python ; non repris par le workflow Rust |
-| POST | `/api/audio/deepinfra` | oui | Conservé dans le legacy Python ; non repris par le workflow Rust |
+| POST | `/api/audio/lemonfox` | oui | Legacy Python, non repris par Rust (route disparue, D-086) |
+| POST | `/api/audio/deepinfra` | oui | Legacy Python, non repris par Rust (route disparue, D-086) |
 
 Blueprint workflow, sans préfixe :
 
@@ -79,9 +81,9 @@ Blueprint workflow, sans préfixe :
 | GET | `/get_specific_log/<step_key>/<index>` | non | Extrait d'un log spécifique |
 | GET | `/get_specific_log_test/<step_key>/<index>` | oui | Variante, uniquement en debug |
 | GET | `/sound-design/<filename>` | non | Sert un fichier de `sound-design/` ; **requis** par `static/soundManager.js` |
-| GET | `/test-sound` | non | Page de test audio conservée dans le legacy Python ; non reprise par le workflow Rust |
+| GET | `/test-sound` | non | Legacy Python, non repris par Rust (route disparue, D-086) |
 
-Routes de l'application : `GET /favicon.ico` retourne 204, `GET /test-slideshow-fixes` lit un fichier HTML du répertoire courant et n'est référencé nulle part. Cette page reste dans l'application Python legacy et n'est pas reprise par le workflow Rust. Les fichiers statiques sont servis sous `/static/`.
+Routes de l'application : `GET /favicon.ico` retourne 204, `GET /test-slideshow-fixes` lit un fichier HTML du répertoire courant et n'est référencé nulle part. Cette page restait dans l'application Python legacy (non reprise, D-086). Les fichiers statiques sont servis sous `/static/`.
 
 ### 2.3 Formes de réponse
 
@@ -244,17 +246,15 @@ CREATE TABLE download_failures (
 
 Aucun index explicite. Les fichiers `-wal` et `-shm` sont créés par SQLite. Le groupe partagé est optionnel (`DOWNLOAD_HISTORY_SHARED_GROUP`), avec un mode de fichier `0o664`.
 
-Le serveur Rust utilise le même schéma dans sa base isolée. La migration depuis Python est explicite et en lecture seule :
+Le serveur Rust utilise le même schéma dans sa base isolée. La migration depuis une base historique compatible se fait en lecture seule :
 
 ```bash
-workflow-cli history import --from /home/kidpixel/workflow_mediapipe/download_history.sqlite3
+workflow-cli history import --from /chemin/vers/download_history.sqlite3
 workflow-cli history audit
 workflow-cli history stats
 ```
 
-Pour les bascules répétées, `workflow-cli sync` remplace l'import ponctuel :
-il fusionne les deux bases et la liste STEP1, puis copie les archives non
-traitées et les analyses STEP7. Voir `docs/exploitation/SYNC-BACKENDS.md`.
+La synchronisation bidirectionnelle `workflow-cli sync` a été retirée avec le legacy (D-086) : `history import` reste disponible pour restaurer une base compatible, notamment extraite de l'archive legacy.
 
 `history audit` vérifie que chaque URL stockée est déjà normalisée. Le moniteur est désactivé par défaut (`webhook.enabled = false`) et refuse une base vide (`webhook.require_history = true`) pour éviter de re-télécharger tout le webhook.
 
@@ -331,7 +331,8 @@ Variables injectées dans chaque sous-processus : `PYTHONIOENCODING=UTF-8`, `PYT
 > `INTERNAL_PROGRESS: <n>/<total> frames (<p>%) - <nom>` et `Succès:`. Il prend
 > le verrou matériel et charge ONNX Runtime CUDA depuis
 > `steps.step2.onnxruntime`. Il est branché à l'orchestrateur depuis le lot 5 ;
-> l'application Python reste la référence de parité et le rollback.
+> les sorties Python historiques restent la référence de parité (archive zip,
+> D-086).
 >
 > Lot 3 : le port Rust de STEP4 est lancé par
 > `workflow-cli step4 track --input-dir <docs>`. Il écrit le même
@@ -629,15 +630,14 @@ After Effects : `scripts/after_effects/MediaSolution-CEP/` en ExtendScript ES3 a
 
 ## 8. Configuration unifiée
 
-Le `.env` actuel dépasse 300 lignes et la majorité des clés sert à choisir entre des méthodes supprimées. La cible est un `config.toml` validé au démarrage, avec surcharge par variables d'environnement pour les secrets. Décision du 2026-10-22 : ce format TOML est retenu. Le fichier de production compte 184 clés terminales ; `config/env.map.toml` documente 152 correspondances.
+Le `.env` historique dépasse 300 lignes et la majorité des clés sert à choisir entre des méthodes supprimées. La cible est un `config.toml` validé au démarrage, avec surcharge par variables d'environnement pour les secrets. Décision du 2026-10-22 : ce format TOML est retenu. Le fichier `config/env.map.toml` est un document historique de correspondance (gelé par D-086).
 
-Sections : `[server]`, `[paths]`, `[legacy]`, `[webhook]`, `[download]`, `[steps]`, `[steps.filter]`, `[steps.stepN]` (dont `[steps.step8.post]`), `[retention]` et `[hardware]`.
+Sections : `[server]`, `[paths]`, `[webhook]`, `[download]`, `[steps]`, `[steps.filter]`, `[steps.stepN]` (dont `[steps.step8.post]`), `[retention]` et `[hardware]`. La section `[legacy]` a été retirée avec `workflow-cli sync` (D-086).
 
 Correspondance complète dans `config/env.map.toml`. Les règles de validation sont les suivantes :
 
 - Refus de démarrer si `worker_token` est vide, égal à `dev-internal-worker-token`, ou commence par `dev-`.
 - Refus de démarrer si `server.host` n'est pas une adresse loopback, sauf avec `server.allow_remote = true`.
-- Refus de tout `hardware.lock_path` dont le nom de fichier est `workflow-hw.lock`, quel que soit le répertoire.
 - `server.secret_key` est optionnel en écoute locale ; avec
   `server.allow_remote = true`, il doit être non vide et ne pas commencer par
   `dev-` (le jeton worker est exposé dans `GET /`).
@@ -665,14 +665,14 @@ Clés à ne pas porter : `STEP3_METHOD`, `STEP3_USE_LEMONFOX`, `STEP3_DEEPINFRA_
 
 Corrections assumées dans la version Rust :
 
-- Refonte visuelle Vuexy v10.11.1 (`D-085`) dans `assets/web` (Bootstrap 5.3.5 hors-ligne, thème sombre par défaut, jauge disque, nom GPU et widget Webhook) tout en préservant les contrats HTTP/JSON et les IDs DOM ; la référence de focus du popup vit hors d'`AppState` (`D-084`), et le legacy Python `:5003` reste intact.
+- Refonte visuelle Vuexy v10.11.1 (`D-085`) dans `assets/web` (Bootstrap 5.3.5 hors-ligne, thème sombre par défaut, jauge disque, nom GPU et widget Webhook) tout en préservant les contrats HTTP/JSON et les IDs DOM ; la référence de focus du popup vit hors d'`AppState` (`D-084`). Le legacy Python est archivé (D-086).
 
 - Écriture atomique de STEP4, via temporaire et renommage.
 - Sérialisation des étapes lourdes par verrou matériel, même si l'API actuelle autorise deux étapes différentes en parallèle.
 - STEP3 sans audio : skip explicite et journalisé, au lieu du code 0 silencieux actuel.
 - Dépendances STEP4 explicites : CSV de scènes et JSON audio requis pour un output complet.
 - STEP5 : en-tête `fps`/`total_frames` avant `frames_analysis`, pour rendre la réduction idempotente.
-- Non-reprise de `/api/audio/lemonfox`, `/api/audio/deepinfra`, `/test-sound` et `/test-slideshow-fixes` dans le workflow Rust. L'application Python legacy reste inchangée et conserve ces routes. Vérifié le 2026-10-22 : elles ne sont référencées que par leurs tests, alors que `/sound-design` est appelée par `static/soundManager.js` et reste indispensable dans les deux workflows.
+- Non-reprise de `/api/audio/lemonfox`, `/api/audio/deepinfra`, `/test-sound` et `/test-slideshow-fixes` dans le workflow Rust. L'application Python legacy, archivée par D-086, les conservait. Vérifié le 2026-10-22 : elles ne sont référencées que par leurs tests, alors que `/sound-design` est appelée par `static/soundManager.js` et reste indispensable dans le workflow Rust.
 - Pas de SSE au lot 1 : le frontend fonctionne au polling, ajouter SSE changerait le contrat.
 
 ## 10. Décisions et questions ouvertes
@@ -681,7 +681,7 @@ Décisions du 2026-10-22 :
 
 - STEP7 conserve `/mnt/cache` comme sortie par défaut ; `_finalized_output` reste un repli.
 - `/sound-design` est conservée : le frontend précharge huit sons de notification.
-- L'application Python legacy reste strictement inchangée : `/api/audio/*`, `/test-sound` et `/test-slideshow-fixes` y restent disponibles. Le workflow Rust ne les reprend pas.
+- L'application Python legacy est archivée dans `/home/kidpixel/workflow_mediapipe.zip` (D-086) : `/api/audio/*`, `/test-sound` et `/test-slideshow-fixes` n'existent plus en production et le workflow Rust ne les reprend pas.
 
 Reste à trancher :
 

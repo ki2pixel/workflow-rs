@@ -1,10 +1,10 @@
 # workflow-rs
 
-Réécriture Rust du pipeline `workflow_mediapipe`. Rust est le backend de
-production depuis le 2026-10-23 ; le dépôt Python reste la référence de parité
-et le rollback : il est arrêté en production et n'est réécrit que par un
-`sync --apply` explicite. Le lot 0 a validé le
-pont matériel Coral, le contrat d'environnement et le harnais de parité.
+Réécriture Rust du pipeline `workflow_mediapipe`. Rust est le seul backend de
+production depuis le 2026-10-23 ; le dépôt Python legacy est archivé dans
+`/home/kidpixel/workflow_mediapipe.zip` puis supprimé du disque (D-086). Le
+lot 0 a validé le pont matériel Coral, le contrat d'environnement et le
+harnais de parité.
 Le lot 1 est terminé : le socle Rust, la configuration TOML, STEP5
 audio/vidéo, STEP6 (`_ae.json`), le pont After Effects (`cuts` et
 `analyze_manifest`), STEP7 (finalisation) et STEP8 (EffectCraft via
@@ -43,7 +43,7 @@ Linux et le panneau CEP continue d'appeler Python.
 - Interface : tableau de bord web Vuexy v10.11.1 / Bootstrap 5.3.5 (`assets/web`,
   mode sombre par défaut, CSP stricte hors-ligne, jauge Disque, nom GPU et carte
   Webhook — D-085, D-084) ; aucun client desktop natif n'est maintenu (D-028).
-  Le frontend Python legacy reste intact sur `:5003` pour le rollback.
+  Le frontend Python legacy est archivé dans `workflow_mediapipe.zip` (D-086).
 - Lot 0.1 validé : `libtensorflowlite_c.so` compilé, BlazeFace et FaceMesh identiques au bit près aux références Python, 10 000 invocations stables.
 - Lot 0.2 terminé : contrat d'environnement et table de correspondance des clés.
 - Lot 0.3 terminé : 23 cas de parité, 14 étapes réelles sur quatre projets (244, 245, 249, 250) identiques à la production, 9 cas synthétiques déterministes.
@@ -188,7 +188,7 @@ Linux et le panneau CEP continue d'appeler Python.
 - Lot 7 terminé : séquence STEP2 → STEP8 sur une copie de 244, STEP5/6
   rejoués sur les artefacts Rust avec `_ae.json`, `_audio.json` et
   `_tracking.json` identiques sémantiquement à la production, puis bascule
-  contrôlée 5003/5004 avec rollback vérifié. Détail dans
+  contrôlée 5003/5004 avec rollback vérifié (historique, D-086). Détail dans
   `docs/lots/LOT-7-INTEGRATION.md`.
 - Lot 8 terminé : ingestion webhook, normalisation d'URL, historique SQLite,
   échecs/cooldown, téléchargement `.part` + `Range`, validation ZIP et routes
@@ -197,10 +197,11 @@ Linux et le panneau CEP continue d'appeler Python.
   lien du webhook (`276 Camille.zip`, 175 Mo) a été téléchargé via R2 puis via
   Dropbox, et le moniteur a été validé bout en bout sur une base isolée, y
   compris le repli R2 → Dropbox. Détail dans `docs/lots/LOT-8-INGESTION.md`.
-- Synchronisation Python ↔ Rust : `workflow-cli sync` fusionne l'historique,
-  la liste STEP1 et les analyses STEP7 avant chaque bascule. Première fusion
-  réelle le 2026-10-23 : 911 URL, 96 archives traitées et 640 hash STEP7
-  (1,8 Go) de chaque côté. Détail dans `docs/exploitation/SYNC-BACKENDS.md`.
+- Synchronisation Python ↔ Rust (historique, décommissionnée par D-086) :
+  `workflow-cli sync` fusionnait l'historique, la liste STEP1 et les analyses
+  STEP7 avant chaque bascule. Première fusion réelle le 2026-10-23 : 911 URL,
+  96 archives traitées et 640 hash STEP7 (1,8 Go) de chaque côté. Détail dans
+  `docs/exploitation/SYNC-BACKENDS.md`.
 - Validation isolée de bout en bout le 2026-10-23 : téléchargement HTTP →
   STEP1 → STEP7 → sync, puis corpus 153, 154, 155, 156, 158, 159 et 1720
   préparés ; shadow STEP5/6 162/162 sur 20 projets.
@@ -243,11 +244,11 @@ Linux et le panneau CEP continue d'appeler Python.
 - `docs/lots/LOT-6-STEP1.md` : extraction ZIP/RAR/TAR, assainissement, normalisation vidéo et limites STEP1.
 - `docs/lots/LOT-7-INTEGRATION.md` : séquence réelle STEP2 → STEP8, parité STEP5/6 et bascule contrôlée 5003/5004.
 - `docs/lots/LOT-8-INGESTION.md` : moniteur webhook, historique, téléchargement reprenable et migration.
-- `docs/exploitation/SYNC-BACKENDS.md` : synchronisation au changement entre Python et Rust, commandes, sauvegardes et limites.
+- `docs/exploitation/SYNC-BACKENDS.md` : document historique de la synchronisation Python ↔ Rust (procédure obsolète depuis D-086).
 - `docs/validation/VALIDATION-STEP1-8.md` : séquence complète STEP1 → STEP8 sur `1720 Camille.zip`, isolation et contrôles d'intégrité.
-- `docs/exploitation/SWITCH-PUBLIC.md` : bascule publique par reverse proxy Nginx, canari, rollback et routes Python-only.
+- `docs/exploitation/SWITCH-PUBLIC.md` : exploitation locale Rust et reverse proxy éventuel ; l'archive legacy n'est plus un rollback actif (D-086).
 - `docs/lots/STEP2-WINDOWS.md` : protocole optionnel de validation STEP2 CUDA sous Windows (cible Linux en production).
-- `docs/exploitation/RETENTION.md` : rétention des données Rust et cohabitation avec le workflow Python legacy.
+- `docs/exploitation/RETENTION.md` : rétention des données Rust (le workflow Python legacy est archivé, D-086).
 - `docs/validation/audits/2026-10-24-audit-backend-rust.md` : audit backend (architecture, concurrence, sécurité, contrats), constats P0/P1/P2, audit croisé Gemini Web et plan de remédiation.
 - `docs/validation/audits/2026-11-16-audit-backend-rust.md` : audit backend (SSRF, SQLite/Tokio, durabilité I/O, isolation `paths.base`) ; constats P1 (D-070) et P2/P3 (D-071) remédiés.
 - `docs/validation/audits/2026-11-16-audit-frontend-rust.md` : audit frontend zéro-build (XSS, monitoring, AppState, CSS, Worker, ARIA) ; constats AUD-FE-01 → AUD-FE-12 clos (D-074 → D-079).
@@ -261,9 +262,6 @@ Linux et le panneau CEP continue d'appeler Python.
 - `parity/DRIFT.md` : écarts de comportement à ne pas reproduire.
 
 ## Lanceurs locaux
-
-Le raccourci Python `~/Bureau/Legacy_Workflow.desktop` reste inchangé : il
-lance `workflow_mediapipe/start_workflow.sh` sur 5003.
 
 Le raccourci Rust `~/Bureau/Rust_Workflow.desktop` appelle
 `scripts/start-rust.sh` : vérification, démarrage sur 5004, ouverture de
@@ -284,22 +282,13 @@ set -a; source config/launcher.env; set +a
 ./scripts/switch-rust.sh status
 ```
 
-En pratique, avec `webhook.enabled = true`, un seul backend tourne à la fois :
+Rust est le seul backend depuis l'archivage du legacy Python (D-086) :
 
-- le lanceur Rust exécute `sync-backends.sh --apply --quiet` puis refuse de
-  démarrer si Python répond encore sur 5003 ;
-- le raccourci Python reste inchangé et démarre son propre moniteur ; arrêter
-  Rust avant de le lancer ;
-- avant chaque bascule, `scripts/sync-backends.sh --apply` fusionne
-  l'historique, la liste STEP1 et les analyses STEP7. Le lanceur Rust le fait
-  automatiquement ; pour revenir à Python, lancer la commande à la main ;
-- ne pas lancer STEP2/STEP3/STEP4 matérielles des deux côtés simultanément ;
-- les projets et téléchargements Rust restent dans `runtime/`, Python ne les
-  voit pas. Le runtime Rust démarre avec `runtime/projets_extraits` vide : pour
-  tester un projet, le copier dans cette racine, jamais l'inverse.
-
-La procédure complète, les options et les sauvegardes sont décrites dans
-`docs/exploitation/SYNC-BACKENDS.md`.
+- `scripts/start-rust.sh` démarre directement le serveur sur 5004, sans
+  synchronisation d'état ni sonde sur un autre port ;
+- aucun backend secondaire ne tourne en parallèle ; le rollback éventuel passe
+  par l'extraction de `/home/kidpixel/workflow_mediapipe.zip`, hors production ;
+- les projets, téléchargements, journaux et archives vivent sous `runtime/`.
 
 ## CLI
 
@@ -361,13 +350,13 @@ cargo run -p workflow-cli -- qa run \
   --project /tmp/projet/projets/video_9x16.ecproj \
   --out /tmp/qa/video \
   --models /media/kidpixel/WORK/qa-poc/models \
-  --onnxruntime /home/kidpixel/workflow_mediapipe/coral_env/lib/python3.11/site-packages/onnxruntime/capi/libonnxruntime.so.1.23.2
+  --onnxruntime /home/kidpixel/workflow-rs/vendor/libonnxruntime.so.1.23.2
 
 cargo run -p workflow-cli -- step1 run --source-dir ~/Téléchargements
 cargo run -p workflow-cli -- step1 normalize-only [--force]
 
 cargo run -p workflow-cli -- history import \
-  --from /home/kidpixel/workflow_mediapipe/download_history.sqlite3
+  --from /chemin/vers/download_history.sqlite3
 cargo run -p workflow-cli -- history audit
 cargo run -p workflow-cli -- history stats
 cargo run -p workflow-cli -- webhook probe --json
@@ -384,7 +373,7 @@ cargo run --release -p workflow-server -- --config config/config.toml
 ./scripts/switch-rust.sh stop
 
 ./scripts/validate-lot5.py       # parité batch STEP5/STEP6 sur copies
-./scripts/validate-step1.py      # parité STEP1 Python/Rust sur archive synthétique
+./scripts/validate-step1.py      # outil gelé : STEP1 Rust/Python (archive legacy extraite)
 ```
 
 Sans `--output` audio, le fichier d'entrée est réécrit de façon atomique, comme
@@ -400,25 +389,20 @@ passer `webhook.enabled = true` dans `config/config.toml`. Le serveur refuse de
 démarrer le moniteur si `download_history` est vide, ou si
 `steps.step1.source_dir` diffère de `paths.downloads`.
 
-Sur l'instance actuelle, il est actif (`enabled = true`). Un seul backend doit
-tourner à la fois. Pour passer à Python : arrêter Rust, lancer
-`./scripts/sync-backends.sh --apply`, puis le raccourci Python. Pour revenir à
-Rust : arrêter Python, lancer le raccourci Rust (il synchronise
-automatiquement) ou `./scripts/sync-backends.sh --apply` puis
-`./scripts/switch-rust.sh start`.
+Sur l'instance actuelle, il est actif (`enabled = true`). Rust est le seul
+backend depuis l'archivage du legacy Python (D-086) ; `webhook.require_history`
+protège toujours contre une base vide.
 
 ```sh
 ./target/release/workflow-cli history import \
-  --from /home/kidpixel/workflow_mediapipe/download_history.sqlite3
+  --from /chemin/vers/download_history.sqlite3   # base compatible (ex. archive extraite)
 ./target/release/workflow-cli history audit
 ./target/release/workflow-cli history stats
 ./target/release/workflow-cli webhook probe
-./target/release/workflow-cli sync --apply --quiet
 ```
 
 `DRY_RUN_DOWNLOADS=true` (ou `webhook.dry_run = true`) marque les nouvelles URL
-dans l'historique sans télécharger. Ne pas lancer les moniteurs Python et Rust
-en même temps sur le même webhook.
+dans l'historique sans télécharger.
 
 ## Pont After Effects
 
@@ -437,15 +421,17 @@ Python.
 
 ## Parité
 
-```sh
-../workflow_mediapipe/coral_env/bin/python tools/parity/parity.py verify --probe
-../workflow_mediapipe/coral_env/bin/python tools/parity/parity.py run --case real_244_step6
-../workflow_mediapipe/coral_env/bin/python tools/parity/parity.py run-all --tag synthetic
-../workflow_mediapipe/coral_env/bin/python tools/parity/parity.py report
-```
+Le harnais est gelé (D-086) : les commandes ci-dessous supposent le dépôt
+legacy extrait depuis `/home/kidpixel/workflow_mediapipe.zip` et son venv
+`coral_env/bin/python` (Python 3.11 avec `tomllib` et `psutil`). Les preuves
+restent dans `parity/README.md`, `parity/BASELINE.md` et `parity/DRIFT.md`.
 
-Le venv `../workflow_mediapipe/coral_env/bin/python` fournit Python 3.11
-(`tomllib`) et `psutil` ; il n'existe pas de `coral_env/` dans ce dépôt.
+```sh
+$LEGACY/coral_env/bin/python tools/parity/parity.py verify --probe
+$LEGACY/coral_env/bin/python tools/parity/parity.py run --case real_244_step6
+$LEGACY/coral_env/bin/python tools/parity/parity.py run-all --tag synthetic
+$LEGACY/coral_env/bin/python tools/parity/parity.py report
+```
 
 Les étapes réelles STEP2 à STEP6 des projets `244` et `245` sont identiques à la
 production, ainsi que STEP5 et STEP6 de `249` et `250`. Le port Rust STEP2
@@ -458,8 +444,12 @@ mêmes IDs, bbox et champs de parole ; il mesure 44,2 s sur `real_244` et
 ## Prérequis
 
 - Rust 1.86 ou plus récent.
-- `python3 scripts/import-models.py` pour copier les modèles de production.
+- `assets/models/` déjà peuplé sur la machine de référence (binaires ignorés par
+  git). Pour un nouveau checkout, extraire `/home/kidpixel/workflow_mediapipe.zip`
+  et lancer `WORKFLOW_LEGACY_ROOT=<dossier extrait> python3 scripts/import-models.py`
+  (outil gelé, D-086).
 - `libtensorflowlite_c.so`, produit par `scripts/build-tflite-c.sh`.
+- `vendor/libonnxruntime.so.1.23.2` pour ECAPA STEP3 et l'OCR A2.
 - `libedgetpu.so.1` (paquet Coral) et un `/dev/apex_0` accessible. Sur la
   machine de référence, la bibliothèque est copiée dans
   `vendor/libedgetpu.so.1` (ignorée par git) et `config/config.toml` pointe
@@ -475,7 +465,7 @@ mêmes IDs, bbox et champs de parole ; il mesure 44,2 s sur `real_244` et
 ```sh
 cargo run -p workflow-tpu --bin workflow-tpu-spike -- \
   --model assets/models/step4/blazeface_front_quantized_edgetpu.tflite \
-  --edgetpu ../workflow_mediapipe/tmp_lib/usr/lib/x86_64-linux-gnu/libedgetpu.so.1 \
+  --edgetpu /home/kidpixel/workflow-rs/vendor/libedgetpu.so.1 \
   --iterations 1000
 ```
 

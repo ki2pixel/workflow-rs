@@ -26,8 +26,7 @@ description: Préflight et diagnostic de workflow-rs : config TOML, binaires, mo
   `history_db` sont sous la racine Rust.
 - Vérifier `steps.step1.source_dir == paths.downloads` si le webhook est
   activé.
-- Vérifier `hardware.lock_path` : par défaut `/tmp/workflow-rs-hw.lock`, jamais
-  `/tmp/workflow-hw.lock`.
+- Vérifier `hardware.lock_path` : par défaut `/tmp/workflow-rs-hw.lock`.
 - Vérifier les chemins absolus machine-specific (`/home/kidpixel/...`,
   `/mnt/cache`, `/mnt/venv_ext4/...`).
 
@@ -36,15 +35,15 @@ description: Préflight et diagnostic de workflow-rs : config TOML, binaires, mo
 ```sh
 set -a; source config/launcher.env; set +a
 ./scripts/switch-rust.sh check
-ss -ltnp | grep -E '5003|5004' || true
-pgrep -af 'workflow-server|app_new.py|gunicorn' || true
+ss -ltnp | grep -E ':5004' || true
+pgrep -af 'workflow-server' || true
 ```
 
-- Le serveur refuse `server.port = 5003`.
 - Le jeton `WORKFLOW_SERVER_WORKER_TOKEN` ne doit pas être vide ni préfixé
   `dev-`.
 - Un hôte non-loopback exige `server.allow_remote = true`.
-- Un seul backend avec le webhook : Python `:5003` ou Rust `:5004`.
+- Rust est le seul backend (legacy Python archivé, D-086) : aucun serveur
+  `:5003` ni second moniteur.
 
 ### 3. Binaires et build
 
@@ -123,20 +122,20 @@ sqlite3 runtime/download_history.sqlite3 "SELECT COUNT(*) FROM download_failures
 
 - Attendu : `ok` ; l'import du 2026-10-23 contenait 911 URL. Le compte peut
   croître avec le moniteur actif.
-- Ne pas modifier la base Python ; `history import` ouvre la source en lecture
-  seule.
+- `history import` ouvre la base source compatible en lecture seule ; ne pas
+  modifier l'archive legacy extraite (D-086).
 
 ### 9. Verrous et processus
 
 ```sh
-ls -l /tmp/workflow-rs-hw.lock /tmp/workflow-hw.lock 2>/dev/null || true
+ls -l /tmp/workflow-rs-hw.lock 2>/dev/null || true
 lsof /tmp/workflow-rs-hw.lock 2>/dev/null || true
 ```
 
 - Le verrou matériel `/tmp/workflow-rs-hw.lock` est pris par STEP1
   (normalisation vidéo) et STEP2/3/4.
-- La sync prend `/tmp/workflow-sync.lock` et refuse de démarrer si `:5003` ou
-  `:5004` écoute (sauf `--allow-running`).
+- La synchronisation Python ↔ Rust et son verrou `/tmp/workflow-sync.lock` ont
+  été retirés (D-086).
 - Ne jamais supprimer un verrou tenu par un processus vivant.
 
 ### 10. Disque et permissions

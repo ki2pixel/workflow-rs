@@ -49,7 +49,7 @@ L'overlay de logs vit dans la copie frontend `assets/web` :
 
 1. Effectuer les changements directement dans `assets/web` (l'interface Rust
    Vuexy v10.11.1 diverge visuellement du legacy depuis `D-085`) ; ne jamais
-   écrire dans le dépôt Python `/home/kidpixel/workflow_mediapipe`.
+   modifier l'archive legacy `/home/kidpixel/workflow_mediapipe.zip` (D-086).
 2. Conserver la référence de focus transitoire hors d'`AppState` (`D-084`) et
    les attributs ARIA de `#logs-column-global` (`D-079`).
 3. Relancer `cargo test -p workflow-server --lib`.
@@ -74,7 +74,7 @@ L'overlay de logs vit dans la copie frontend `assets/web` :
 - Ne pas casser les hooks `.specific-log-button`, `data-step`, `aria-*`.
 - Ne pas utiliser `innerHTML` sans échappement.
 - Ne pas remplacer `PollingManager` par un `setInterval`.
-- Ne pas écrire dans `/home/kidpixel/workflow_mediapipe` ni réintroduire
+- Ne pas modifier `/home/kidpixel/workflow_mediapipe.zip` ni réintroduire
   `focusedElementBeforePopup` dans `AppState` (`D-084`).
 
 ## Références

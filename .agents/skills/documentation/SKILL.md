@@ -110,8 +110,8 @@ Un exemple réel de production vaut mieux que trois exemples synthétiques.
 ```markdown
 # workflow-rs
 
-Réécriture Rust du pipeline workflow_mediapipe. Le Python reste la référence
-de production et le rollback.
+Réécriture Rust du pipeline workflow_mediapipe. Rust est le seul backend de
+production ; le legacy Python est archivé dans workflow_mediapipe.zip (D-086).
 
 ## Démarrage
 

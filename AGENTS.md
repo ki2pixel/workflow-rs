@@ -1,12 +1,13 @@
 # AGENTS.md
 
-Rust rewrite of the Python `workflow_mediapipe` pipeline. The Python app at
-`/home/kidpixel/workflow_mediapipe` is the legacy production reference and the
-rollback path; Rust artifacts must match its outputs (JSON comparator tolerance
-`1e-6`, media/CSV as applicable). `parity/DRIFT.md` lists intentional quirks;
-do not "clean them up". Start with `README.md` for scope/status, the
-documentation map `docs/README.md`, and
-`docs/architecture/CONTRAT-ENVIRONNEMENT.md` for the HTTP/artifact contract.
+Rust rewrite of the Python `workflow_mediapipe` pipeline. Rust artifacts must
+match the legacy outputs (JSON comparator tolerance `1e-6`, media/CSV as
+applicable). The legacy Python repository is archived in
+`/home/kidpixel/workflow_mediapipe.zip` and has been removed from the machine
+(D-086); `parity/DRIFT.md` lists intentional quirks, do not "clean them up".
+Start with `README.md` for scope/status, the documentation map
+`docs/README.md`, and `docs/architecture/CONTRAT-ENVIRONNEMENT.md` for the
+HTTP/artifact contract.
 
 ## Agents, skills and memory
 
@@ -37,12 +38,11 @@ documentation map `docs/README.md`, and
   server and scripts invoke it. There is no Python fallback.
 - `crates/workflow-server`: axum server on `:5004`. It serializes runs and
   spawns `server.workflow_cli`; it does not link step logic itself. Cache,
-  stats, diagnostics and `/api/audio/*` routes intentionally stay in Python
-  legacy (D-015); do not port them speculatively.
+  stats, diagnostics and `/api/audio/*` routes were never ported from the
+  legacy backend (D-015) and disappeared with its archive (D-086); do not port
+  them speculatively.
 - `crates/workflow-ingest`: webhook monitor, URL normalization, SQLite download
   history, resumable R2/Dropbox downloads.
-- `crates/workflow-sync`: merges Python/Rust history, STEP1 list and STEP7
-  archives before a backend switch.
 - `crates/workflow-bridge`: After Effects JSON bridge (`cuts` and manifest
   modes). The CEP panel still calls Python (D-022).
 - `crates/workflow-tpu`: dynamic TFLite/Edge TPU FFI plus the spike binary.
@@ -56,7 +56,7 @@ documentation map `docs/README.md`, and
 ## Commands
 
 ```sh
-cargo test --workspace                                    # 744 listed (742 run + 2 ignored), no hardware
+cargo test --workspace                                    # 715 listed (713 run + 2 ignored), no hardware
 cargo test -p workflow-steps step6 --lib                  # filter one step/test
 cargo fmt --check
 cargo clippy --workspace --all-targets -- -D warnings
@@ -74,7 +74,7 @@ python3 scripts/audit-a7-benchmark.py <audit.json> [--split 2026-10] # Markdown
   `target/release/workflow-cli`.
 - `--config` is global; its default `config/config.toml` is relative to the
   current directory, so pass it explicitly when running from `/tmp`.
-- Full server preflight (secrets, Python stopped, tools, TPU libs) is
+- Full server preflight (secrets, tools, TPU libs) is
   `./scripts/switch-rust.sh check` after
   `set -a; source config/launcher.env; set +a`.
 - `scripts/start-rust.sh` is interactive (generates secrets, opens Firefox,
@@ -93,14 +93,12 @@ python3 scripts/audit-a7-benchmark.py <audit.json> [--split 2026-10] # Markdown
   monitor disabled for tests.
 - Destructive defaults: STEP1 deletes processed archives, STEP7 deletes source
   projects (`--no-delete` keeps them) and writes to `/mnt/cache` by default,
-  `retention apply` deletes files, and `sync --apply` rewrites both Python and
-  Rust databases/lists. For experiments pass `--work-dir`, `--output-dir`,
-  `--archives-dir` and `--logs-dir` explicitly; use `step7 finalize --dry-run`,
-  `retention plan`, or no `--apply` first. STEP1 has no dry-run mode.
-- Never run both webhook monitors. With `webhook.enabled = true`, only one
-  backend may run (Python `:5003`, Rust `:5004`), and `switch-rust.sh` refuses
-  to start Rust while Python answers. Even with the monitor off, never run
-  hardware STEP2/3/4 on both stacks at once (they use separate locks).
+  and `retention apply` deletes files. For experiments pass `--work-dir`,
+  `--output-dir`, `--archives-dir` and `--logs-dir` explicitly; use
+  `step7 finalize --dry-run`, `retention plan`, or no `--apply` first. STEP1
+  has no dry-run mode.
+- Rust is the only backend; the legacy Python monitor no longer exists (D-086).
+  Do not reintroduce a second monitor or a backend-switch sync.
 - STEP8 always runs the A5/A6/A7 post-traitement when it succeeds: it writes
   a second `<stem>_assist.ecproj` and `docs/post/<stem>_assist/` artifacts.
   A7 also writes `<docs>/<stem>_mission.json` when missions are available and
@@ -116,10 +114,6 @@ python3 scripts/audit-a7-benchmark.py <audit.json> [--split 2026-10] # Markdown
   `_scenes.csv`. SDM builds the raw and A6 assist; LPHDF builds no `.ecproj`
   at all, and STEP8 skips it by name even out of profile. Do not enable it
   without `ffprobe`: the profile fallback is the normal pipeline.
-- Before a switch: stop both servers (sync refuses if either `:5003` or
-  `:5004` is listening), run `./scripts/sync-backends.sh` (dry-run), then
-  `--apply`. `scripts/start-rust.sh` does this automatically when the Rust
-  monitor is enabled.
 - `/mnt/cache` is the shared finalized output. `retention` never deletes it;
   do not write or delete there from tests.
 - `config/config.toml` is versioned and contains machine-specific absolute
@@ -127,14 +121,12 @@ python3 scripts/audit-a7-benchmark.py <audit.json> [--split 2026-10] # Markdown
   edits. `WORKFLOW_PATHS_BASE` only changes `paths.base`; explicit
   `projects`/`archives`/`logs`/`downloads` still win, so use a full temp TOML
   for isolation.
-- The server rejects `:5003`, a history DB outside `paths.base`, the Python
-  hardware lock `/tmp/workflow-hw.lock`, and default/`dev-` worker tokens; a
-  non-loopback `server.host` also requires `server.allow_remote = true`.
-- Do not edit `/home/kidpixel/workflow_mediapipe`; it is the production
-  fallback. The only intended writer is an explicit `sync --apply`.
-- Operational detail lives in `docs/exploitation/SYNC-BACKENDS.md`,
-  `docs/exploitation/RETENTION.md` and `docs/exploitation/SWITCH-PUBLIC.md`;
-  read the relevant one before changing deployed state.
+- The server rejects a history DB outside `paths.base` and default/`dev-`
+  worker tokens; a non-loopback `server.host` also requires
+  `server.allow_remote = true`.
+- Operational detail lives in `docs/exploitation/RETENTION.md` and
+  `docs/exploitation/SWITCH-PUBLIC.md`; read the relevant one before changing
+  deployed state. `docs/exploitation/SYNC-BACKENDS.md` is historical (D-086).
 - No native desktop client: the Tauri/GTK/WebKit PoC was abandoned (D-028).
   The UI is `assets/web` (Vuexy v10.11.1, D-085) served by the server; do not
   reintroduce Tauri, GTK, WebKit or zbus dependencies without a new decision.
@@ -173,25 +165,32 @@ python3 scripts/audit-a7-benchmark.py <audit.json> [--split 2026-10] # Markdown
 - QA schema is `1.5.0` and cache version 12. The overlay mask covers `.mov`
   layers with alpha (`kind: "mov"`), sampled at 12–24 frames; unstable MOVs are
   skipped with a non-blocking warning (D-067).
-- `parity/` contains the Python baseline harness: it reruns **legacy Python**
-  commands and compares them with frozen fixtures; it does not invoke the Rust
-  binaries. Corpus/fixtures are gitignored and machine-local. Its venv is
-  `../workflow_mediapipe/coral_env/bin/python`, not `coral_env/` in this repo.
+- `parity/` keeps the frozen Python baseline harness and evidence: it reran
+  **legacy Python** commands and compared them with frozen fixtures; it does
+  not invoke the Rust binaries. Corpus/fixtures are gitignored and
+  machine-local. Replaying it now requires extracting
+  `/home/kidpixel/workflow_mediapipe.zip` (D-086); its venv lived at
+  `../workflow_mediapipe/coral_env/bin/python`.
 - Real Rust comparisons are `scripts/shadow-step56.py`,
   `scripts/validate-lot5.py` and `scripts/validate-step1.py`. They read
-  production under `/mnt/cache` (or the legacy repo) and write to `/tmp`; never
-  write under `/mnt/cache`.
+  production under `/mnt/cache` (or an extracted legacy archive for STEP1) and
+  write to `/tmp`; never write under `/mnt/cache`. `scripts/import-models.py`,
+  `scripts/validate-step1.py` and `tools/parity/` are frozen tooling requiring
+  the extracted archive.
 - Do not resurrect Windows/After Effects bridge validation: production targets
   Linux and the CEP panel remains on Python (D-022).
 
 ## Prerequisites
 
-- Models: `python3 scripts/import-models.py` copies from
-  `/home/kidpixel/workflow_mediapipe` and rewrites the manifest. A fresh
-  checkout has no model binaries.
+- Models: `assets/models/` is already populated on the reference machine (its
+  binaries are gitignored). For a fresh checkout, extract
+  `/home/kidpixel/workflow_mediapipe.zip` and run
+  `WORKFLOW_LEGACY_ROOT=<extracted> python3 scripts/import-models.py`
+  (frozen tool, D-086); it rewrites the manifest.
 - TFLite C API: `scripts/build-tflite-c.sh` produces
   `vendor/libtensorflowlite_c.so`. STEP3/4 also need
-  `vendor/libedgetpu.so.1` and an accessible `/dev/apex_0`.
+  `vendor/libedgetpu.so.1` and an accessible `/dev/apex_0`. STEP3 (ECAPA) and
+  A2 OCR load `vendor/libonnxruntime.so.1.23.2`.
 - STEP2 needs an ONNX Runtime 1.23 CUDA library (path in `[steps.step2]`) and a
   CUDA GPU. CPU devices are diagnostic/test paths, not the production config.
 - STEP1–STEP4 need `ffmpeg`/`ffprobe`; RAR archives need `unrar`; STEP8 needs

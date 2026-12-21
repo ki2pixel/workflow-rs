@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Lanceur interactif du serveur Rust, utilisé par le raccourci du Bureau.
 #
-# Il reste strictement séparé du legacy Python : port 5004, runtime Rust,
-# verrou /tmp/workflow-rs-hw.lock et secrets locaux dans config/launcher.env.
+# Port 5004, runtime Rust, verrou /tmp/workflow-rs-hw.lock et secrets locaux
+# dans config/launcher.env. Le legacy Python est archivé (D-086) : aucun état
+# externe n'est synchronisé au démarrage.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -76,23 +77,6 @@ if ! "$ROOT/scripts/switch-rust.sh" check; then
     echo "La vérification a échoué ; le serveur n'est pas démarré." >&2
     pause_on_error
     exit 1
-fi
-
-webhook_enabled="$(sed -n '/^\[webhook\]/,/^\[/ s/^enabled = \(.*\)/\1/p' "$CONFIG" 2>/dev/null | head -n 1 | tr -d '[:space:]')"
-rust_running=0
-if "$ROOT/scripts/switch-rust.sh" running; then
-    rust_running=1
-fi
-if [[ "$rust_running" == "0" && "$webhook_enabled" == "true" && "${WORKFLOW_SYNC_ON_START:-1}" != "0" ]]; then
-    echo
-    echo "Synchronisation de l'état Python legacy vers Rust..."
-    # shellcheck disable=SC2086
-    if ! "$ROOT/scripts/sync-backends.sh" --apply --quiet ${WORKFLOW_SYNC_ARGS:-}; then
-        echo "La synchronisation a échoué ; le serveur n'est pas démarré." >&2
-        echo "Corriger l'erreur, ou relancer avec WORKFLOW_SYNC_ON_START=0." >&2
-        pause_on_error
-        exit 1
-    fi
 fi
 
 echo

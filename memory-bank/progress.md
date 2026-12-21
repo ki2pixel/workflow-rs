@@ -2,17 +2,17 @@
 
 ## Statut actuel
 
-| Composant | État au 2026-12-19 | Référence |
+| Composant | État au 2026-12-21 | Référence |
 | --- | --- | --- |
 | Pipeline STEP1 → STEP8 | Huit étapes portées et validées ; STEP7 publie et archive, STEP8 est headless (`effectcraft-cli`, D-081). | `docs/lots/LOT-*.md`, `parity/DRIFT.md` |
 | Post-traitement A5/A6/A7 | A5/A6 en production depuis D-032 ; A7 résout les missions, la banque centrale, le masque QA MOV (D-064 → D-067) et reprend un asset local corrompu sur la banque (D-069). Garde-fous Corpus 4 activés (D-083) : fallback A7 (préfixes régie + matching flou `b6ec066`), natif A1, prior 66 Minutes, triage A2 et priors UJUD/Marseillais. Brut jamais modifié ; `_assist.ecproj` publié hors `--report-only`. | `docs/lots/LOT-9-POST-STEP8.md`, `docs/lots/LOT-12*.md`, D-083 |
 | Bypass SDM/LPHDF | Bascule directe opt-in pour les profils 1920×1080 25 fps H.264 ; préfixes `M6 - SDM - `, `SDM - ` et `W9 - LPHDF` ; depuis D-080, une mission unique demandant exclusivement `sdm.png` déclenche aussi le template sans préfixe (lot 216). | D-034, D-035, D-061, D-080 |
-| Ingestion | Webhook Rust, normalisation d'URL, historique SQLite, téléchargements R2/Dropbox ; un seul moniteur actif. Audit P1 remédié (D-070) : anti-SSRF sur IP littérales et redirections, `parking_lot`, SQLite hors workers Tokio, `fsync` des archives. Audit P2/P3 remédié (D-071) : chemins dérivés de `paths.base`, purge d'orphelins ciblée, PID du verrou. | `docs/lots/LOT-8-INGESTION.md`, `docs/validation/audits/2026-11-16-audit-backend-rust.md` |
-| Serveur `:5004` | axum, une étape à la fois (409), arrêt `stopping` puis SIGTERM/SIGKILL, progression temps réel STEP3 (`YAMNET_PROGRESS`/`ECAPA_PROGRESS`), UI Vuexy v10.11.1 (`D-084`, `D-085`) ; Python `:5003` arrêté, rollback disponible. | `docs/lots/LOT-5-ORCHESTRATOR.md`, `assets/web/README.md` |
+| Ingestion | Webhook Rust, normalisation d'URL, historique SQLite, téléchargements R2/Dropbox ; moniteur Rust unique (legacy archivé, D-086). Audit P1 remédié (D-070) : anti-SSRF sur IP littérales et redirections, `parking_lot`, SQLite hors workers Tokio, `fsync` des archives. Audit P2/P3 remédié (D-071) : chemins dérivés de `paths.base`, purge d'orphelins ciblée, PID du verrou. | `docs/lots/LOT-8-INGESTION.md`, `docs/validation/audits/2026-11-16-audit-backend-rust.md` |
+| Serveur `:5004` | axum, une étape à la fois (409), arrêt `stopping` puis SIGTERM/SIGKILL, progression temps réel STEP3 (`YAMNET_PROGRESS`/`ECAPA_PROGRESS`), UI Vuexy v10.11.1 (`D-084`, `D-085`) ; backend Rust unique, legacy Python archivé (D-086). | `docs/lots/LOT-5-ORCHESTRATOR.md`, `assets/web/README.md` |
 | QA read-only | Schéma `1.5.0`, cache 12, masque des `.mov` alpha (12–24 frames), DINOv2 actif par défaut (opt-out). | D-049, D-051, D-067 |
 | Parité | STEP2/3/4 à `1e-6`, shadow `162/162`, CSV/JSON contractuels préservés. | `parity/DRIFT.md`, `docs/validation/VALIDATION-STEP1-8.md` |
-| Tests et outillage | 744 tests listés (742 exécutés + 2 ignorés), `fmt`, `clippy -D warnings` et build release verts ; pas de CI. | `AGENTS.md` |
-| Standards agents | `codingstandards.md`, `pipeline-standards.md` et `test-strategy.md` alignés sur `template`, `post/`, `qa/`, `vision/`, les sous-commandes CLI, `D-062` → `D-085` et 744 tests. | D-072, D-073 |
+| Tests et outillage | 715 tests listés (713 exécutés + 2 ignorés), `fmt`, `clippy -D warnings` et build release verts ; pas de CI. | `AGENTS.md` |
+| Standards agents | `codingstandards.md`, `pipeline-standards.md` et `test-strategy.md` alignés sur `template`, `post/`, `qa/`, `vision/`, les sous-commandes CLI, `D-062` → `D-086` et 715 tests. | D-072, D-073, D-086 |
 
 - Backend de production : Rust `:5004` headless via `scripts/switch-rust.sh` ;
   interface web Vuexy `assets/web` uniquement (D-028, D-085).
@@ -21,6 +21,17 @@
 - Verrou matériel : `/tmp/workflow-rs-hw.lock` ; runtime `runtime/`, sortie
   finalisée `/mnt/cache`.
 - Aucune tâche active.
+- [2026-12-21] - Décommissionnement du legacy Python (D-086) : archive
+  `/home/kidpixel/workflow_mediapipe.zip` vérifiée (29 142 entrées) puis
+  suppression de `/home/kidpixel/workflow_mediapipe` et du raccourci
+  `~/Bureau/Legacy_Workflow.desktop` ; retrait de `workflow-sync`,
+  `workflow-cli sync`, `[legacy]`, `scripts/sync-backends.sh`, de la synchro au
+  démarrage de `start-rust.sh` et des sondes/rollbacks `:5003` de
+  `switch-rust.sh` ; `steps.step3.onnxruntime` pointe vers
+  `vendor/libonnxruntime.so.1.23.2` ; `history import` conservé ; outillage
+  parity/validation gelé et documenté ; suite workspace 715 tests listés
+  (713 passés + 2 ignorés), `fmt`, `clippy -D warnings`, build release et
+  `config check` verts.
 - [2026-12-19 22:31:00] - Reconstruction complète via `uv` (`CPython 3.11.14`)
   de `/mnt/venv_ext4/transnet_cv5_env` (4,4 Go, 29/29 paquets applicatifs
   exacts) et `/mnt/venv_ext4/env` (370 Mo, 182/182 paquets + `pbr==7.1.3` +
@@ -205,5 +216,5 @@ Grounding DINO (`docs/etudes/ETUDE-GROUNDING-DINO-A2.md`, D-060).
 - Ce fichier ne conserve que le statut par composant, la synthèse des lots et
   les jalons. Fenêtre de détail : 90 jours ; au-delà, résumer et déplacer vers
   `memory-bank/archives/`.
-- L'historique Python legacy reste dans
-  `/home/kidpixel/workflow_mediapipe/memory-bank/archives/`.
+- L'historique Python legacy est archivé dans
+  `/home/kidpixel/workflow_mediapipe.zip` (D-086).

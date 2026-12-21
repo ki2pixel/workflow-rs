@@ -1,13 +1,15 @@
 # Modèles
 
-Les modèles sont **copiés** depuis `/home/kidpixel/workflow_mediapipe` pour que
-le workspace Rust soit autonome à l'exécution. Les binaires ne sont pas
-versionnés ; `manifest.toml` contient leur rôle, leur taille et leur SHA-256.
+Les modèles sont **copiés** depuis le dépôt legacy (archivé dans
+`/home/kidpixel/workflow_mediapipe.zip`, D-086) pour que le workspace Rust
+soit autonome à l'exécution. Les binaires ne sont pas versionnés ;
+`manifest.toml` contient leur rôle, leur taille et leur SHA-256.
 
-Pour les recopier ou vérifier les empreintes :
+Pour les recopier ou vérifier les empreintes, extraire l'archive et lancer
+l'outil gelé avec `WORKFLOW_LEGACY_ROOT=<dossier extrait>` :
 
 ```bash
-python3 scripts/import-models.py
+WORKFLOW_LEGACY_ROOT=/chemin/extrait/workflow_mediapipe python3 scripts/import-models.py
 ```
 
 | Rôle | Fichier |

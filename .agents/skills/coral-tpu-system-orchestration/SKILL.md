@@ -12,8 +12,8 @@ Maintenir l'intégration matérielle du Coral M.2 PCIe et son orchestration Rust
 - **Macro** : le serveur sérialise les étapes ; une seule étape matérielle à la
   fois.
 - **Verrou** : `HardwareLock` sur `/tmp/workflow-rs-hw.lock` pour STEP1
-  (normalisation vidéo) et STEP2/3/4. La sync utilise son propre verrou
-  `/tmp/workflow-sync.lock` et refuse de démarrer si un serveur écoute.
+  (normalisation vidéo) et STEP2/3/4. Rust est le seul backend (legacy Python
+  archivé, D-086).
 - **Micro** : `workflow-tpu::Session` charge `libtensorflowlite_c.so` et
   `libedgetpu.so.1`, vérifie la signature `edgetpu-custom-op` et sérialise
   l'accès aux tenseurs.
@@ -29,7 +29,6 @@ Maintenir l'intégration matérielle du Coral M.2 PCIe et son orchestration Rust
 - [ ] `ls -l vendor/libtensorflowlite_c.so vendor/libedgetpu.so.1`.
 - [ ] `steps.step3.require_edgetpu = true` en production.
 - [ ] `hardware.lock_path = "/tmp/workflow-rs-hw.lock"`.
-- [ ] Aucun processus Python ne tient `/tmp/workflow-hw.lock`.
 - [ ] Aucun autre workflow Rust ne tourne.
 
 ## Commandes
@@ -78,7 +77,6 @@ cargo run -p workflow-cli -- --config config/config.toml config show | \
   écriture, `invoke()` et lecture.
 - Ne pas lancer deux étapes matérielles en parallèle, même sur des TPU
   différents.
-- Le verrou Python `/tmp/workflow-hw.lock` est interdit côté Rust.
 - Ne pas modifier `/dev/apex_0`, les permissions ou le driver sans plan de
   rollback.
 

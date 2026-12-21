@@ -4,26 +4,66 @@ Ce document enregistre les décisions architecturales et techniques durables de
 workflow-rs. Les écarts de comportement legacy sont détaillés dans
 `parity/DRIFT.md`.
 
-> **Politique de conservation** : les décisions actives D-041 → D-085 restent
+> **Politique de conservation** : les décisions actives D-041 → D-086 restent
 > en texte intégral. L'historique de bootstrap, les audits d'octobre 2026, les
 > décisions fondatrices D-028 → D-040 et les brouillons D-058 sont conservés
 > dans
 > [Archives des décisions historiques (octobre 2026)](file:///home/kidpixel/workflow-rs/memory-bank/archives/decisionLog-archive-2026-10.md).
-> Les décisions legacy antérieures à la migration Rust restent dans
-> `/home/kidpixel/workflow_mediapipe/memory-bank/archives/`. Fenêtre de détail :
-> 90 jours (`.agents/rules/memorybankprotocol.md` §3).
+> Les décisions legacy antérieures à la migration Rust restent dans le dépôt
+> Python archivé dans `/home/kidpixel/workflow_mediapipe.zip` (D-086). Fenêtre
+> de détail : 90 jours (`.agents/rules/memorybankprotocol.md` §3).
 
 ## Index
 
 | Bloc | Décisions | Emplacement |
 | --- | --- | --- |
-| Journal actif récent | D-085 → D-060 | ci-dessous |
+| Journal actif récent | D-086 → D-060 | ci-dessous |
 | Journal actif consolidé | D-058 → D-041 | ci-dessous |
 | Numéro réservé | D-059 (option C A1, non ouverte) | voir D-058 |
 | Fondations, QA et bypass | D-040 → D-028 | [archive](file:///home/kidpixel/workflow-rs/memory-bank/archives/decisionLog-archive-2026-10.md) |
 | Écarts legacy | D-027 → D-001 | tableau ci-dessous ; détail `parity/DRIFT.md` |
 | Bootstrap, migration et audits | 2026-10-22 → 2026-10-24 | archive |
 | Brouillons D-058 | calibration v2, proposition | archive |
+
+## 2026-12-21 — D-086 : décommissionnement du legacy Python et archivage
+
+- **Contexte** : `workflow-rs` est seul en production depuis plusieurs semaines
+  et s'est montré fiable. Le dépôt legacy `/home/kidpixel/workflow_mediapipe`
+  a été archivé dans `/home/kidpixel/workflow_mediapipe.zip` (1,8 Go, 29 142
+  entrées, intégrité zip vérifiée). La synchro automatique du lanceur
+  (`sync-backends.sh --apply`), la section `[legacy]`, le crate `workflow-sync`
+  et le rollback `:5003` devenaient obsolètes.
+- **Décision** :
+  1. Supprimer du disque `/home/kidpixel/workflow_mediapipe` et le raccourci
+     `~/Bureau/Legacy_Workflow.desktop` ; l'archive zip reste la seule trace.
+  2. Retirer `workflow-cli sync`, le crate `workflow-sync`, le workspace, la
+     dépendance CLI, `scripts/sync-backends.sh`, `LegacyConfig`,
+     `ResolvedLegacyPaths`, la résolution de chemins legacy et la garde
+     d'isolation associée.
+  3. Retirer la synchronisation au démarrage de `scripts/start-rust.sh` et
+     toutes les sondes/rollbacks Python de `scripts/switch-rust.sh`.
+  4. Retirer les garde-fous devenus sans objet : refus du port 5003 et du nom
+     de verrou `workflow-hw.lock`.
+  5. Basculer `steps.step3.onnxruntime` vers
+     `/home/kidpixel/workflow-rs/vendor/libonnxruntime.so.1.23.2` (copie déjà
+     présente, SHA-256 `718c3f…` identique à l'ancien chemin `coral_env`).
+  6. Conserver `workflow-cli history import` (import SQLite générique en
+     lecture seule, utile pour une restauration depuis l'archive).
+  7. Geler l'outillage de parité/validation legacy (`parity/`, `tools/parity/`,
+     `scripts/import-models.py` avec `WORKFLOW_LEGACY_ROOT`,
+     `scripts/validate-step1.py`, `config/env.map.toml`) sans supprimer les
+     preuves documentaires.
+- **Validation** : `cargo fmt --check`, `cargo clippy --workspace --all-targets
+  -- -D warnings`, `cargo build --release -p workflow-server -p workflow-cli`,
+  `cargo test --workspace` = 715 tests listés (713 exécutés + 2 ignorés, 0
+  échec), `workflow-cli config check`, `scripts/switch-rust.sh check` (historique
+  1279 URL) et chargement de `vendor/libonnxruntime.so.1.23.2` vérifié. Aucun
+  chemin `workflow_mediapipe` ne subsiste dans le code, la configuration ou les
+  scripts actifs ; seuls l'outillage gelé (`scripts/import-models.py`,
+  `scripts/validate-step1.py`, `parity/`, `tools/parity/`) et les documents
+  historiques le mentionnent, avec renvoi vers l'archive.
+- **Rollback** : extraire `/home/kidpixel/workflow_mediapipe.zip` et rejouer
+  l'ancien binaire ; aucune synchronisation automatique n'est réintroduite.
 
 ## 2026-11-28 — D-085 : refonte visuelle frontend Vuexy v10.11.1 (dark-first)
 

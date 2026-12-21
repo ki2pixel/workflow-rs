@@ -2,18 +2,23 @@
 """Copie les modèles de production dans workflow-rs et écrit leur manifeste.
 
 Les binaires restent locaux (ignorés par git) ; seul `manifest.toml` est
-versionné. Le workspace ne dépend donc plus des chemins de l'ancienne
+versionné. Le workspace ne dépend donc pas des chemins de l'ancienne
 application à l'exécution, tout en gardant une trace vérifiable des sources.
+
+Outil gelé (D-086) : le dépôt legacy est archivé dans
+`/home/kidpixel/workflow_mediapipe.zip`. Pour relancer ce script, extraire
+l'archive et pointer `WORKFLOW_LEGACY_ROOT` vers le dossier extrait.
 """
 from __future__ import annotations
 
 import argparse
 import hashlib
 import json
+import os
 import shutil
 from pathlib import Path
 
-OLD_ROOT = Path("/home/kidpixel/workflow_mediapipe")
+OLD_ROOT = Path(os.environ.get("WORKFLOW_LEGACY_ROOT", "/home/kidpixel/workflow_mediapipe"))
 NEW_ROOT = Path(__file__).resolve().parents[1]
 DEST_ROOT = NEW_ROOT / "assets" / "models"
 

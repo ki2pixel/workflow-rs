@@ -46,7 +46,7 @@ vérification des invariants, implémentation, tests, parité]
 - Respecter `.agents/rules/pipeline-standards.md`.
 - Respecter `.agents/rules/test-strategy.md`.
 - Ne pas casser l'architecture existante.
-- Ne pas modifier `/home/kidpixel/workflow_mediapipe`.
+- Ne pas modifier l'archive legacy `/home/kidpixel/workflow_mediapipe.zip` (D-086).
 - Ne pas écrire dans `/mnt/cache` depuis un test.
 - Utiliser uniquement les skills activés.
 - Préserver les contrats JSON/CSV/HTTP.

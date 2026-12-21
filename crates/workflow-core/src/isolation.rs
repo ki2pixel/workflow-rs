@@ -1,7 +1,6 @@
 //! Isolation des chemins Rust.
 //!
-//! Tous les répertoires de travail doivent rester sous `paths.base` et le
-//! dépôt Python legacy ne doit jamais servir de racine de projets Rust. La
+//! Tous les répertoires de travail doivent rester sous `paths.base`. La
 //! fonction est partagée par le serveur et la CLI afin que `config check` et
 //! un lancement direct appliquent exactement les mêmes règles.
 
@@ -56,22 +55,6 @@ pub fn validate_isolation(config: &Config) -> Result<(), ConfigError> {
             )));
         }
     }
-
-    let projects =
-        std::fs::canonicalize(&resolved.projects).map_err(|source| ConfigError::Read {
-            path: resolved.projects.clone(),
-            source,
-        })?;
-    let legacy_root = config.legacy.resolve(&config.steps.filter.keyword).root;
-    if !legacy_root.as_os_str().is_empty() {
-        let legacy = std::fs::canonicalize(&legacy_root).unwrap_or(legacy_root);
-        if projects.starts_with(&legacy) {
-            return Err(ConfigError::Invalid(format!(
-                "isolation refusée: paths.projects pointe vers le dépôt Python legacy: {}",
-                projects.display()
-            )));
-        }
-    }
     Ok(())
 }
 
@@ -97,7 +80,6 @@ mod tests {
         config.paths.projects = Some(config.paths.base.join("projets_extraits"));
         config.paths.logs = Some(config.paths.base.join("logs"));
         config.hardware.lock_path = root.join("hardware.lock");
-        config.legacy.root = root.join("legacy");
         config
     }
 
@@ -120,19 +102,6 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut config = isolated_config(dir.path());
         config.paths.projects = Some(dir.path().join("projects"));
-        assert!(validate_isolation(&config).is_err());
-    }
-
-    #[test]
-    fn given_projects_under_legacy_root_when_validated_then_rejected() {
-        let dir = tempfile::tempdir().unwrap();
-        let legacy = dir.path().join("legacy");
-        std::fs::create_dir_all(&legacy).unwrap();
-        let mut config = isolated_config(dir.path());
-        config.paths.base = legacy.clone();
-        config.paths.history_db = Some(legacy.join("history.sqlite3"));
-        config.paths.projects = Some(legacy.join("projets_extraits"));
-        config.paths.logs = Some(legacy.join("logs"));
         assert!(validate_isolation(&config).is_err());
     }
 

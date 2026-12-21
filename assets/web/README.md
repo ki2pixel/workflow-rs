@@ -14,7 +14,7 @@ Interface web de `workflow-rs` basée sur **Vuexy v10.11.1** (Bootstrap 5.3.5, m
 
 ## Écarts assumés avec le legacy (`D-085`)
 
-- **Refonte visuelle Vuexy (D-085)** : `assets/web` diverge désormais visuellement du frontend Python `/home/kidpixel/workflow_mediapipe` (qui reste intact comme chemin de rollback `:5003`). Les contrats HTTP/JSON, les IDs DOM de suivi (`#step-STEPn`, `#logs-column-global`, etc.) et la CSP stricte sans `eval` ni CDN externe sont préservés.
+- **Refonte visuelle Vuexy (D-085)** : `assets/web` diverge désormais visuellement du frontend Python legacy (archivé dans `/home/kidpixel/workflow_mediapipe.zip`, D-086). Les contrats HTTP/JSON, les IDs DOM de suivi (`#step-STEPn`, `#logs-column-global`, etc.) et la CSP stricte sans `eval` ni CDN externe sont préservés.
 - **Thème par défaut** : `Vuexy Dark` (`data-bs-theme="dark"`, clé `dark-pro`) par défaut, avec bascule rapide vers `Vuexy Light` (`light-mode`).
 - **Télémétrie étendue** : exposition de la jauge Disque et du nom du GPU depuis `/api/system_monitor`, ainsi que du widget `Ingestion Webhook` via `/api/csv_monitor_status`.
 - `PollingManager` accepte `pauseWhenHidden` : `systemMonitor`, `localDownloadsStatus` et `csvMonitorStatus` sont suspendus quand `document.hidden` passe à vrai, puis rafraîchis au focus (`D-028`).

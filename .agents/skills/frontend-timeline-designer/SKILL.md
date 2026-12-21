@@ -7,7 +7,7 @@ description: Maintenir le frontend Vuexy de workflow-rs (timeline, AppState, DOM
 
 ## Portée
 
-`assets/web` est l'interface web **Vuexy / Bootstrap 5.3.5** dédiée à `workflow-rs` (D-085 ; le dépôt Python `workflow_mediapipe` reste intact comme rollback `:5003`) :
+`assets/web` est l'interface web **Vuexy / Bootstrap 5.3.5** dédiée à `workflow-rs` (D-085 ; le dépôt Python `workflow_mediapipe` est archivé dans `/home/kidpixel/workflow_mediapipe.zip`, D-086) :
 
 - `assets/web/templates/index_new.html` : dashboard 2 colonnes sans sidebar (`layout-without-menu`), timeline, panneau latéral télémétrie/téléchargements, offcanvas Réglages, modales Bootstrap 5 ;
 - `assets/web/static/vendor/` : `vuexy-core.css`, `tabler-subset.css`, `bootstrap.bundle.min.js` (v5.3.5 sans `eval`, 100 % hors-ligne/CSP) ;
@@ -29,11 +29,11 @@ Le contexte injecte aussi les cartes d'étapes et le jeton worker.
 ## Principe directeur
 
 **Interface Vuexy propre tout en préservant les contrats.** Depuis la refonte
-Vuexy v10.11.1 (`D-085`), `assets/web` diverge visuellement du frontend Python
-legacy (`/home/kidpixel/workflow_mediapipe`, conservé intact pour le rollback
-`:5003`). Toute évolution UI est effectuée dans `assets/web` et documentée dans
-`memory-bank/systemPatterns.md`, sans modifier le dépôt Python ni casser les
-contrats HTTP/JSON, les IDs DOM ou la CSP stricte sans `eval`.
+Vuexy v10.11.1 (`D-085`), `assets/web` diverge visuellement de l'ancien
+frontend Python legacy (archivé dans `/home/kidpixel/workflow_mediapipe.zip`,
+D-086). Toute évolution UI est effectuée dans `assets/web` et documentée dans
+`memory-bank/systemPatterns.md`, sans casser les contrats HTTP/JSON, les IDs
+DOM ou la CSP stricte sans `eval`.
 
 Si une adaptation est indispensable (chemin d'API, préférence par défaut,
 composant Vuexy), la documenter et la tester côté Rust/navigateur sans
@@ -77,8 +77,8 @@ introduire de dépendance npm ni de logique métier dans le frontend.
 
 1. Effectuer les changements directement dans `assets/web` (thème Vuexy
    v10.11.1 / Bootstrap 5.3.5, `D-085`) et documenter tout écart dans
-   `memory-bank/systemPatterns.md` ; ne jamais écrire dans le dépôt Python
-   `/home/kidpixel/workflow_mediapipe`.
+   `memory-bank/systemPatterns.md` ; l'archive legacy
+   `/home/kidpixel/workflow_mediapipe.zip` reste en lecture seule (D-086).
 2. Conserver `focusedElementBeforePopup` hors d'`AppState` (`D-084`) et la
    sémantique ARIA de `#logs-column-global` (`D-079`).
 3. Relancer les tests de rendu du crate `workflow-server`.

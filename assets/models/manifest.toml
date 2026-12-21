@@ -1,5 +1,7 @@
 # Manifeste des modèles copiés dans workflow-rs.
 # Les binaires sont ignorés par git ; ce fichier et les SHA-256 sont versionnés.
+# source_root est la provenance historique (dépôt legacy archivé dans
+# /home/kidpixel/workflow_mediapipe.zip, D-086).
 
 version = 1
 source_root = "/home/kidpixel/workflow_mediapipe"

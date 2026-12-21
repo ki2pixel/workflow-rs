@@ -78,16 +78,17 @@ sqlite3 "$DB" "SELECT COUNT(*) FROM download_failures;"
 sqlite3 "$DB" "SELECT kind, COUNT(*) FROM download_failures GROUP BY kind;"
 ```
 
-## 9. Comparaison avec le legacy
+## 9. Comparaison avec l'archive legacy (historique, D-086)
 
 ```sh
-sqlite3 /home/kidpixel/workflow_mediapipe/download_history.sqlite3 \
+# Uniquement sur une extraction manuelle de /home/kidpixel/workflow_mediapipe.zip
+sqlite3 "$LEGACY_EXTRACTE/download_history.sqlite3" \
   "SELECT COUNT(*) FROM download_history;"
 ```
 
-- La base Python est en lecture seule.
-- Utiliser `workflow-cli history import` pour fusionner, pas une copie manuelle.
-- Ne pas importer `download_failures` : les échecs Python ne sont pas fusionnés.
+- L'archive legacy et son extraction sont en lecture seule.
+- Utiliser `workflow-cli history import` pour importer, pas une copie manuelle.
+- Ne pas importer `download_failures` : les échecs legacy ne sont pas importés.
 
 ## 10. Signaux d'alerte
 

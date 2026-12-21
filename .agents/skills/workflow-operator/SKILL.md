@@ -30,17 +30,16 @@ Cette skill décrit l'exploitation du pipeline Rust. Elle s'appuie sur
 
 ## 2. Règles d'or
 
-1. **Un seul backend avec le webhook.** Si `webhook.enabled = true`, Python
-   `:5003` doit être arrêté avant de démarrer Rust, et inversement.
-2. **Ne jamais lancer STEP2/3/4 matérielles des deux stacks en même temps.**
-3. **Le verrou matériel Rust est `/tmp/workflow-rs-hw.lock`**, distinct du
-   verrou Python `/tmp/workflow-hw.lock`. La sync utilise
-   `/tmp/workflow-sync.lock`.
+1. **Rust est le seul backend.** Le legacy Python est archivé dans
+   `/home/kidpixel/workflow_mediapipe.zip` (D-086) : pas de `:5003`, pas de
+   synchronisation inter-backends.
+2. **Ne jamais lancer deux étapes matérielles en parallèle** (le verrou
+   `/tmp/workflow-rs-hw.lock` les sérialise).
+3. **Le verrou matériel Rust est `/tmp/workflow-rs-hw.lock`.**
 4. **`runtime/` est la production locale** : pas de test destructif, pas de
    `retention apply` sans plan.
-5. **`/mnt/cache` est une sortie finalisée partagée** : ne pas y écrire depuis
-   un test.
-6. **Le dépôt Python est en lecture seule** : ne pas le modifier.
+5. **`/mnt/cache` est une sortie finalisée** : ne pas y écrire depuis un test.
+6. **L'archive legacy est en lecture seule** : ne pas la modifier.
 7. **Toujours passer `--config`** quand on exécute depuis un autre répertoire.
 
 ## 3. Commandes d'exploitation
@@ -85,7 +84,7 @@ cargo run --release -p workflow-cli -- --config config/config.toml post run \
   --folder <dossier_projet>
 ```
 
-### Serveur et bascule
+### Serveur
 
 ```sh
 set -a; source config/launcher.env; set +a
@@ -93,14 +92,11 @@ set -a; source config/launcher.env; set +a
 ./scripts/switch-rust.sh start
 ./scripts/switch-rust.sh status
 ./scripts/switch-rust.sh stop
-
-./scripts/sync-backends.sh            # dry-run
-./scripts/sync-backends.sh --apply    # fusion réelle
 ```
 
-Le lanceur `scripts/start-rust.sh` est interactif : il crée les secrets, lance
-la sync, démarre le serveur et ouvre Firefox. Pour un usage agent, préférer
-`switch-rust.sh`.
+Le lanceur `scripts/start-rust.sh` est interactif : il crée les secrets,
+démarre le serveur et ouvre Firefox, sans aucune synchronisation externe. Pour
+un usage agent, préférer `switch-rust.sh`.
 
 ## 4. État et diagnostic
 
@@ -117,9 +113,9 @@ la sync, démarre le serveur et ouvre Firefox. Pour un usage agent, préférer
 
 ## 5. Sécurité et production
 
-- Le serveur refuse le port 5003, une base hors `paths.base`, tout verrou nommé
-  `workflow-hw.lock` et les jetons par défaut. Un hôte non-loopback exige
-  `server.allow_remote = true`.
+- Le serveur exige une base sous `paths.base` et refuse les jetons par défaut.
+  Un hôte non-loopback exige `server.allow_remote = true`. Les garde-fous
+  legacy (port 5003, `workflow-hw.lock`) ont été retirés (D-086).
 - Le moniteur webhook refuse une base vide et exige
   `steps.step1.source_dir == paths.downloads`.
 - `step1 run` supprime les archives après succès par défaut.

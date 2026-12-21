@@ -83,8 +83,8 @@ supplémentaire, sans contrat métier nouveau.
   `~/.config/workflow-rs/launcher.env`).
 - Le cache CUDA `~/.cache/workflow-rs/cuda-compute`, qui n'est pas un artefact
   du client desktop.
-- Les lanceurs pré-Tauri `~/Bureau/Legacy_Workflow.desktop` et
-  `~/Bureau/Rust_Workflow.desktop`.
+- Les lanceurs pré-Tauri `~/Bureau/Rust_Workflow.desktop` (et, à l'époque,
+  `~/Bureau/Legacy_Workflow.desktop`, supprimé par D-086).
 
 ## Validation du rollback
 

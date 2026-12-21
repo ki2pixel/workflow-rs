@@ -1,9 +1,8 @@
 #!/usr/bin/env bash
-# Démarrage contrôlé du serveur Rust, sans toucher au serveur Python legacy.
+# Démarrage contrôlé du serveur Rust sur le port 5004.
 #
-# Le basculement du trafic (reverse proxy, DNS ou port public) reste une
-# décision externe : ce script lance et vérifie Rust sur le port 5004 pendant
-# que Python reste disponible sur 5003 pour le rollback.
+# Le legacy Python est archivé (D-086) : ce script ne sonde ni ne pilote
+# aucun autre backend.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -12,7 +11,6 @@ BIN="${WORKFLOW_RUST_BIN:-$ROOT/target/release/workflow-server}"
 PID_FILE="${WORKFLOW_RUST_PID_FILE:-$ROOT/runtime/workflow-server.pid}"
 LOG_FILE="${WORKFLOW_RUST_LOG:-$ROOT/runtime/logs/workflow-server.log}"
 RUST_URL="${WORKFLOW_RUST_URL:-http://127.0.0.1:5004}"
-LEGACY_URL="${WORKFLOW_LEGACY_URL:-http://127.0.0.1:5003}"
 TOKEN="${WORKFLOW_SERVER_WORKER_TOKEN:-}"
 
 usage() {
@@ -24,10 +22,9 @@ Environment:
   WORKFLOW_SERVER_SECRET_KEY     secret du serveur Rust
   WORKFLOW_RUST_CONFIG           défaut: $CONFIG
   WORKFLOW_RUST_URL              défaut: $RUST_URL
-  WORKFLOW_LEGACY_URL            défaut: $LEGACY_URL
 
 Le serveur Rust utilise son propre runtime, sa propre base, le port 5004 et
-/tmp/workflow-rs-hw.lock. Aucun chemin Python n'est modifié.
+/tmp/workflow-rs-hw.lock.
 EOF
 }
 
@@ -40,27 +37,6 @@ require_token() {
 
 ping_rust() {
     curl -fs --max-time 2 -H "X-Worker-Token: $TOKEN" "$RUST_URL/api/ping" >/dev/null 2>&1
-}
-
-ping_legacy() {
-    # Toute réponse HTTP prouve que le serveur écoute, même une erreur 500.
-    curl -s -o /dev/null --max-time 2 "$LEGACY_URL/"
-}
-
-webhook_enabled() {
-    sed -n '/^\[webhook\]/,/^\[/ s/^enabled = \(.*\)/\1/p' "$CONFIG" 2>/dev/null \
-        | head -n 1 | tr -d '[:space:]'
-}
-
-require_legacy_stopped() {
-    if [[ "$(webhook_enabled)" != "true" ]]; then
-        return 0
-    fi
-    if ping_legacy; then
-        echo "ERREUR: Python legacy répond sur $LEGACY_URL alors que le moniteur Rust est activé." >&2
-        echo "Arrêter Python, lancer scripts/sync-backends.sh --apply, puis démarrer Rust." >&2
-        exit 1
-    fi
 }
 
 is_running() {
@@ -82,7 +58,6 @@ collect_descendants() {
 case "${1:-}" in
     check)
         require_token
-        require_legacy_stopped
         if [[ ! -x "$BIN" ]]; then
             echo "binaire absent: $BIN (cargo build --release -p workflow-server)" >&2
             exit 1
@@ -134,11 +109,6 @@ case "${1:-}" in
         else
             echo "Rust n'est pas démarré (normal avant start)"
         fi
-        if ping_legacy; then
-            echo "Python legacy répond sur $LEGACY_URL (rollback disponible)"
-        else
-            echo "Python legacy ne répond pas sur $LEGACY_URL (rollback indisponible)" >&2
-        fi
         ;;
     running)
         is_running
@@ -149,7 +119,6 @@ case "${1:-}" in
             echo "workflow-server déjà démarré (PID $(cat "$PID_FILE"))"
             exit 0
         fi
-        require_legacy_stopped
         env WORKFLOW_SERVER_WORKER_TOKEN="$TOKEN" \
             WORKFLOW_SERVER_SECRET_KEY="${WORKFLOW_SERVER_SECRET_KEY:-}" \
             "$BIN" --config "$CONFIG" --check >/dev/null
@@ -161,11 +130,6 @@ case "${1:-}" in
         for _ in $(seq 1 30); do
             if ping_rust; then
                 echo "workflow-server démarré sur $RUST_URL (PID $(cat "$PID_FILE"))"
-                if ping_legacy; then
-                    echo "Python legacy reste actif sur $LEGACY_URL"
-                else
-                    echo "Python legacy ne répond pas sur $LEGACY_URL (rollback à vérifier)"
-                fi
                 exit 0
             fi
             sleep 0.5
@@ -212,11 +176,6 @@ case "${1:-}" in
             echo "Rust: $RUST_URL OK"
         else
             echo "Rust: $RUST_URL indisponible"
-        fi
-        if ping_legacy; then
-            echo "Legacy: $LEGACY_URL OK (rollback)"
-        else
-            echo "Legacy: $LEGACY_URL indisponible"
         fi
         ;;
     *)

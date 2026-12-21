@@ -7,9 +7,10 @@ automatise l'ingestion, l'extraction, l'analyse vidéo/audio, la réduction JSON
 le pré-traitement After Effects, la finalisation et la génération de projets
 EffectCraft.
 
-Le dépôt Python reste la référence de parité et le chemin de rollback. La
-migration n'a pas pour objectif de modifier le legacy : elle doit produire des
-artefacts compatibles et permettre une bascule contrôlée.
+Rust est le seul backend de production. Le dépôt Python legacy est archivé dans
+`/home/kidpixel/workflow_mediapipe.zip` puis supprimé du disque (D-086) : les
+artefacts Rust restent compatibles avec ses sorties historiques documentées
+dans `parity/DRIFT.md`, sans synchronisation inter-backends.
 
 ## Périmètre
 
@@ -20,8 +21,8 @@ artefacts compatibles et permettre une bascule contrôlée.
   arrêt, logs, SQLite et verrou isolés.
 - **Ingestion** : moniteur webhook, normalisation d'URL, historique SQLite,
   cooldown, téléchargement R2/Dropbox reprenable.
-- **Synchronisation** : fusion explicite de l'historique, de la liste STEP1 et
-  des archives STEP7 avant une bascule Python ↔ Rust.
+- **Historique** : `workflow-cli history import` (lecture seule) pour restaurer
+  une base compatible ; la synchronisation Python ↔ Rust a été retirée (D-086).
 - **Pont AE** : `workflow-bridge` pour les cuts CSV et l'analyse de manifeste.
 - **Frontend** : copie de `assets/web`, servie par Minijinja.
 - **EffectCraft** : STEP8 headless avec `effectcraft-cli`.
@@ -31,8 +32,8 @@ artefacts compatibles et permettre une bascule contrôlée.
 - Réécrire le panneau CEP ou les scripts JSX After Effects (D-022).
 - Porter les routes Python-only (cache, stats, diagnostics, `/api/audio/*`)
   sans décision explicite (D-015).
-- Modifier `/home/kidpixel/workflow_mediapipe`.
-- Partager les racines de production Python et Rust (D-019, D-023).
+- Modifier l'archive legacy `/home/kidpixel/workflow_mediapipe.zip` (D-086).
+- Partager les racines avec une autre installation (D-019).
 - Reproduire les quirks D-001, D-002, D-004, D-016 sans les documenter.
 
 ## Architecture
@@ -42,10 +43,9 @@ artefacts compatibles et permettre une bascule contrôlée.
 | `workflow-core` | Config TOML typée, chemins résolus et dérivés, isolation, missions, verrou matériel. |
 | `workflow-schema` | Schémas JSON, arrondis Python. |
 | `workflow-steps` | STEP1–STEP8, `template`, post A5/A6/A7, QA read-only, vision, rétention. |
-| `workflow-cli` | Entrée opérationnelle des étapes, post, QA, ingestion, sync, rétention, config. |
+| `workflow-cli` | Entrée opérationnelle des étapes, post, QA, ingestion, rétention, config. |
 | `workflow-server` | Orchestrateur axum `:5004`. |
 | `workflow-ingest` | Webhook, URL, SQLite, téléchargements, cache des missions email. |
-| `workflow-sync` | Fusion Python ↔ Rust. |
 | `workflow-bridge` | Pont JSON After Effects. |
 | `workflow-tpu` | FFI TFLite/Edge TPU et spike. |
 
@@ -86,27 +86,26 @@ et écrit `qa.json` (D-036 → D-049, D-067).
   A5/A6/A7 de STEP8), logs.
 - Overlay de logs avec focus trap et auto-ouverture configurable.
 - Polling via `PollingManager`.
-- Frontend copié du legacy ; écarts assumés : auto-ouverture des logs
-  désactivée par défaut et phase post STEP8 en orange avec statut
+- Frontend `assets/web` (Vuexy depuis D-085) ; écarts assumés : auto-ouverture
+  des logs désactivée par défaut et phase post STEP8 en orange avec statut
   « Post-traitement » (D-050).
 - Pas de client desktop natif (Tauri/GTK/WebKit) : décision D-028 ;
-  l'interface reste la page web legacy servie par le serveur.
+  l'interface est `assets/web` servie par le serveur.
 
 ## Modèle de production
 
-- Rust est configuré sur `:5004` ; Python legacy sur `:5003` pour le rollback.
-- Un seul backend avec le webhook actif.
+- Rust est le seul backend, sur `:5004` ; le legacy Python est archivé dans
+  `/home/kidpixel/workflow_mediapipe.zip` (D-086).
 - Le moniteur Rust est activé depuis le 2026-10-23
   (`webhook.enabled = true`) ; il ne tourne que si le serveur est démarré.
-- Les données Rust vivent sous `runtime/` ; `/mnt/cache` est la sortie
-  finalisée partagée.
-- Le verrou matériel Rust est `/tmp/workflow-rs-hw.lock` ; la sync utilise
-  `/tmp/workflow-sync.lock`.
-- `scripts/switch-rust.sh` et `scripts/sync-backends.sh` gèrent la bascule.
+- Les données vivent sous `runtime/` ; `/mnt/cache` est la sortie finalisée.
+- Le verrou matériel Rust est `/tmp/workflow-rs-hw.lock`.
+- `scripts/start-rust.sh` et `scripts/switch-rust.sh` gèrent le serveur, sans
+  synchronisation ni sonde d'un second backend.
 
 ## État de validation
 
-- 689 tests unitaires listés (687 exécutés + 2 ignorés), sans matériel.
+- 715 tests unitaires listés (713 exécutés + 2 ignorés), sans matériel.
 - QA read-only étape B : Stage 0 35/35, OCR 12/12 synthétiques, logos
   34/39 sur la galerie d'assets, DINOv2 actif par défaut (opt-out) 39/39 en
   union, 0 nouveau faux positif sur les exports GOOD ; validation réelle par

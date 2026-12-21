@@ -1,5 +1,5 @@
 /**
- * Comprehensive error handling utility for workflow_mediapipe frontend.
+ * Comprehensive error handling utility for workflow-rs frontend.
  * 
  * This module provides centralized error handling with user feedback,
  * exponential backoff for repeated errors, and proper error reporting.

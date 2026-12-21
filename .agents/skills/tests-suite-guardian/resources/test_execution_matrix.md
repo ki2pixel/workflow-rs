@@ -4,7 +4,7 @@
 | --- | --- | --- | --- |
 | Format | `cargo fmt --check` | `rustfmt` | Aucun diff |
 | Lint | `cargo clippy --workspace --all-targets -- -D warnings` | Dépendances compilées | Aucun warning |
-| Suite complète | `cargo test --workspace` | Aucun matériel | 744 tests listés (742 exécutés + 2 ignorés) |
+| Suite complète | `cargo test --workspace` | Aucun matériel | 715 tests listés (713 exécutés + 2 ignorés) |
 | STEP1 | `cargo test -p workflow-steps step1 --lib` | Aucun matériel | Tests module step1 |
 | STEP2 | `cargo test -p workflow-steps step2 --lib` | Aucun GPU | Tests fenêtres/CSV/CPU |
 | STEP3 | `cargo test -p workflow-steps step3 --lib` | Aucun TPU | Tests mel/VAD/AHC/writer |
@@ -15,7 +15,6 @@
 | STEP8 | `cargo test -p workflow-steps step8 --lib` | Aucun EffectCraft | Tests driver/parsing/timeout |
 | Serveur | `cargo test -p workflow-server --lib` | Aucun port réel | Tests 409/stop/auth/routes |
 | Ingestion | `cargo test -p workflow-ingest --lib` | Aucun réseau | Tests URL/SQLite/cooldown |
-| Sync | `cargo test -p workflow-sync --lib` | Aucun serveur | Tests fusion/dry-run |
 | Bridge | `cargo test -p workflow-bridge` | Aucun AE | Tests cuts/manifeste |
 | CLI | `cargo test -p workflow-cli --bins` | Aucun matériel | Tests parsing/config |
 | TPU FFI | `cargo test -p workflow-tpu --lib` | Aucun `/dev/apex_0` | 2 tests de contrat ; matériel via `workflow-tpu-spike` |

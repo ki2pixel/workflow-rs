@@ -15,7 +15,7 @@ set -a; source config/launcher.env; set +a
 - [ ] `config check` passe.
 - [ ] `config show` masque les secrets.
 - [ ] `config/launcher.env` existe et est en `chmod 600`.
-- [ ] `server.port = 5004`, pas 5003.
+- [ ] `server.port = 5004` (legacy `:5003` archivé, D-086).
 - [ ] `hardware.lock_path` est `/tmp/workflow-rs-hw.lock`.
 
 ## 2. Répertoires
@@ -105,15 +105,14 @@ sqlite3 runtime/download_history.sqlite3 "SELECT COUNT(*) FROM download_failures
 ## 9. Serveur et ports
 
 ```sh
-ss -ltnp | grep -E '5003|5004' || true
-pgrep -af 'workflow-server|app_new.py|gunicorn' || true
+ss -ltnp | grep -E ':5004' || true
+pgrep -af 'workflow-server' || true
 curl -fs -H "X-Worker-Token: $WORKFLOW_SERVER_WORKER_TOKEN" \
   http://127.0.0.1:5004/api/ping || true
 ```
 
-- [ ] Un seul backend avec le webhook.
+- [ ] Rust est le seul backend actif (legacy archivé, D-086).
 - [ ] `:5004` répond si Rust est démarré.
-- [ ] `:5003` est arrêté si le moniteur Rust est actif.
 - [ ] Aucun processus STEP1 (normalisation), STEP2/3/4 ou serveur de test ne tourne.
 
 ## 10. Checklist finale

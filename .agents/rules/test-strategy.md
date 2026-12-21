@@ -79,10 +79,9 @@ cargo test --workspace
 cargo test -p workflow-steps step6 --lib
 cargo test -p workflow-server --lib
 cargo test -p workflow-ingest --lib
-cargo test -p workflow-sync --lib
 ```
 
-- La suite compte 744 tests listés (742 exécutés + 2 ignorés).
+- La suite compte 715 tests listés (713 exécutés + 2 ignorés).
 - Pas de CI : exécuter la suite manuellement avant de terminer.
 - La couverture n'est pas instrumentée par défaut. Si `cargo-llvm-cov` est
   disponible, documenter la commande et le résultat ; sinon, l'indiquer.

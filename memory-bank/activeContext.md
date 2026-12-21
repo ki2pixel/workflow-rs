@@ -2,9 +2,16 @@
 
 ## Tâche en cours
 
-**Aucune tâche active** — Reconstruction complète via `uv` (`CPython 3.11.14`) des venvs `/mnt/venv_ext4/transnet_cv5_env` et `/mnt/venv_ext4/env` après upgrade Ubuntu 22.04 → 24.04.5 LTS, alignement des chemins `python3.10` → `python3.11` dans `workflow-rs`, validation CUDA synthétique et réelle (`237 Camille`), `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings` et `cargo test --workspace` (742 passés / 2 ignorés).
+**Aucune tâche active** — Décommissionnement du legacy Python (D-086) : archivage `workflow_mediapipe.zip`, suppression du dossier `/home/kidpixel/workflow_mediapipe`, retrait de `workflow-sync`/`sync`/`[legacy]`, suppression de la synchro au démarrage et bascule de `steps.step3.onnxruntime` sur `vendor/libonnxruntime.so.1.23.2`.
 
 ## Dernière session
+
+- [2026-12-21] - **Décommissionnement officiel du legacy Python (D-086)** :
+  - Archivage constaté de `/home/kidpixel/workflow_mediapipe` dans `/home/kidpixel/workflow_mediapipe.zip` (1,8 Go, 29 142 entrées, `testzip()` OK), puis suppression du dossier et du raccourci `~/Bureau/Legacy_Workflow.desktop`.
+  - Découplage code/config : `config/config.toml` sans `[legacy]`, `steps.step3.onnxruntime` vers `vendor/libonnxruntime.so.1.23.2` (SHA-256 identique) ; retrait de `LegacyConfig`, `ResolvedLegacyPaths`, garde legacy d'isolation, refus port 5003 et `workflow-hw.lock`.
+  - Suppression du crate `workflow-sync`, de la sous-commande `workflow-cli sync`, de `scripts/sync-backends.sh` et de la synchronisation au démarrage de `scripts/start-rust.sh` ; `scripts/switch-rust.sh` ne sonde plus `:5003`. `workflow-cli history import` est conservé (import générique en lecture seule).
+  - Outillage gelé documenté (D-086) : `parity/`, `tools/parity/`, `scripts/import-models.py` (`WORKFLOW_LEGACY_ROOT`), `scripts/validate-step1.py`, `config/env.map.toml`, manifeste des modèles.
+  - Validation : `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` = 715 tests listés (713 exécutés + 2 ignorés, 0 échec), `cargo build --release -p workflow-server -p workflow-cli`, `workflow-cli config check`, `scripts/switch-rust.sh check` et chargement de `vendor/libonnxruntime.so.1.23.2`.
 
 - [2026-12-19 22:31:00] - **Reconstruction `transnet_cv5_env` et `env` en Python 3.11 (`uv`) & validation STEP2 réelle** :
   - Cause : l'upgrade Ubuntu 22.04 → 24.04.5 LTS a basculé `/usr/bin/python3` vers `3.12.3`, cassant les deux venvs créés en `3.10.12`.
@@ -349,13 +356,13 @@
 ## État du système
 
 - Backend de production : Rust `:5004` headless via
-  `scripts/switch-rust.sh` ; Python legacy `:5003` arrêté (rollback
-  disponible).
-- Interface : page web legacy `assets/web` uniquement ; aucun client desktop
-  natif (D-028).
+  `scripts/switch-rust.sh` ; legacy Python archivé dans
+  `/home/kidpixel/workflow_mediapipe.zip` (D-086).
+- Interface : `assets/web` (Vuexy) servie par le serveur ; aucun client desktop
+  natif (D-028, D-085).
 - Webhook Rust activé dans la configuration depuis le 2026-10-23
   (`enabled = true`) ; il ne tourne que si le serveur est démarré.
-- 744 tests unitaires listés (742 exécutés + 2 ignorés) ; pas de CI.
+- 715 tests unitaires listés (713 exécutés + 2 ignorés) ; pas de CI.
 - Audit backend du 2026-10-24 remédié : 33 corrigés, 3 documentés
   (C3 → D-025, C4 → D-015, C8 → D-024).
 - Audit backend du 2026-11-16 : actions P1 (AUD-01, AUD-02, AUD-03) remédiées
@@ -406,12 +413,12 @@
 
 ## Rappels
 
-- Ne pas modifier `/home/kidpixel/workflow_mediapipe`.
+- Ne pas modifier l'archive legacy `/home/kidpixel/workflow_mediapipe.zip` (D-086).
 - Ne pas écrire dans `/mnt/cache` depuis un test.
-- Ne pas lancer les moniteurs Python et Rust simultanément.
-- Ne pas lancer STEP2/3/4 matérielles des deux stacks en même temps.
+- Ne pas lancer deux étapes matérielles en parallèle (verrou `/tmp/workflow-rs-hw.lock`).
 - Ne pas nettoyer les quirks D-001, D-002, D-004, D-016.
 - Ne pas réintroduire de client desktop Tauri/GTK/WebKit/zbus (D-028).
+- Ne pas réintroduire de synchronisation inter-backends ni de second moniteur (D-086).
 - Le serveur headless est lancé par `scripts/switch-rust.sh` ; ne pas
   réinstaller `workflow-server.service` sans nouvelle décision.
 - Lire `.agents/rules/codingstandards.md` avant toute modification de code.

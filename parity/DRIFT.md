@@ -1,8 +1,13 @@
 # Journal de divergence
 
+> **Document historique (D-086).** Le dépôt Python legacy est archivé dans
+> `/home/kidpixel/workflow_mediapipe.zip` puis supprimé. Les références à
+> `../workflow_mediapipe`, `workflow-cli sync` et au rollback `:5003` décrivent
+> l'état daté des validations ; voir `memory-bank/decisionLog.md` (D-086).
+
 Ce journal consigne les comportements de l'application Python qui ne sont pas
 évidents dans le contrat, ou qui ne doivent pas être reproduits tels quels. Il
-est mis à jour à chaque mesure de parité.
+a été mis à jour à chaque mesure de parité.
 
 | ID | Sévérité | Étape | Constat | Décision pour le portage |
 | --- | --- | --- | --- | --- |

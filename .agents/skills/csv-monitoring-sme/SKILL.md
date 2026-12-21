@@ -5,10 +5,9 @@ description: Exploiter l'ingestion Rust (webhook, normalisation d'URL, historiqu
 
 # CSV Monitoring SME — ingestion Rust
 
-> Le legacy Python et le Rust partagent le même webhook, mais **un seul
-> moniteur doit tourner**. Depuis le 2026-10-23, le moniteur Rust est celui qui
-> est activé dans la configuration (`webhook.enabled = true`) ; Python doit
-> rester arrêté tant que le serveur Rust tourne.
+> Rust est le seul backend et l'unique moniteur (legacy Python archivé,
+> D-086). Le moniteur est activé dans la configuration (`webhook.enabled =
+> true`).
 
 ## Composants
 
@@ -17,7 +16,6 @@ description: Exploiter l'ingestion Rust (webhook, normalisation d'URL, historiqu
 - `workflow-server` : moniteur intégré, routes `/api/csv_monitor_status` et
   `/api/csv_downloads_status`.
 - `workflow-cli` : `history`, `webhook`, `download`.
-- `workflow-sync` : fusion de l'historique Python ↔ Rust.
 
 ## Schéma SQLite
 
@@ -40,7 +38,7 @@ CREATE TABLE download_failures (
 
 - `download_history` conserve le plus petit timestamp vu.
 - `download_failures` porte le cooldown exponentiel.
-- Les échecs ne sont pas fusionnés par la sync.
+- Les échecs ne sont jamais importés depuis une base historique externe.
 
 ## Préparation
 
@@ -50,14 +48,14 @@ CREATE TABLE download_failures (
    `webhook.require_history`.
 3. Vérifier `paths.downloads` et `steps.step1.source_dir`.
 4. Vérifier la base `paths.history_db`.
-5. Vérifier qu'un seul backend écoute (`:5003` ou `:5004`).
+5. Vérifier que le serveur Rust écoute sur `:5004` (`:5003` n'existe plus).
 
 ## Commandes
 
 ```sh
-# Importer l'historique Python (lecture seule)
+# Importer une base historique compatible (lecture seule ; ex. archive legacy extraite)
 workflow-cli --config config/config.toml history import \
-  --from /home/kidpixel/workflow_mediapipe/download_history.sqlite3
+  --from /chemin/vers/download_history.sqlite3
 
 # Vérifier la normalisation
 workflow-cli --config config/config.toml history audit
@@ -90,7 +88,6 @@ Routes serveur :
 - [ ] `download.validate_zip = true`.
 - [ ] `download.min_zip_bytes = 1000000`.
 - [ ] Les échecs sont visibles dans `download_failures`.
-- [ ] La sync a été faite avant la bascule.
 
 ## Incidents
 
@@ -103,23 +100,22 @@ Routes serveur :
 | Échec R2 puis Dropbox | Le statut final ne doit être publié qu'après le repli |
 | `error` persiste après succès | Vérifier la remise à null |
 | Base corrompue | `PRAGMA integrity_check`, restaurer un backup |
-| Deux moniteurs actifs | Arrêter Python ou Rust immédiatement |
 | Téléchargement incomplet | Vérifier `Range`, `.part`, la taille et le ZIP |
 
 ## Sécurité
 
 - Ne jamais lancer `webhook` avec `dry_run = false` sur un environnement de
   test sans base isolée.
-- Ne pas importer les échecs Python : ils sont transitoires et liés à des URL
-  expirées.
-- Ne pas modifier la base Python.
-- Ne pas partager `runtime/downloads` avec Python sans décision explicite
-  (D-019).
+- Ne pas importer les échecs d'une base legacy : ils sont transitoires et liés
+  à des URL expirées.
+- L'archive legacy `/home/kidpixel/workflow_mediapipe.zip` et son extraction
+  éventuelle sont en lecture seule (D-086).
+- Ne pas partager `runtime/downloads` avec une autre installation (D-019).
 
 ## Références
 
 - `docs/lots/LOT-8-INGESTION.md`
-- `docs/exploitation/SYNC-BACKENDS.md`
+- `docs/exploitation/SYNC-BACKENDS.md` (historique, D-086)
 - `parity/DRIFT.md` (D-018, D-019, D-020, D-021, D-023)
 - `crates/workflow-ingest/src/`
 - `resources/sqlite_triage_commands.md`

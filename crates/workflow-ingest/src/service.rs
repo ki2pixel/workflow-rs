@@ -47,7 +47,7 @@ pub fn validate_monitor_startup(config: &Config, history_count: u64) -> Result<(
     }
     if config.webhook.require_history && history_count == 0 {
         return Err(IngestError::Message(
-            "webhook activé mais download_history est vide: importez d'abord la base Python avec `workflow-cli history import --from <base>` (ou désactivez webhook.require_history)".into(),
+            "webhook activé mais download_history est vide: importez d'abord une base historique avec `workflow-cli history import --from <base>` (ou désactivez webhook.require_history)".into(),
         ));
     }
     let resolved = config.paths.resolve();

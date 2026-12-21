@@ -1,5 +1,5 @@
 /**
- * Centralized polling management utility for workflow_mediapipe frontend.
+ * Centralized polling management utility for workflow-rs frontend.
  * 
  * This module provides safe interval management with automatic cleanup
  * to prevent memory leaks and ensure proper resource management.

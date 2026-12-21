@@ -20,9 +20,6 @@ pub struct Config {
     pub steps: StepsConfig,
     pub retention: RetentionConfig,
     pub hardware: HardwareConfig,
-    /// Racines Python legacy, utilisées uniquement par `workflow-cli sync`.
-    /// Le serveur Rust ne les lit jamais.
-    pub legacy: LegacyConfig,
 }
 
 impl Config {
@@ -366,18 +363,6 @@ impl Config {
                     .into(),
             ));
         }
-        if self
-            .hardware
-            .lock_path
-            .file_name()
-            .and_then(|name| name.to_str())
-            .is_some_and(|name| name == "workflow-hw.lock")
-        {
-            return Err(ConfigError::Invalid(
-                "hardware.lock_path ne peut pas utiliser workflow-hw.lock (verrou Python legacy)"
-                    .into(),
-            ));
-        }
         let post = &self.steps.step8.post;
         for (index, prefix) in post.template_prefixes.iter().enumerate() {
             if prefix.trim().is_empty() {
@@ -466,11 +451,6 @@ impl Config {
     /// Validation complète du serveur, secrets compris.
     pub fn validate_server(&self) -> Result<(), ConfigError> {
         self.validate_common()?;
-        if self.server.port == 5003 {
-            return Err(ConfigError::Invalid(
-                "server.port 5003 est réservé au serveur Python legacy".into(),
-            ));
-        }
         if self.server.workflow_cli.as_os_str().is_empty() {
             return Err(ConfigError::Invalid(
                 "server.workflow_cli ne peut pas être vide".into(),
@@ -662,44 +642,6 @@ impl Default for PathsConfig {
             history_group: "wfgroup".into(),
             finalized: PathBuf::from("/mnt/cache"),
             finalized_fallback: None,
-        }
-    }
-}
-
-/// Chemins de l'installation Python legacy.
-///
-/// Ces valeurs ne sont utilisées que par la commande de synchronisation
-/// explicite `workflow-cli sync`, qui refuse de tourner si un serveur écoute.
-/// Le serveur Rust et ses étapes ne les lisent pas.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct LegacyConfig {
-    /// Racine du dépôt Python (`workflow_mediapipe`).
-    pub root: PathBuf,
-    /// Dossier de téléchargement Python (`~/Téléchargements`).
-    pub downloads: PathBuf,
-    /// Base d'historique Python. Défaut : `<root>/download_history.sqlite3`.
-    pub history_db: Option<PathBuf>,
-    /// Journaux Python. Défaut : `<root>/logs`.
-    pub logs: Option<PathBuf>,
-    /// Archives d'analyses STEP7 Python. Défaut : `<root>/archives`.
-    pub archives: Option<PathBuf>,
-    /// Projets extraits Python. Défaut : `<root>/projets_extraits`.
-    pub projects: Option<PathBuf>,
-    /// Mot-clé STEP1. Vide : reprend `steps.filter.keyword`.
-    pub keyword: String,
-}
-
-impl Default for LegacyConfig {
-    fn default() -> Self {
-        Self {
-            root: PathBuf::new(),
-            downloads: PathBuf::new(),
-            history_db: None,
-            logs: None,
-            archives: None,
-            projects: None,
-            keyword: String::new(),
         }
     }
 }
@@ -1397,7 +1339,6 @@ pub struct HardwareConfig {
 impl Default for HardwareConfig {
     fn default() -> Self {
         Self {
-            // Toujours distinct du verrou Python legacy `/tmp/workflow-hw.lock` (D-012).
             lock_path: PathBuf::from("/tmp/workflow-rs-hw.lock"),
         }
     }
@@ -1667,18 +1608,6 @@ mod tests {
     }
 
     #[test]
-    fn legacy_port_is_rejected_for_the_rust_server() {
-        let mut config = Config::default();
-        config.server.secret_key = "secret".into();
-        config.server.worker_token = "token".into();
-        config.steps.step1.source_dir = PathBuf::from("/tmp/downloads");
-        config.server.port = 5003;
-        assert!(config.validate_server().is_err());
-        config.server.port = 5004;
-        assert!(config.validate_server().is_ok());
-    }
-
-    #[test]
     fn step3_thresholds_are_validated() {
         let mut config = Config::default();
         config.steps.step3.vad_threshold = 1.5;
@@ -1727,13 +1656,6 @@ mod tests {
             config.hardware.lock_path,
             PathBuf::from("/tmp/workflow-rs-hw.lock")
         );
-    }
-
-    #[test]
-    fn python_hardware_lock_is_rejected_everywhere() {
-        let mut config = Config::default();
-        config.hardware.lock_path = PathBuf::from("/run/user/1000/workflow-hw.lock");
-        assert!(config.validate_common().is_err());
     }
 
     #[test]

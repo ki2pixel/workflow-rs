@@ -47,22 +47,10 @@ mission_overlays = "assets/mission_overlays"
 cache_root = "/mnt/cache"
 finalized = "/mnt/cache"
 
-[legacy]
-# Racines Python, lues uniquement par `workflow-cli sync`. Le serveur Rust et
-# les étapes ne les utilisent jamais.
-root = "/home/kidpixel/workflow_mediapipe"
-downloads = "/home/kidpixel/Téléchargements"
-keyword = "Camille"
-# history_db, logs, archives et projects sont dérivés de root s'ils sont
-# absents. Les surcharger ici seulement si l'installation Python est déplacée.
-
 [webhook]
-# Sécurité : le moniteur ne démarre pas tant que l'historique Python n'a pas
-# été importé. Commandes :
-#   workflow-cli history import --from /home/kidpixel/workflow_mediapipe/download_history.sqlite3
-#   puis passer enabled = true.
-# Activé le 2026-10-23 : Rust est le seul moniteur. Python legacy doit rester
-# arrêté ; pour un rollback, remettre false et redémarrer Rust avant Python.
+# Sécurité : le moniteur ne démarre pas tant que download_history est vide.
+# L'historique a été importé depuis l'archive legacy (D-086) ; le moniteur
+# reste activé et seul le serveur Rust tourne.
 enabled = true
 require_history = true
 url = "https://webhook.kidpixel.fr/webhook_proxy.php"
@@ -141,7 +129,7 @@ mel_matrix = "step3/yamnet_mel_matrix.npy"
 ecapa = "step3/ecapa_tdnn_speaker_float.onnx"
 tflite = "/home/kidpixel/workflow-rs/vendor/libtensorflowlite_c.so"
 edgetpu = "/home/kidpixel/workflow-rs/vendor/libedgetpu.so.1"
-onnxruntime = "/home/kidpixel/workflow_mediapipe/coral_env/lib/python3.11/site-packages/onnxruntime/capi/libonnxruntime.so.1.23.2"
+onnxruntime = "/home/kidpixel/workflow-rs/vendor/libonnxruntime.so.1.23.2"
 ffmpeg = "ffmpeg"
 ffprobe = "ffprobe"
 ffmpeg_threads = 0
@@ -260,7 +248,7 @@ a2_ocr = true
 # Modèles PP-OCRv6, relatifs à paths.models ou absolus.
 a2_ocr_det = "qa/PP-OCRv6_det_small.onnx"
 a2_ocr_rec = "qa/PP-OCRv6_rec_small.onnx"
-# Bibliothèque ONNX Runtime locale (copiée depuis le paquet Python legacy).
+# Bibliothèque ONNX Runtime locale (copie vendor/, indépendante de l'archive legacy).
 a2_ocr_onnxruntime = "/home/kidpixel/workflow-rs/vendor/libonnxruntime.so.1.23.2"
 # Threads intra-op par session PP-OCRv6 det/rec (les deux sessions sont
 # séquentielles). Mesuré sur le Ryzen 1920X (24 threads) : 2 threads = 23,6 s,
@@ -307,7 +295,6 @@ downloads_days = 0
 reports_days = 90
 
 [hardware]
-# Verrou distinct du serveur Python legacy (/tmp/workflow-hw.lock).
 lock_path = "/tmp/workflow-rs-hw.lock"
 
 [steps.step2]

@@ -30,7 +30,7 @@ l'état courant du projet est dans
 | --- | --- | --- |
 | [`architecture/`](architecture/) | Contrat normatif HTTP, artefacts et intégrations. | Référence |
 | [`lots/`](lots/) | Bilans d'implémentation par lot et par étape : périmètre, parité, performance, limites. | Référence, Preuve, Historique |
-| [`exploitation/`](exploitation/) | Runbooks de synchronisation, bascule publique et rétention. | Actif, Prêt |
+| [`exploitation/`](exploitation/) | Runbooks d'exploitation (bascule publique, rétention) et archive de la synchronisation inter-backends. | Actif, Prêt, Historique |
 | [`decisions/`](decisions/) | Décisions d'architecture durables (ADR), une par sujet. | Référence |
 | [`etudes/`](etudes/) | Études d'opportunité et protocoles de spike, hors production. | Référence, Preuve |
 | [`validation/`](validation/) | Validations de bout en bout et audits datés. | Preuve |
@@ -55,7 +55,7 @@ aussi utile à l'exploitation.
 | --- | --- |
 | Reprise du projet | [`../README.md`](../README.md) → [`../memory-bank/activeContext.md`](../memory-bank/activeContext.md) → cet index. |
 | Développeur d'une étape | Fiche `lots/` de l'étape → [`architecture/CONTRAT-ENVIRONNEMENT.md`](architecture/CONTRAT-ENVIRONNEMENT.md) → [`../parity/DRIFT.md`](../parity/DRIFT.md). |
-| Opérateur de bascule | [`exploitation/SYNC-BACKENDS.md`](exploitation/SYNC-BACKENDS.md) → [`exploitation/SWITCH-PUBLIC.md`](exploitation/SWITCH-PUBLIC.md) → [`exploitation/RETENTION.md`](exploitation/RETENTION.md). |
+| Opérateur | [`exploitation/SWITCH-PUBLIC.md`](exploitation/SWITCH-PUBLIC.md) → [`exploitation/RETENTION.md`](exploitation/RETENTION.md). (`SYNC-BACKENDS.md` est historique, D-086.) |
 | Recherche d'une décision | [`decisions/`](decisions/) → [`../memory-bank/decisionLog.md`](../memory-bank/decisionLog.md) → `parity/DRIFT.md` pour les écarts legacy. |
 | Préparation STEP9 | [`etudes/ETUDE-STEP9-AGENTIQUE.md`](etudes/ETUDE-STEP9-AGENTIQUE.md) → [`etudes/SPIKE-STEP9-PROTOCOLE.md`](etudes/SPIKE-STEP9-PROTOCOLE.md) → D-029 dans la memory-bank. |
 | Agent IA | `../AGENTS.md` → cet index → `.agents/rules/` → fiche `lots/` concernée. |
@@ -110,12 +110,12 @@ La numérotation des lots ne suit pas celle des étapes : `LOT-3-STEP4` et
 
 | Document | Rôle | Statut |
 | --- | --- | --- |
-| [`exploitation/SYNC-BACKENDS.md`](exploitation/SYNC-BACKENDS.md) | Fusion de l'historique, de la liste STEP1 et des archives STEP7 avant une bascule Python ↔ Rust. | Actif |
-| [`exploitation/SWITCH-PUBLIC.md`](exploitation/SWITCH-PUBLIC.md) | Bascule publique par reverse proxy Nginx, canari, rollback et routes Python-only ; non déployée. | Prêt |
-| [`exploitation/RETENTION.md`](exploitation/RETENTION.md) | Politique de rétention des données de travail et cohabitation avec le legacy. | Actif |
+| [`exploitation/SYNC-BACKENDS.md`](exploitation/SYNC-BACKENDS.md) | Fusion historique de l'historique, de la liste STEP1 et des archives STEP7 avant une bascule Python ↔ Rust ; outil retiré par D-086. | Historique |
+| [`exploitation/SWITCH-PUBLIC.md`](exploitation/SWITCH-PUBLIC.md) | Exploitation locale Rust et exposition publique par reverse proxy Nginx ; compatible backend unique (D-086). | Prêt |
+| [`exploitation/RETENTION.md`](exploitation/RETENTION.md) | Politique de rétention des données de travail du runtime Rust ; archive legacy hors-scope. | Actif |
 
-Ordre de lecture pour une bascule : `SYNC-BACKENDS` → `SWITCH-PUBLIC` →
-`RETENTION`. Ne jamais lancer les moniteurs Python et Rust en parallèle.
+Rust est le seul backend depuis D-086. Pour une exposition publique, lire
+`SWITCH-PUBLIC`, puis `RETENTION`.
 
 ## 6. Décisions
 

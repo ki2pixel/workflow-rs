@@ -8,7 +8,7 @@ pub mod lock;
 pub mod mission;
 pub mod paths;
 
-pub use config::{Config, DownloadConfig, EmailProxyConfig, LegacyConfig, WebhookConfig};
+pub use config::{Config, DownloadConfig, EmailProxyConfig, WebhookConfig};
 pub use error::ConfigError;
 pub use isolation::validate_isolation;
 pub use lock::HardwareLock;
@@ -16,4 +16,4 @@ pub use mission::{
     ClientMission, MissionIndexEntry, MissionLink, MissionWarning, SdmTemplateIndex,
     SdmTemplateMatch, VideoInstruction, VideoMatch, VIDEO_EXTENSIONS,
 };
-pub use paths::{ResolvedLegacyPaths, ResolvedPaths};
+pub use paths::ResolvedPaths;

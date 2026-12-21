@@ -7,13 +7,13 @@ description: Maintenir et exécuter la suite de tests Rust de workflow-rs (tests
 
 ## Portée
 
-- **744 tests listés** : 742 exécutés + 2 ignorés (laboratoire B2), sans
+- **715 tests listés** : 713 exécutés + 2 ignorés (laboratoire B2), sans
   matériel.
 - Tests **inline** dans les modules, sous `#[cfg(test)]`. Il n'y a pas de
   dossier `tests/` d'intégration.
 - Crates avec tests : `workflow-core`, `workflow-schema`, `workflow-steps`,
-  `workflow-server`, `workflow-ingest`, `workflow-sync`, `workflow-bridge`,
-  `workflow-cli` et `workflow-tpu`. Le spike TPU reste la validation matérielle
+  `workflow-server`, `workflow-ingest`, `workflow-bridge`, `workflow-cli` et
+  `workflow-tpu`. Le spike TPU reste la validation matérielle
   de référence ; les tests unitaires ne chargent ni modèle, ni GPU, ni Coral.
 - Les tests ne couvrent ni les modèles, ni le GPU, ni le Coral réel.
 - La parité réelle est mesurée par les scripts de shadow/validation, pas par
@@ -40,7 +40,6 @@ cargo test -p workflow-steps step7 --lib
 cargo test -p workflow-steps step8 --lib
 cargo test -p workflow-server --lib
 cargo test -p workflow-ingest --lib
-cargo test -p workflow-sync --lib
 cargo test -p workflow-bridge
 cargo test -p workflow-cli --bins
 cargo test -p workflow-tpu --lib
@@ -54,7 +53,7 @@ cargo test -p workflow-tpu --lib
 3. Given/When/Then en commentaire.
 4. Vérifier le type et le message d'erreur.
 5. Utiliser `tempfile` pour les chemins temporaires.
-6. Ne jamais écrire dans `runtime/`, `/mnt/cache` ou le dépôt Python.
+6. Ne jamais écrire dans `runtime/`, `/mnt/cache` ni l'archive legacy (D-086).
 7. Ne jamais lancer STEP1/2/3/4/7/8 réels dans un test unitaire.
 8. Les tests `#[cfg(unix)]` doivent rester compilables sur Linux ; le projet
    cible Linux.
@@ -62,9 +61,9 @@ cargo test -p workflow-tpu --lib
 ## Checklist spécifique
 
 - **Config** : tester `deny_unknown_fields`, les bornes (`fps`, `crf`,
-  `threshold`, `padding*2 < window`), les secrets vides et le port 5003.
-- **Chemins** : tester l'isolation (`history_db` sous `base`, verrou Python
-  refusé).
+  `threshold`, `padding*2 < window`), les secrets vides et l'isolation des
+  chemins (`history_db`, `projects`, `archives`, `logs`, `downloads` sous
+  `base`).
 - **JSON** : tester l'ordre des clés (`fps`/`total_frames` avant
   `frames_analysis`), les arrondis Python, les écritures atomiques.
 - **STEP1** : tester les traversées d'archives, les extensions réellement
@@ -77,8 +76,7 @@ cargo test -p workflow-tpu --lib
   routes `/api/ping` et `/api/csv_*`.
 - **Ingestion** : tester la normalisation d'URL, le schéma SQLite, le cooldown,
   le repli R2 → Dropbox.
-- **Sync** : tester la fusion historique/liste STEP1/archives STEP7 et les
-  modes dry-run/apply.
+- **Historique** : tester l'import en lecture seule, `audit` et `stats`.
 
 ## Diagnostic rapide
 
@@ -95,19 +93,21 @@ cargo test -p workflow-tpu --lib
 
 ## Parité (hors `cargo test`)
 
+Outillage gelé par D-086 : le dépôt legacy est archivé dans
+`/home/kidpixel/workflow_mediapipe.zip`. Pour rejouer `validate-step1.py` ou
+le harnais `tools/parity/parity.py`, extraire l'archive dans `$LEGACY` et
+adapter les chemins (`--python-repo`, venv `$LEGACY/coral_env/bin/python`).
+
 ```sh
 python3 scripts/shadow-step56.py --root /mnt/cache --limit 10
 python3 scripts/validate-lot5.py
-python3 scripts/validate-step1.py
-../workflow_mediapipe/coral_env/bin/python tools/parity/parity.py verify --probe
+# après extraction de l'archive uniquement :
+# $LEGACY/coral_env/bin/python tools/parity/parity.py verify --probe
 ```
 
 - Ces scripts lisent la production et écrivent sous `/tmp`.
-- Le venv du harnais est celui du legacy :
-  `../workflow_mediapipe/coral_env/bin/python` (pas de `coral_env/` dans ce
-  dépôt, même si `parity/README.md` utilise encore le chemin relatif).
-- `tools/parity/parity.py` relance Python legacy et compare aux fixtures ; il
-  n'invoque pas les binaires Rust.
+- `tools/parity/parity.py` relançait Python legacy et comparait aux fixtures ;
+  il n'invoque pas les binaires Rust.
 - Ne pas utiliser `--prefer-raw` sur `153 Camille` (D-024).
 
 ## Références

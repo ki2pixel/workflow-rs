@@ -51,4 +51,4 @@ S'applique aux commandes à effet irréversible (`retention apply`, `step1 run`,
 - `rm -rf /`, cibles avec `..`, zones système, racine du home ou wildcards non bornés.
 - Opérations destructives sur `.git/`, `.env`, `config/launcher.env`.
 - Écriture ou suppression dans `/mnt/cache` depuis un test.
-- Écriture dans `/home/kidpixel/workflow_mediapipe` (hors `sync --apply` explicite).
+- Modification ou suppression de l'archive legacy `/home/kidpixel/workflow_mediapipe.zip`.

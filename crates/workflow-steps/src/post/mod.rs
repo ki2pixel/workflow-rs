@@ -16,7 +16,11 @@ pub mod ecproj;
 pub(crate) mod logo;
 pub mod model;
 pub mod overlay;
+pub(crate) mod parallel;
 pub mod run;
 
 pub use model::{PostProjectOutcome, PostRunSummary, PostSummary};
-pub use run::{run_post_dir, run_post_for_folders, run_post_project, PostOptions};
+pub use run::{
+    run_post_dir, run_post_for_folders, run_post_for_folders_separate, run_post_project,
+    PostOptions,
+};

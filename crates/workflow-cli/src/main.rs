@@ -16,7 +16,7 @@ use workflow_ingest::history::HistoryRepository;
 use workflow_ingest::monitor::{plan_downloads, PlanContext};
 use workflow_ingest::url::normalize_url;
 use workflow_ingest::webhook::WebhookClient;
-use workflow_steps::post::{run_post_dir, run_post_project, PostOptions};
+use workflow_steps::post::{run_post_for_folders_separate, run_post_project, PostOptions};
 use workflow_steps::qa::{run_folder, run_qa, QaOptions, QaStatus};
 use workflow_steps::retention::{apply_retention, plan_retention, RetentionOptions};
 use workflow_steps::step1::{run_normalize_only, run_step1, Step1Options};
@@ -2456,8 +2456,8 @@ fn run() -> Result<()> {
                 }
                 let mut results = Vec::new();
                 let mut failures = 0usize;
-                for folder in folders {
-                    let summary = run_post_dir(&options, &folder);
+                let folder_summaries = run_post_for_folders_separate(&folders, &options);
+                for (folder, summary) in folders.iter().zip(folder_summaries) {
                     failures += summary.failures.len();
                     results.push(json!({
                         "folder": folder.to_string_lossy(),

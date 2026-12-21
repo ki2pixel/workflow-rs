@@ -21,6 +21,15 @@
 - Verrou matériel : `/tmp/workflow-rs-hw.lock` ; runtime `runtime/`, sortie
   finalisée `/mnt/cache`.
 - Aucune tâche active.
+- [2026-12-21] - Optimisation performance post-STEP8 (D-087) : A1 `cropdetect`
+  parallèles, frames OCR parallèles et préchargées, sessions OCR persistantes
+  (partagées entre dossiers), OCR CUDA optionnel via le runtime du venv
+  TransNet avec repli CPU, scan A2 accéléré (`a2_band_threads = 64`, médiane
+  parallèle) et recouvrement A1/OCR (`overlap_stages`). Sur copies des lots
+  237/264/266/271/273 : somme murale 91,8 s → 28,2 s, CPU `user` 451,7 →
+  442,5 s, parité JSON et `.ecproj` stricte ; `config/config.toml` activé,
+  `docs/lots/LOT-9-POST-STEP8.md` et contrat d'environnement mis à jour,
+  `fmt`/`clippy`/`cargo test --workspace`/build release verts.
 - [2026-12-21] - Décommissionnement du legacy Python (D-086) : archive
   `/home/kidpixel/workflow_mediapipe.zip` vérifiée (29 142 entrées) puis
   suppression de `/home/kidpixel/workflow_mediapipe` et du raccourci

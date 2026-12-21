@@ -6,6 +6,7 @@
 
 use crate::post::model::VideoHash;
 use anyhow::{bail, Context, Result};
+use rayon::prelude::*;
 use regex::Regex;
 use serde::Serialize;
 use serde_json::Value;
@@ -219,6 +220,25 @@ fn crop_regex() -> &'static Regex {
 /// Bandes horizontales candidates sur la médiane temporelle.
 pub fn band_candidates(ffmpeg: &Path, ffprobe: &Path, video: &Path) -> Result<Vec<BandCandidate>> {
     let specs = probe_video(ffprobe, video)?;
+    band_candidates_with_specs(ffmpeg, video, &specs)
+}
+
+/// Variante qui réutilise les specs `ffprobe` déjà lues par le post.
+pub fn band_candidates_with_specs(
+    ffmpeg: &Path,
+    video: &Path,
+    specs: &VideoSpecs,
+) -> Result<Vec<BandCandidate>> {
+    band_candidates_with_options(ffmpeg, video, specs, 0)
+}
+
+/// Variante qui règle le nombre de threads du décodeur ffmpeg du scan.
+pub fn band_candidates_with_options(
+    ffmpeg: &Path,
+    video: &Path,
+    specs: &VideoSpecs,
+    decode_threads: usize,
+) -> Result<Vec<BandCandidate>> {
     let width = 480usize;
     let height = ((round_to(
         width as f64 * specs.height as f64 / specs.width as f64 / 2.0,
@@ -228,18 +248,16 @@ pub fn band_candidates(ffmpeg: &Path, ffprobe: &Path, video: &Path) -> Result<Ve
     .max(2);
     let frame_size = width * height;
 
-    let mut child = Command::new(ffmpeg)
-        .args(["-v", "error", "-i"])
+    let mut command = Command::new(ffmpeg);
+    command.args(["-v", "error"]);
+    if decode_threads > 0 {
+        command.args(["-threads", &decode_threads.to_string()]);
+    }
+    let filter = format!("fps=1,scale={width}:{height}");
+    let mut child = command
+        .arg("-i")
         .arg(video)
-        .args([
-            "-vf",
-            &format!("fps=1,scale={width}:{height}"),
-            "-f",
-            "rawvideo",
-            "-pix_fmt",
-            "gray",
-            "-",
-        ])
+        .args(["-vf", &filter, "-f", "rawvideo", "-pix_fmt", "gray", "-"])
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
@@ -255,10 +273,7 @@ pub fn band_candidates(ffmpeg: &Path, ffprobe: &Path, video: &Path) -> Result<Ve
     let mut reader = BufReader::new(stdout);
 
     let pixels = width * height;
-    let mut histogram = vec![0u32; pixels * 256];
-    let mut row_sums: Vec<u32> = Vec::new();
-    let mut row_brights: Vec<u32> = Vec::new();
-    let mut row_grads: Vec<f32> = Vec::new();
+    let mut frames_data: Vec<u8> = Vec::new();
     let mut frame = vec![0u8; frame_size];
     let mut n_frames = 0usize;
     loop {
@@ -267,27 +282,7 @@ pub fn band_candidates(ffmpeg: &Path, ffprobe: &Path, video: &Path) -> Result<Ve
             Err(error) if error.kind() == std::io::ErrorKind::UnexpectedEof => break,
             Err(error) => return Err(error).context("lecture des frames ffmpeg"),
         }
-        let mut sums = vec![0u32; height];
-        let mut brights = vec![0u32; height];
-        let mut grads = vec![0f32; height];
-        for y in 0..height {
-            let row = &frame[y * width..(y + 1) * width];
-            let mut sum = 0u32;
-            let mut bright = 0u32;
-            for (x, pixel) in row.iter().enumerate() {
-                sum += *pixel as u32;
-                if *pixel > 170 {
-                    bright += 1;
-                }
-                histogram[(y * width + x) * 256 + *pixel as usize] += 1;
-            }
-            sums[y] = sum;
-            brights[y] = bright;
-            grads[y] = sobel_row_mean(&frame, width, height, y);
-        }
-        row_sums.extend_from_slice(&sums);
-        row_brights.extend_from_slice(&brights);
-        row_grads.extend_from_slice(&grads);
+        frames_data.extend_from_slice(&frame);
         n_frames += 1;
     }
     drop(reader);
@@ -300,11 +295,58 @@ pub fn band_candidates(ffmpeg: &Path, ffprobe: &Path, video: &Path) -> Result<Ve
         return Ok(Vec::new());
     }
 
+    // Statistiques par rangee calculees en parallele : les additions par
+    // ligne gardent l'ordre sequentiel de x, donc les valeurs sont identiques
+    // au chemin historique tout en evitant 132 Mio de compteurs de mediane.
+    let rows_total = n_frames * height;
+    let mut row_sums = vec![0u32; rows_total];
+    let mut row_brights = vec![0u32; rows_total];
+    let mut row_grads = vec![0f32; rows_total];
+    row_sums
+        .par_chunks_mut(height)
+        .zip(row_brights.par_chunks_mut(height))
+        .zip(row_grads.par_chunks_mut(height))
+        .enumerate()
+        .for_each(|(frame_index, ((sums, brights), grads))| {
+            let frame = &frames_data[frame_index * frame_size..(frame_index + 1) * frame_size];
+            for y in 0..height {
+                let row = &frame[y * width..(y + 1) * width];
+                let mut sum = 0u32;
+                let mut bright = 0u32;
+                for pixel in row {
+                    sum += *pixel as u32;
+                    if *pixel > 170 {
+                        bright += 1;
+                    }
+                }
+                sums[y] = sum;
+                brights[y] = bright;
+                grads[y] = sobel_row_mean(frame, width, height, y);
+            }
+        });
+
     let mut median = vec![0u8; pixels];
-    for (index, pixel) in median.iter_mut().enumerate() {
-        *pixel = median_from_hist(&histogram[index * 256..(index + 1) * 256], n_frames);
-    }
-    drop(histogram);
+    median
+        .par_chunks_mut(width)
+        .enumerate()
+        .for_each(|(y, row)| {
+            let mut values = vec![0u8; n_frames];
+            for x in 0..width {
+                for (frame_index, value) in values.iter_mut().enumerate() {
+                    *value = frames_data[frame_index * frame_size + y * width + x];
+                }
+                let middle = n_frames / 2;
+                let (left, nth, _) = values.select_nth_unstable(middle);
+                let pixel = if n_frames % 2 == 1 {
+                    *nth
+                } else {
+                    let low = *left.iter().max().unwrap_or(&0);
+                    ((u16::from(low) + u16::from(*nth)) / 2) as u8
+                };
+                row[x] = pixel;
+            }
+        });
+    drop(frames_data);
     let (median_grad, median_grad_rows) = sobel_y(&median, width, height);
     let bright_frac: Vec<f64> = (0..height)
         .map(|y| {
@@ -600,6 +642,7 @@ fn group_rows(rows: &[usize], gap: usize) -> Vec<Vec<usize>> {
     groups
 }
 
+#[cfg(test)]
 fn median_from_hist(histogram: &[u32], count: usize) -> u8 {
     if count == 0 {
         return 0;

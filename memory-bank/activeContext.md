@@ -2,9 +2,17 @@
 
 ## Tâche en cours
 
-**Aucune tâche active** — Décommissionnement du legacy Python (D-086) : archivage `workflow_mediapipe.zip`, suppression du dossier `/home/kidpixel/workflow_mediapipe`, retrait de `workflow-sync`/`sync`/`[legacy]`, suppression de la synchro au démarrage et bascule de `steps.step3.onnxruntime` sur `vendor/libonnxruntime.so.1.23.2`.
+**Aucune tâche active** — Optimisation du post-traitement A1/A2 livrée (D-087) : parallélisme A1/OCR, scan A2 allégé, `overlap_stages` et OCR CUDA opt-in via le runtime du venv TransNet, avec parité stricte sur copies de cinq lots réels.
 
 ## Dernière session
+
+- [2026-12-21] - **Accélération post-STEP8 A1/A2 et OCR CUDA (D-087)** :
+  - `post/parallel.rs` + `A1Options.workers` : `parallel_map` déterministe pour les `cropdetect` A1 et les frames OCR ; réassemblage dans l'ordre d'entrée (médiane Y inchangée).
+  - `post/detect.rs` : scan A2 avec `a2_band_threads` (64 en production), statistiques et médiane temporelle parallèles via rayon, réutilisation des specs `ffprobe`.
+  - `post/a2.rs` + `vision/ocr.rs` + `vision/inference.rs` : `A2OcrRuntime` persistant, extraction/préchargement parallèle des frames via sonde `ocr_gate_needed`, sessions PP-OCR CUDA (`a2_ocr_device = "cuda"`, préchargement `nvidia/*/lib`, cuDNN heuristique, TF32 off, verrou matériel) avec repli CPU (`a2_ocr_cpu_onnxruntime`).
+  - `post/run.rs` + CLI : runtime OCR partagé entre dossiers (`run_post_for_folders_separate`), `overlap_stages` (scan puis A1 recouvrant l'OCR), `project_concurrency` optionnel, cache de catalogue/index hoisté.
+  - `config/config.toml` : runtime GPU TransNet + repli vendor, `workers = 24`, `overlap_stages = true`, `a2_band_threads = 64`, `project_concurrency = 1`.
+  - Validation : lots `237/264/266/271/273` sur copies `/tmp`, somme temps mural 91,8 → 28,2 s, parité JSON (hors chemins/timings) et `.ecproj` octet pour octet, OCR CPU/CUDA identique ; `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` et build release `workflow-server`/`workflow-cli` verts. Documentation : `docs/lots/LOT-9-POST-STEP8.md`, `docs/architecture/CONTRAT-ENVIRONNEMENT.md`, D-087.
 
 - [2026-12-21] - **Décommissionnement officiel du legacy Python (D-086)** :
   - Archivage constaté de `/home/kidpixel/workflow_mediapipe` dans `/home/kidpixel/workflow_mediapipe.zip` (1,8 Go, 29 142 entrées, `testzip()` OK), puis suppression du dossier et du raccourci `~/Bureau/Legacy_Workflow.desktop`.

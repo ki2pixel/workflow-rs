@@ -6,6 +6,12 @@ use std::fs::File;
 use std::io::Read;
 use std::path::Path;
 
+pub fn sha256_bytes(bytes: &[u8]) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(bytes);
+    format!("{:x}", hasher.finalize())
+}
+
 pub fn sha256_file(path: &Path) -> Result<String> {
     let mut file = File::open(path).with_context(|| format!("ouverture de {}", path.display()))?;
     let mut hasher = Sha256::new();

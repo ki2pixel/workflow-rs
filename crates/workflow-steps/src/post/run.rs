@@ -6,6 +6,7 @@
 //! décision n'est applicable). Les artefacts `post.json`, `review.json` et
 //! `audit.json` sont additifs, sous `docs/post/<projet_assisté>/`.
 
+use crate::post::a2::A2OcrRuntime;
 use crate::post::ecproj::{
     self, assist_path, comp_meta, comp_mut, find_item_by_name, project_stem, save_bytes, segments,
     set_position_y, set_scale, CompMeta, Segment,
@@ -27,6 +28,8 @@ use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{mpsc, Mutex};
 use std::time::Instant;
 use workflow_core::fsutil::write_atomic;
 use workflow_core::mission::{filename_key, ClientMission, SdmTemplateIndex};
@@ -73,6 +76,22 @@ pub struct PostOptions {
     pub a2_ocr_onnxruntime: Option<PathBuf>,
     /// Threads intra-op ONNX par session OCR A2 (det et rec séparément).
     pub a2_ocr_threads: usize,
+    /// Périphérique du gate OCR A2 (`cpu` par défaut, `cuda` opt-in).
+    pub a2_ocr_device: ExecutionDevice,
+    /// Runtime CPU de repli si le runtime GPU configuré est absent.
+    pub a2_ocr_cpu_onnxruntime: Option<PathBuf>,
+    /// Répertoires CUDA/cuDNN supplémentaires pour le runtime OCR.
+    pub a2_ocr_cuda_lib_dirs: Vec<PathBuf>,
+    /// Découvre les répertoires `nvidia/*/lib` voisins du runtime OCR.
+    pub a2_ocr_auto_cuda_libs: bool,
+    /// Threads du décodeur ffmpeg du scan A2 des bandes (0 = défaut).
+    pub a2_band_threads: usize,
+    /// Travailleurs médias parallèles (cropdetect A1, frames OCR A2).
+    pub workers: usize,
+    /// Projets traités simultanément dans une même exécution post.
+    pub project_concurrency: usize,
+    /// Exécute A1 et A2 en parallèle dans un même projet.
+    pub overlap_stages: bool,
     /// Registre spatial des logos source (D-052), annotation et exclusion OCR.
     pub a2_logo_prior: bool,
     pub a2_logo_catalog: PathBuf,
@@ -135,6 +154,14 @@ impl Default for PostOptions {
             a2_ocr_rec: PathBuf::from("qa/PP-OCRv6_rec_small.onnx"),
             a2_ocr_onnxruntime: None,
             a2_ocr_threads: a2::A2_OCR_DEFAULT_THREADS,
+            a2_ocr_device: ExecutionDevice::Cpu,
+            a2_ocr_cpu_onnxruntime: None,
+            a2_ocr_cuda_lib_dirs: Vec::new(),
+            a2_ocr_auto_cuda_libs: true,
+            a2_band_threads: 0,
+            workers: 1,
+            project_concurrency: 1,
+            overlap_stages: false,
             a2_logo_prior: false,
             a2_logo_catalog: PathBuf::from("qa/source_logos.toml"),
             a2_logo_detector: false,
@@ -160,6 +187,39 @@ impl Default for PostOptions {
 }
 
 impl PostOptions {
+    fn a2_ocr_options(&self) -> a2::A2OcrOptions {
+        let mut device = self.a2_ocr_device;
+        let mut onnxruntime = self.a2_ocr_onnxruntime.clone();
+        if device == ExecutionDevice::Cuda
+            && onnxruntime.as_ref().is_some_and(|path| !path.is_file())
+        {
+            if let Some(fallback) = self
+                .a2_ocr_cpu_onnxruntime
+                .as_ref()
+                .filter(|path| path.is_file())
+            {
+                tracing::warn!(
+                    runtime = %onnxruntime.as_ref().map(|path| path.display().to_string()).unwrap_or_default(),
+                    fallback = %fallback.display(),
+                    "OCR A2: runtime GPU introuvable, repli CPU"
+                );
+                onnxruntime = Some(fallback.clone());
+                device = ExecutionDevice::Cpu;
+            }
+        }
+        a2::A2OcrOptions {
+            det_model: self.a2_ocr_det.clone(),
+            rec_model: self.a2_ocr_rec.clone(),
+            onnxruntime,
+            intra_threads: self.a2_ocr_threads.max(1),
+            device,
+            cuda_lib_dirs: self.a2_ocr_cuda_lib_dirs.clone(),
+            auto_cuda_libs: self.a2_ocr_auto_cuda_libs,
+            hardware_lock: self.hardware_lock.clone(),
+            frame_workers: self.workers.max(1),
+        }
+    }
+
     /// Bypass direct cohérent avec les missions déjà chargées par la CLI.
     pub fn bypass(&self) -> Bypass {
         Bypass::new(&self.template_prefixes, &self.archive_only_prefixes)
@@ -207,6 +267,15 @@ impl PostOptions {
             a2_ocr_rec: resolve_models_path(&config.paths.models, &post.a2_ocr_rec),
             a2_ocr_onnxruntime: post.a2_ocr_onnxruntime.clone(),
             a2_ocr_threads: post.a2_ocr_threads.max(1),
+            a2_ocr_device: ExecutionDevice::parse(&post.a2_ocr_device)
+                .unwrap_or(ExecutionDevice::Cpu),
+            a2_ocr_cpu_onnxruntime: post.a2_ocr_cpu_onnxruntime.clone(),
+            a2_ocr_cuda_lib_dirs: post.a2_ocr_cuda_lib_dirs.clone(),
+            a2_ocr_auto_cuda_libs: post.a2_ocr_auto_cuda_libs,
+            a2_band_threads: post.a2_band_threads,
+            workers: post.workers.max(1),
+            project_concurrency: post.project_concurrency.max(1),
+            overlap_stages: post.overlap_stages,
             a2_logo_prior: post.a2_logo_prior,
             a2_logo_catalog: resolve_models_path(&config.paths.models, &post.a2_logo_catalog),
             a2_logo_detector: post.a2_logo_detector,
@@ -275,6 +344,42 @@ pub fn run_post_for_folders(folders: &[String], options: &PostOptions) -> PostRu
     }
     run_post_jobs(options, &projects, &mut summary);
     summary
+}
+
+/// Variante CLI : un résumé distinct par dossier, mais un seul runtime OCR
+/// (sessions ONNX et verrou CUDA) partagé sur l'ensemble des dossiers.
+pub fn run_post_for_folders_separate(
+    folders: &[PathBuf],
+    options: &PostOptions,
+) -> Vec<PostRunSummary> {
+    let mut results = Vec::with_capacity(folders.len());
+    let bypass = options.bypass();
+    let runtime = PostJobRuntime::new(options);
+    for folder in folders {
+        let mut summary = PostRunSummary::default();
+        if !options.enabled {
+            results.push(summary);
+            continue;
+        }
+        let folder = folder.as_path();
+        prepare_direct(options, folder, &bypass, &mut summary);
+        let projects = discover_projects(options, folder, &bypass);
+        if projects.is_empty() {
+            tracing::debug!(
+                "Post-traitement: aucun .ecproj brut dans {}",
+                folder.join(&options.projects_subfolder).display()
+            );
+        } else {
+            tracing::info!(
+                "Post-traitement: {} projet(s) dans {}",
+                projects.len(),
+                folder.display()
+            );
+            run_post_jobs_with_runtime(options, &projects, &mut summary, &runtime);
+        }
+        results.push(summary);
+    }
+    results
 }
 
 pub fn run_post_dir(options: &PostOptions, folder: &Path) -> PostRunSummary {
@@ -423,7 +528,31 @@ fn discover_projects(options: &PostOptions, folder: &Path, bypass: &Bypass) -> V
     projects
 }
 
+struct PostJobRuntime {
+    template_index: SdmTemplateIndex,
+    ocr_runtime: Mutex<A2OcrRuntime>,
+}
+
+impl PostJobRuntime {
+    fn new(options: &PostOptions) -> Self {
+        Self {
+            template_index: SdmTemplateIndex::new(&options.missions),
+            ocr_runtime: Mutex::new(A2OcrRuntime::new(options.a2_ocr_options())),
+        }
+    }
+}
+
 fn run_post_jobs(options: &PostOptions, projects: &[PathBuf], summary: &mut PostRunSummary) {
+    let runtime = PostJobRuntime::new(options);
+    run_post_jobs_with_runtime(options, projects, summary, &runtime);
+}
+
+fn run_post_jobs_with_runtime(
+    options: &PostOptions,
+    projects: &[PathBuf],
+    summary: &mut PostRunSummary,
+    runtime: &PostJobRuntime,
+) {
     if projects.is_empty() {
         return;
     }
@@ -432,43 +561,117 @@ fn run_post_jobs(options: &PostOptions, projects: &[PathBuf], summary: &mut Post
     // `MS_BATCH_*` pour conserver l'ordre ; `post run` les garde sur `stderr`
     // afin que son JSON `stdout` reste parsable.
     emit_post_marker(options, format!("POST_TOTAL: {}", projects.len()));
-    let mut logo = LogoAnnotation::new(options);
-    for (index, project) in projects.iter().enumerate() {
-        let name = project
-            .file_stem()
-            .and_then(|name| name.to_str())
-            .or_else(|| project.file_name().and_then(|name| name.to_str()))
-            .unwrap_or("?");
-        emit_post_marker(
-            options,
-            format!("POST_CURRENT: {}/{} - {}", index + 1, projects.len(), name),
-        );
-        let outcome = run_post_project_inner(options, project, None, &mut logo);
-        if let Some(error) = outcome.error.as_deref() {
-            tracing::warn!("Post-traitement échoué pour {}: {error}", project.display());
-        } else {
-            tracing::info!(
-                "Post-traitement {}: {} apply, {} review, {} noop, audit {}",
-                project
-                    .file_name()
-                    .and_then(|name| name.to_str())
-                    .unwrap_or("?"),
-                outcome.summary.apply,
-                outcome.summary.review,
-                outcome.summary.noop,
-                outcome.audit_verdict
+    let template_index = &runtime.template_index;
+    let ocr_runtime = &runtime.ocr_runtime;
+    let workers = if options.a2_logo_detector {
+        // Le détecteur de logos conserve un état CUDA par projet : on garde
+        // le chemin séquentiel historique.
+        1
+    } else {
+        options.project_concurrency.max(1).min(projects.len())
+    };
+    if workers <= 1 {
+        let mut logo = LogoAnnotation::new(options);
+        for (index, project) in projects.iter().enumerate() {
+            let name = project_label(project);
+            emit_post_marker(
+                options,
+                format!("POST_CURRENT: {}/{} - {}", index + 1, projects.len(), name),
             );
+            let outcome = run_post_project_inner(
+                options,
+                project,
+                None,
+                &mut logo,
+                ocr_runtime,
+                template_index,
+            );
+            log_post_outcome(project, &outcome);
+            emit_post_marker(
+                options,
+                format!("POST_PROGRESS: {}/{} - {}", index + 1, projects.len(), name),
+            );
+            summary.push(outcome);
         }
         emit_post_marker(
             options,
-            format!("POST_PROGRESS: {}/{} - {}", index + 1, projects.len(), name),
+            format!("POST_DONE: {} - {}", projects.len(), summary.failures.len()),
         );
+        return;
+    }
+
+    let queue = AtomicUsize::new(0);
+    let (sender, receiver) = mpsc::channel::<(usize, PostProjectOutcome)>();
+    let mut ordered: Vec<Option<PostProjectOutcome>> = (0..projects.len()).map(|_| None).collect();
+    std::thread::scope(|scope| {
+        for _ in 0..workers {
+            let sender = sender.clone();
+            let queue = &queue;
+            scope.spawn(move || loop {
+                let index = queue.fetch_add(1, Ordering::Relaxed);
+                let Some(project) = projects.get(index) else {
+                    break;
+                };
+                let mut logo = LogoAnnotation::new(options);
+                let outcome = run_post_project_inner(
+                    options,
+                    project,
+                    None,
+                    &mut logo,
+                    ocr_runtime,
+                    template_index,
+                );
+                let _ = sender.send((index, outcome));
+            });
+        }
+        drop(sender);
+        let mut completed = 0usize;
+        for (index, outcome) in receiver {
+            completed += 1;
+            let project = &projects[index];
+            log_post_outcome(project, &outcome);
+            emit_post_marker(
+                options,
+                format!(
+                    "POST_PROGRESS: {}/{} - {}",
+                    completed,
+                    projects.len(),
+                    project_label(project)
+                ),
+            );
+            ordered[index] = Some(outcome);
+        }
+    });
+    for outcome in ordered.into_iter().flatten() {
         summary.push(outcome);
     }
     emit_post_marker(
         options,
         format!("POST_DONE: {} - {}", projects.len(), summary.failures.len()),
     );
+}
+
+fn project_label(project: &Path) -> &str {
+    project
+        .file_stem()
+        .and_then(|name| name.to_str())
+        .or_else(|| project.file_name().and_then(|name| name.to_str()))
+        .unwrap_or("?")
+}
+
+fn log_post_outcome(project: &Path, outcome: &PostProjectOutcome) {
+    if let Some(error) = outcome.error.as_deref() {
+        tracing::warn!("Post-traitement échoué pour {}: {error}", project.display());
+    } else {
+        tracing::info!(
+            "Post-traitement {}: {} apply, {} review, {} noop, audit {}",
+            project_label(project),
+            outcome.summary.apply,
+            outcome.summary.review,
+            outcome.summary.noop,
+            outcome.audit_verdict
+        );
+    }
 }
 
 fn emit_post_marker(options: &PostOptions, line: String) {
@@ -486,7 +689,16 @@ pub fn run_post_project(
     docs_override: Option<&Path>,
 ) -> PostProjectOutcome {
     let mut logo = LogoAnnotation::new(options);
-    run_post_project_inner(options, project, docs_override, &mut logo)
+    let template_index = SdmTemplateIndex::new(&options.missions);
+    let ocr_runtime = Mutex::new(A2OcrRuntime::new(options.a2_ocr_options()));
+    run_post_project_inner(
+        options,
+        project,
+        docs_override,
+        &mut logo,
+        &ocr_runtime,
+        &template_index,
+    )
 }
 
 fn run_post_project_inner(
@@ -494,6 +706,8 @@ fn run_post_project_inner(
     project: &Path,
     docs_override: Option<&Path>,
     logo: &mut LogoAnnotation,
+    ocr_runtime: &Mutex<A2OcrRuntime>,
+    template_index: &SdmTemplateIndex,
 ) -> PostProjectOutcome {
     let started = Instant::now();
     let docs = docs_override.map(Path::to_path_buf).unwrap_or_else(|| {
@@ -522,7 +736,7 @@ fn run_post_project_inner(
             );
         }
     };
-    let raw_sha = detect::sha256_file(project).unwrap_or_default();
+    let raw_sha = crate::vision::hash::sha256_bytes(&raw_bytes);
     if !options.report_only {
         if let Err(error) = write_atomic(&assist, &raw_bytes) {
             return failure_outcome(
@@ -610,7 +824,7 @@ fn run_post_project_inner(
     // Le déclenchement mission est évalué sur le stem du projet, sans jamais
     // consulter le contenu de la vidéo (D-080). Un lot ambigu ne matche pas.
     let mission_template = if options.mission_template {
-        SdmTemplateIndex::new(&options.missions).match_stem(
+        template_index.match_stem(
             ClientMission::lot_from_folder(&project_folder(project)),
             &stem,
         )
@@ -671,19 +885,21 @@ fn run_post_project_inner(
             .as_ref()
             .map(|specs| (specs.width, specs.height))
             .unwrap_or((1920, 1080));
+        let catalog = if options.a2_logo_prior || !options.a2_emission_priors.is_empty() {
+            Some(SourceLogoCatalog::load(&options.a2_logo_catalog))
+        } else {
+            None
+        };
         let source_logo_prior = if options.a2_logo_prior {
             let source_name = video
                 .as_deref()
                 .and_then(|path| path.file_name())
                 .and_then(|name| name.to_str());
-            match (
-                source_name,
-                SourceLogoCatalog::load(&options.a2_logo_catalog),
-            ) {
-                (Some(source_name), Ok(catalog)) => {
+            match (source_name, catalog.as_ref()) {
+                (Some(source_name), Some(Ok(catalog))) => {
                     catalog.prior_for_source(source_name, source_width, source_height)
                 }
-                (Some(_), Err(error)) => {
+                (Some(_), Some(Err(error))) => {
                     tracing::warn!(
                         catalog = %options.a2_logo_catalog.display(),
                         error = %error,
@@ -691,7 +907,7 @@ fn run_post_project_inner(
                     );
                     None
                 }
-                (None, _) => None,
+                (None, _) | (Some(_), None) => None,
             }
         } else {
             None
@@ -703,15 +919,15 @@ fn run_post_project_inner(
         let (emission_name, emission_prior) = if options.a2_emission_priors.is_empty() {
             (None, None)
         } else {
-            let name = match SourceLogoCatalog::load(&options.a2_logo_catalog) {
-                Ok(catalog) => resolve_emission_name(
-                    &catalog,
+            let name = match catalog.as_ref() {
+                Some(Ok(catalog)) => resolve_emission_name(
+                    catalog,
                     video.as_deref(),
                     &stem,
                     &docs,
                     mission_block.as_ref(),
                 ),
-                Err(error) => {
+                Some(Err(error)) => {
                     tracing::debug!(
                         catalog = %options.a2_logo_catalog.display(),
                         error = %error,
@@ -719,6 +935,7 @@ fn run_post_project_inner(
                     );
                     None
                 }
+                None => None,
             };
             let prior = name.as_ref().and_then(|name| {
                 let key = filename_key(name);
@@ -745,8 +962,15 @@ fn run_post_project_inner(
                 )
                 .ok()
             } else {
-                crate::post::overlay::read_mask_with(project, &options.ffmpeg, &options.ffprobe)
-                    .ok()
+                let resolved =
+                    std::fs::canonicalize(project).unwrap_or_else(|_| project.to_path_buf());
+                crate::post::overlay::mask_from_doc_with(
+                    &doc,
+                    &resolved,
+                    &options.ffmpeg,
+                    &options.ffprobe,
+                )
+                .ok()
             }
         } else {
             None
@@ -766,7 +990,6 @@ fn run_post_project_inner(
             source_width,
             source_height,
         ));
-        let start = Instant::now();
         let a1_options = a1::A1Options {
             margin: options.a1_margin,
             defer_targets: if options.a1_defer_on_a3 {
@@ -777,43 +1000,145 @@ fn run_post_project_inner(
             refine_native: options.a1_refine_native,
             native_ambiguous_guard: options.a1_native_ambiguous_guard,
             review_prior: options.a1_66m_prior && a1::is_66_minutes(&stem),
+            workers: options.workers.max(1),
         };
-        decisions.extend(a1::decide_a1(
-            &segments,
-            video.as_deref(),
-            &options.ffmpeg,
-            &meta,
-            source_width,
-            source_height,
-            &a1_options,
-        ));
-        a1_ms = start.elapsed().as_secs_f64() * 1000.0;
-        let start = Instant::now();
         let a2_options = a2::A2Options {
             margin: options.a2_margin,
-            ocr: options.a2_ocr.then(|| a2::A2OcrOptions {
-                det_model: options.a2_ocr_det.clone(),
-                rec_model: options.a2_ocr_rec.clone(),
-                onnxruntime: options.a2_ocr_onnxruntime.clone(),
-                intra_threads: options.a2_ocr_threads.max(1),
-            }),
+            band_threads: options.a2_band_threads,
+            ocr: options.a2_ocr.then(|| options.a2_ocr_options()),
             triage: options.a2_review_triage,
             emission_prior,
             emission_name,
             logo_prior: source_logo_prior,
             overlay: overlay_mask,
         };
-        decisions.extend(a2::decide_a2(
-            &segments,
-            video.as_deref(),
-            &options.ffmpeg,
-            &options.ffprobe,
-            &meta,
-            source_height,
-            &a2_options,
-            frame_cache.as_ref(),
-        ));
-        a2_ms = start.elapsed().as_secs_f64() * 1000.0;
+        let can_overlap =
+            options.overlap_stages && !options.a1_defer_on_a3 && !options.a2_logo_detector;
+        // Avec OCR, le scan des bandes est fait d'abord : A1 recouvre ensuite
+        // l'OCR (GPU ou CPU) au lieu de ralentir le décodage ffmpeg du scan.
+        // Les frames OCR sont extraites avant de lancer A1 pour éviter que
+        // douze ffmpeg de seek ne concurrencent les cropdetect. Sans OCR, le
+        // scan et A1 restent lancés ensemble.
+        let a2_prepare_start = Instant::now();
+        let prepared_bands = if can_overlap && options.a2_ocr {
+            a2::prepare_band_candidates(
+                &options.ffmpeg,
+                video.as_deref(),
+                specs.as_ref(),
+                options.a2_band_threads,
+            )
+        } else {
+            None
+        };
+        let mut precomputed_frames = None;
+        let ocr_runtime_available = options
+            .a2_ocr_onnxruntime
+            .as_ref()
+            .is_none_or(|path| path.is_file())
+            || options
+                .a2_ocr_cpu_onnxruntime
+                .as_ref()
+                .is_some_and(|path| path.is_file());
+        if can_overlap
+            && options.a2_ocr
+            && options.a2_ocr_det.is_file()
+            && options.a2_ocr_rec.is_file()
+            && ocr_runtime_available
+        {
+            if let (Some(Ok(candidates)), Some(video), Some(specs)) =
+                (prepared_bands.as_ref(), video.as_deref(), specs.as_ref())
+            {
+                if a2::ocr_gate_needed(
+                    &segments,
+                    candidates,
+                    source_height,
+                    meta.height as f64,
+                    options.a2_margin,
+                ) {
+                    precomputed_frames = Some(a2::preload_ocr_frames(
+                        &options.ffmpeg,
+                        video,
+                        specs,
+                        options.workers.max(1),
+                    ));
+                }
+            }
+        }
+        let a2_prepare_ms = a2_prepare_start.elapsed().as_secs_f64() * 1000.0;
+        let (a1_decisions, a1_elapsed, a2_decisions, a2_elapsed) = if can_overlap {
+            std::thread::scope(|scope| {
+                let a2_handle = scope.spawn(|| {
+                    let start = Instant::now();
+                    let decisions = a2::decide_a2(
+                        &segments,
+                        video.as_deref(),
+                        &options.ffmpeg,
+                        &options.ffprobe,
+                        &meta,
+                        source_height,
+                        &a2_options,
+                        None,
+                        specs.as_ref(),
+                        prepared_bands,
+                        precomputed_frames,
+                        ocr_runtime,
+                    );
+                    (
+                        decisions,
+                        a2_prepare_ms + start.elapsed().as_secs_f64() * 1000.0,
+                    )
+                });
+                let start = Instant::now();
+                let a1_decisions = a1::decide_a1(
+                    &segments,
+                    video.as_deref(),
+                    &options.ffmpeg,
+                    &meta,
+                    source_width,
+                    source_height,
+                    &a1_options,
+                );
+                let a1_elapsed = start.elapsed().as_secs_f64() * 1000.0;
+                let (a2_decisions, a2_elapsed) = match a2_handle.join() {
+                    Ok(result) => result,
+                    Err(payload) => std::panic::resume_unwind(payload),
+                };
+                (a1_decisions, a1_elapsed, a2_decisions, a2_elapsed)
+            })
+        } else {
+            let start = Instant::now();
+            let a1_decisions = a1::decide_a1(
+                &segments,
+                video.as_deref(),
+                &options.ffmpeg,
+                &meta,
+                source_width,
+                source_height,
+                &a1_options,
+            );
+            let a1_elapsed = start.elapsed().as_secs_f64() * 1000.0;
+            let start = Instant::now();
+            let a2_decisions = a2::decide_a2(
+                &segments,
+                video.as_deref(),
+                &options.ffmpeg,
+                &options.ffprobe,
+                &meta,
+                source_height,
+                &a2_options,
+                frame_cache.as_ref(),
+                specs.as_ref(),
+                None,
+                None,
+                ocr_runtime,
+            );
+            let a2_elapsed = start.elapsed().as_secs_f64() * 1000.0;
+            (a1_decisions, a1_elapsed, a2_decisions, a2_elapsed)
+        };
+        a1_ms = a1_elapsed;
+        a2_ms = a2_elapsed;
+        decisions.extend(a1_decisions);
+        decisions.extend(a2_decisions);
         a2_logo_detector_ms = logo
             .annotate(
                 &mut decisions,

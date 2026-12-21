@@ -3,12 +3,14 @@
 > Statut : intégré à la production le 2026-10-27 ; bypass direct SDM ajouté
 > le 2026-10-28, bypass archive-only LPHDF le 2026-10-29, gate OCR A2
 > opt-in ajouté le 2026-11-07, déclenchement SDM par mission le 2026-11-16,
-> garde-fous Corpus 4 activés en production le 2026-11-22.
+> garde-fous Corpus 4 activés en production le 2026-11-22 ; accélération
+> A1/A2 et OCR CUDA ajoutés le 2026-12-21.
 > Décisions : **D-030** (A3 en review, A1/A2 durcis), **D-031** (A5 v2,
 > hash échantillonné, A6 mesuré), **D-032** (écriture du projet assisté),
 > **D-034** (bypass direct des vidéos SDM), **D-051** (QA 1.3, module
 > `vision`, gate OCR A2), **D-080** (template SDM par mission `sdm.png`),
-> **D-082** / **D-083** (garde-fous Corpus 4 A1/A2/A7 et priors d'émissions).
+> **D-082** / **D-083** (garde-fous Corpus 4 A1/A2/A7 et priors d'émissions),
+> **D-087** (parallélisme post-traitement et OCR CUDA).
 > Code : `crates/workflow-steps/src/post/`, hook dans
 > `crates/workflow-steps/src/step8.rs`, commande `workflow-cli post`.
 
@@ -580,6 +582,58 @@ Validation :
 | 341 LPHDF (4 vidéos) | 4 CSV archivés (`5259`, `5293`, `5240`, `5253` frames), `scenes_origin = "template"`, copie docs complète, aucun `projets/`, aucun appel `effectcraft-cli` |
 | 341 + 303 (mixte) | seul le projet ordinaire est produit ; `videoSkipNames` contient le nom LPHDF en minuscules ; projet ordinaire identique à l'ancien pipeline hors version EffectCraft et chemins |
 
+## Optimisation du post-traitement (D-087, 2026-12-21)
+
+Le post-traitement était dominé par A1 (`cropdetect` ffmpeg séquentiel par
+segment), le scan A2 à 1 fps (décodage complet de la vidéo), l'extraction
+séquentielle des 12 frames OCR et le rechargement des sessions PP-OCR à chaque
+projet. Les optimisations sont sans changement de décision, de reason, de
+scale, d'audit ni de JSON (hors champs de timings) :
+
+- **A1 parallèle** : `workers` borne un pool déterministe de `cropdetect` par
+  segment ; les résultats sont réassemblés dans l'ordre d'entrée et la médiane
+  de compensation Y est inchangée.
+- **OCR A2** : frames extraites en parallèle, puis préchargées avant A1 quand
+  le gate est réellement appelé (sonde sur les garde-fous durs de `decide_impl`)
+  ; sessions det/rec persistantes sur tout le lot et partagées entre les
+  dossiers d'une même exécution CLI. `a2_ocr_device = "cuda"` active les
+  sessions GPU (provider CUDA, cuDNN heuristique, TF32 désactivé, verrou
+  matériel) avec préchargement des bibliothèques `nvidia/*/lib` voisines du
+  runtime ; `a2_ocr_cpu_onnxruntime` assure le repli CPU si le runtime GPU est
+  introuvable, et un échec du provider CUDA retombe sur une session CPU avec
+  le même runtime. Le runtime GPU de production est celui du venv TransNet
+  (`/mnt/venv_ext4/transnet_cv5_env/.../onnxruntime/capi/libonnxruntime.so.1.23.2`).
+- **Scan A2** : réutilisation des specs `ffprobe`, `a2_band_threads` pour le
+  décodeur ffmpeg du scan (64 en production ; la sortie brute est identique),
+  calcul parallèle des statistiques par rangée et de la médiane temporelle
+  sans la matrice d'histogrammes de 132 Mio. Avec `overlap_stages = true`, le
+  scan est préparé avant A1 puis A1 recouvre l'OCR et la décision A2.
+- **Concurrence optionnelle** : `project_concurrency` traite plusieurs projets
+  simultanément avec le runtime OCR partagé ; `1` reste le défaut.
+- Les options ajoutées à `PostConfig` gardent leurs valeurs historiques par
+  défaut (`workers = 1`, `project_concurrency = 1`, `overlap_stages = false`,
+  `a2_ocr_device = "cpu"`, `a2_band_threads = 0`, `a2_ocr_auto_cuda_libs =
+  true`) ; `config/config.toml` active les valeurs validées ci-dessous.
+
+Mesures sur copies `/tmp` des lots réels, `post run --no-email`, baseline
+avant optimisation puis configuration de production GPU :
+
+| Lot | Baseline | Optimisé | A1 baseline → optimisé | A2 baseline → optimisé | OCR optimisé |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 237 Camille | 16,70 s | 6,16 s | 8,06 → 2,45 s | 8,47 → 5,99 s | 2,91 s |
+| 264 Camille | 50,11 s | 12,66 s | 31,56 → 6,82 s | 18,30 → 11,32 s | 5,70 s |
+| 266 Camille | 9,89 s | 4,40 s | 7,44 → 2,29 s | 2,31 → 1,98 s | — |
+| 271 Camille | 9,37 s | 2,86 s | 7,57 → 1,47 s | 1,69 → 1,29 s | — |
+| 273 Camille | 5,55 s | 1,67 s | 4,21 → 0,75 s | 1,24 → 0,82 s | — |
+| **Somme** | **91,8 s** | **28,2 s** | | | |
+
+Temps CPU cumulé : `user` 451,7 s → 442,5 s, `sys` 48,3 s → 51,2 s (le GPU
+décharge l'inférence OCR). La parité a été vérifiée sur les cinq lots : JSON
+`post.json`, `review.json`, `audit.json`, `_mission.json` identiques après
+normalisation des chemins et des seuls timings, projets `_assist.ecproj`
+identiques octet pour octet, et parité OCR CPU/CUDA stricte (même texte,
+score, bbox et décision).
+
 ## Configuration
 
 Extrait de `config/config.toml` (production) ; les indicateurs opt-in (`mission_template`, `a1_native_ambiguous_guard`, `a1_66m_prior`, `a2_review_triage`, `a2_ocr`, `a2_logo_prior`, `a2_logo_detector`, `mission_overlay`, `a7_global_fallback`) valent `false` par défaut dans `PostConfig::default()` et `a2_emission_priors` est vide par défaut :
@@ -620,7 +674,16 @@ a2_ocr = true
 a2_ocr_det = "qa/PP-OCRv6_det_small.onnx"
 a2_ocr_rec = "qa/PP-OCRv6_rec_small.onnx"
 a2_ocr_threads = 8
-# a2_ocr_onnxruntime = "/chemin/vers/libonnxruntime.so"
+# D-087 : OCR CUDA via le runtime du venv TransNet, repli CPU si absent.
+a2_ocr_onnxruntime = "/mnt/venv_ext4/transnet_cv5_env/lib/python3.11/site-packages/onnxruntime/capi/libonnxruntime.so.1.23.2"
+a2_ocr_cpu_onnxruntime = "/home/kidpixel/workflow-rs/vendor/libonnxruntime.so.1.23.2"
+a2_ocr_device = "cuda"
+a2_ocr_auto_cuda_libs = true
+# D-087 : parallélisme validé sur copies (237/264/266/271/273).
+workers = 24
+project_concurrency = 1
+overlap_stages = true
+a2_band_threads = 64
 # Registre spatial des logos source (D-052), pilote activé (D-062).
 a2_logo_prior = true
 a2_logo_catalog = "qa/source_logos.toml"

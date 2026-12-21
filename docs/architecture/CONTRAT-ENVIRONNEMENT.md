@@ -457,16 +457,25 @@ lot ambigu ou un cache mission absent conserve le comportement historique, et
 modifier `template.prefix` (vide pour un déclenchement mission).
 
 Depuis D-051, `steps.step8.post.a2_ocr` (défaut `false`) active un gate OCR
-opt-in du candidat A2 : 12 frames, PP-OCRv6 det/rec CPU, fusion des boîtes
+opt-in du candidat A2 : 12 frames, PP-OCRv6 det/rec (CPU par défaut), fusion des boîtes
 d'une même ligne, veto si le texte change et confirmation d'un bandeau
 stable. `a2_ocr_threads` règle les threads intra-op de chaque session
 (défaut 2, 8 dans `config/config.toml`) ; les deux sessions sont
-séquentielles. La preuve est ajoutée sous `details.ocr` dans `post.json` (champs
+séquentielles. Depuis D-087, `a2_ocr_device = "cuda"` (opt-in, actif en
+production avec le runtime GPU du venv TransNet) exécute les sessions sur le
+provider CUDA sous verrou matériel, avec préchargement des bibliothèques
+`nvidia/*/lib` voisines du runtime (`a2_ocr_cuda_lib_dirs` pour des chemins
+supplémentaires, `a2_ocr_auto_cuda_libs` pour la découverte) et repli CPU via
+`a2_ocr_cpu_onnxruntime` si le runtime GPU est introuvable. Les sessions sont
+persistantes sur un lot et partagées entre dossiers. La preuve est ajoutée sous `details.ocr` dans `post.json` (champs
 additifs, schéma `post.json` inchangé) ; les bandeaux sombres restent en
 `review` avec `details.scale_target`. Les modèles sont configurables via
 `a2_ocr_det` et `a2_ocr_rec` (relatifs à `paths.models`), le runtime via
 `a2_ocr_onnxruntime`. Sans flag ou sans modèle, la décision A2 actuelle
-s'applique.
+s'applique. Les options de parallélisme post-traitement (`workers`,
+`project_concurrency`, `overlap_stages`, `a2_band_threads`) sont documentées
+dans `docs/lots/LOT-9-POST-STEP8.md` (D-087) ; leurs valeurs par défaut
+restent séquentielles/historiques.
 
 Depuis D-064, `[email_proxy]` résout les missions de recadrage depuis
 `email_proxy.php` et les met en cache dans une base SQLite dédiée

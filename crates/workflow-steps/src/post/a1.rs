@@ -12,6 +12,7 @@
 use crate::post::detect::{cropdetect, native_letterbox, Crop, NativeLetterbox, NativeParams};
 use crate::post::ecproj::{CompMeta, Segment};
 use crate::post::model::{Action, Decision};
+use crate::post::parallel::parallel_map;
 use anyhow::Result;
 use serde_json::{json, Map, Value};
 use std::collections::HashSet;
@@ -47,6 +48,9 @@ pub struct A1Options {
     /// Prior d'émission : tout `apply` A1 d'un projet identifié `66 Minutes`
     /// repasse en revue (inserts letterboxés récurrents).
     pub review_prior: bool,
+    /// Travailleurs parallèles pour les `cropdetect` par segment. 1 =
+    /// séquentiel historique.
+    pub workers: usize,
 }
 
 impl Default for A1Options {
@@ -57,6 +61,7 @@ impl Default for A1Options {
             refine_native: false,
             native_ambiguous_guard: false,
             review_prior: false,
+            workers: 1,
         }
     }
 }
@@ -132,117 +137,27 @@ pub fn decide_a1(
             json!({"width": meta.width, "height": meta.height}),
         )];
     }
-    let mut decisions = Vec::new();
+    let results = parallel_map(segments, options.workers, |_, segment| {
+        decide_segment_media(
+            segment,
+            video,
+            ffmpeg,
+            meta,
+            source_width,
+            source_height,
+            options,
+        )
+    });
+    assemble_a1_decisions(results)
+}
+
+/// Assemble les résultats par segment dans l'ordre d'entrée, puis ajoute la
+/// revue de compensation Y médiane. Utilisé aussi par l'overlap A1/scan A2
+/// avec un pool de travailleurs qui s'élargit après le scan.
+fn assemble_a1_decisions(results: Vec<(Decision, Option<f64>)>) -> Vec<Decision> {
+    let mut decisions = Vec::with_capacity(results.len() + 1);
     let mut position_deltas = Vec::new();
-    for segment in segments {
-        let duration = (segment.duration() - 0.1).clamp(0.3, 4.0);
-        let crops = match cropdetect(ffmpeg, video, segment.start + 0.05, duration) {
-            Ok(crops) => crops,
-            Err(error) => {
-                decisions.push(Decision::review(
-                    "A1",
-                    segment.name.clone(),
-                    format!("cropdetect en échec: {error}"),
-                    0.2,
-                    json!({"start": round_to(segment.start, 3), "end": round_to(segment.end, 3)}),
-                ));
-                continue;
-            }
-        };
-        let (mut decision, mut delta) =
-            decide_segment(segment, &crops, meta, source_width, source_height, options);
-        let mut native_confirmed = false;
-        let mut native_attempted = false;
-        if options.refine_native && decision.action == Action::Apply {
-            native_attempted = true;
-            match refine_native(
-                segment,
-                &crops,
-                &decision,
-                video,
-                ffmpeg,
-                meta,
-                source_width,
-                source_height,
-                options,
-            ) {
-                Ok(Some((refined, refined_delta))) => {
-                    native_confirmed = true;
-                    decision = refined;
-                    delta = refined_delta;
-                }
-                Ok(None) => {}
-                Err(error) => tracing::warn!(
-                    segment = %segment.name,
-                    error = %error,
-                    "A1: raffinement natif ignoré, décision cropdetect conservée"
-                ),
-            }
-        }
-        if options.native_ambiguous_guard
-            && decision.action == Action::Apply
-            && ambiguous_letterbox(&decision.details)
-        {
-            // Le natif n'est jamais rejoué : si `refine_native` l'a déjà
-            // tenté, son verdict (confirmé ou non) est définitif. Quand le
-            // garde-fou est seul actif, le natif sert uniquement de second
-            // avis : il ne réécrit pas la géométrie de l'apply.
-            let confirmed = if native_confirmed {
-                true
-            } else if native_attempted {
-                false
-            } else {
-                match refine_native(
-                    segment,
-                    &crops,
-                    &decision,
-                    video,
-                    ffmpeg,
-                    meta,
-                    source_width,
-                    source_height,
-                    options,
-                ) {
-                    Ok(Some(_)) => true,
-                    Ok(None) => false,
-                    Err(error) => {
-                        tracing::warn!(
-                            segment = %segment.name,
-                            error = %error,
-                            "A1: garde-fou ambigu, natif indisponible"
-                        );
-                        false
-                    }
-                }
-            };
-            if !confirmed {
-                if let Value::Object(object) = &mut decision.details {
-                    object.insert("a1_ambiguous_guard".into(), json!(true));
-                    object.insert("a1_ambiguous_reason".into(), json!("native_not_confirmed"));
-                }
-                decision = Decision::review(
-                    "A1",
-                    decision.target.clone(),
-                    "bande 950–990 px ambiguë (scène sombre ou letterbox), natif non confirmé",
-                    0.35,
-                    decision.details.clone(),
-                );
-                delta = None;
-            }
-        }
-        if options.review_prior && decision.action == Action::Apply {
-            if let Value::Object(object) = &mut decision.details {
-                object.insert("a1_emission_prior".into(), json!("66 Minutes"));
-            }
-            decision = Decision::review(
-                "A1",
-                decision.target.clone(),
-                "prior d'émission 66 Minutes : insert letterboxé, revue systématique",
-                0.35,
-                decision.details.clone(),
-            );
-            delta = None;
-        }
+    for (decision, delta) in results {
         if let Some(delta) = delta {
             position_deltas.push(delta);
         }
@@ -268,6 +183,129 @@ pub fn decide_a1(
         ));
     }
     decisions
+}
+
+#[allow(clippy::too_many_arguments)]
+fn decide_segment_media(
+    segment: &Segment,
+    video: &Path,
+    ffmpeg: &Path,
+    meta: &CompMeta,
+    source_width: u32,
+    source_height: u32,
+    options: &A1Options,
+) -> (Decision, Option<f64>) {
+    let duration = (segment.duration() - 0.1).clamp(0.3, 4.0);
+    let crops = match cropdetect(ffmpeg, video, segment.start + 0.05, duration) {
+        Ok(crops) => crops,
+        Err(error) => {
+            return (
+                Decision::review(
+                    "A1",
+                    segment.name.clone(),
+                    format!("cropdetect en échec: {error}"),
+                    0.2,
+                    json!({"start": round_to(segment.start, 3), "end": round_to(segment.end, 3)}),
+                ),
+                None,
+            );
+        }
+    };
+    let (mut decision, mut delta) =
+        decide_segment(segment, &crops, meta, source_width, source_height, options);
+    let mut native_confirmed = false;
+    let mut native_attempted = false;
+    if options.refine_native && decision.action == Action::Apply {
+        native_attempted = true;
+        match refine_native(
+            segment,
+            &crops,
+            &decision,
+            video,
+            ffmpeg,
+            meta,
+            source_width,
+            source_height,
+            options,
+        ) {
+            Ok(Some((refined, refined_delta))) => {
+                native_confirmed = true;
+                decision = refined;
+                delta = refined_delta;
+            }
+            Ok(None) => {}
+            Err(error) => tracing::warn!(
+                segment = %segment.name,
+                error = %error,
+                "A1: raffinement natif ignoré, décision cropdetect conservée"
+            ),
+        }
+    }
+    if options.native_ambiguous_guard
+        && decision.action == Action::Apply
+        && ambiguous_letterbox(&decision.details)
+    {
+        // Le natif n'est jamais rejoué : si `refine_native` l'a déjà
+        // tenté, son verdict (confirmé ou non) est définitif. Quand le
+        // garde-fou est seul actif, le natif sert uniquement de second
+        // avis : il ne réécrit pas la géométrie de l'apply.
+        let confirmed = if native_confirmed {
+            true
+        } else if native_attempted {
+            false
+        } else {
+            match refine_native(
+                segment,
+                &crops,
+                &decision,
+                video,
+                ffmpeg,
+                meta,
+                source_width,
+                source_height,
+                options,
+            ) {
+                Ok(Some(_)) => true,
+                Ok(None) => false,
+                Err(error) => {
+                    tracing::warn!(
+                        segment = %segment.name,
+                        error = %error,
+                        "A1: garde-fou ambigu, natif indisponible"
+                    );
+                    false
+                }
+            }
+        };
+        if !confirmed {
+            if let Value::Object(object) = &mut decision.details {
+                object.insert("a1_ambiguous_guard".into(), json!(true));
+                object.insert("a1_ambiguous_reason".into(), json!("native_not_confirmed"));
+            }
+            decision = Decision::review(
+                "A1",
+                decision.target.clone(),
+                "bande 950–990 px ambiguë (scène sombre ou letterbox), natif non confirmé",
+                0.35,
+                decision.details.clone(),
+            );
+            delta = None;
+        }
+    }
+    if options.review_prior && decision.action == Action::Apply {
+        if let Value::Object(object) = &mut decision.details {
+            object.insert("a1_emission_prior".into(), json!("66 Minutes"));
+        }
+        decision = Decision::review(
+            "A1",
+            decision.target.clone(),
+            "prior d'émission 66 Minutes : insert letterboxé, revue systématique",
+            0.35,
+            decision.details.clone(),
+        );
+        delta = None;
+    }
+    (decision, delta)
 }
 
 fn decide_segment(

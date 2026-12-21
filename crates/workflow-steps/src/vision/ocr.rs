@@ -5,11 +5,15 @@
 //! les boîtes retournées.
 
 use crate::vision::frame::{resize_bilinear, BgrFrame};
-use crate::vision::inference::cpu_session;
+use crate::vision::inference::{cpu_session, init_ort_with_cuda};
+use crate::vision::logo_detector::ExecutionDevice;
 use anyhow::{ensure, Context, Result};
+use ort::execution_providers::cuda::{CUDAExecutionProvider, CuDNNConvAlgorithmSearch};
+use ort::execution_providers::CPUExecutionProvider;
+use ort::session::builder::GraphOptimizationLevel;
 use ort::session::Session;
 use ort::value::Tensor;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 pub const OCR_DET_FILENAME: &str = "PP-OCRv6_det_small.onnx";
 pub const OCR_REC_FILENAME: &str = "PP-OCRv6_rec_small.onnx";
@@ -35,6 +39,62 @@ pub(crate) struct DetBox {
     pub(crate) bbox: [i64; 4],
 }
 
+/// Configuration d'ouverture d'une session OCR (runtime et périphérique).
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct OcrSessionConfig<'a> {
+    pub(crate) onnxruntime: Option<&'a Path>,
+    pub(crate) device: ExecutionDevice,
+    pub(crate) intra_threads: Option<usize>,
+    pub(crate) cuda_lib_dirs: &'a [PathBuf],
+    pub(crate) auto_cuda_libs: bool,
+}
+
+fn build_session(model: &Path, config: &OcrSessionConfig<'_>) -> Result<Session> {
+    if config.device == ExecutionDevice::Cpu {
+        return cpu_session(model, config.onnxruntime, config.intra_threads);
+    }
+    init_ort_with_cuda(
+        config.onnxruntime,
+        config.device,
+        config.cuda_lib_dirs,
+        config.auto_cuda_libs,
+    )?;
+    let attempt = (|| -> Result<Session> {
+        let mut builder = Session::builder()?
+            .with_optimization_level(GraphOptimizationLevel::Level3)?
+            .with_parallel_execution(false)?
+            .with_memory_pattern(false)?
+            .with_execution_providers([
+                CUDAExecutionProvider::default()
+                    .with_device_id(0)
+                    .with_conv_algorithm_search(CuDNNConvAlgorithmSearch::Heuristic)
+                    .with_tf32(false)
+                    .build()
+                    .error_on_failure(),
+                CPUExecutionProvider::default().build(),
+            ])
+            .context("enregistrement des execution providers ONNX Runtime")?;
+        if let Some(threads) = config.intra_threads {
+            builder = builder
+                .with_intra_threads(threads.max(1))
+                .context("configuration des threads intra-op ONNX")?;
+        }
+        builder
+            .commit_from_file(model)
+            .with_context(|| format!("ouverture du modèle ONNX {}", model.display()))
+    })();
+    match attempt {
+        Ok(session) => Ok(session),
+        Err(error) => {
+            tracing::warn!(
+                error = %error,
+                "OCR A2: provider CUDA indisponible, repli de la session sur le CPU"
+            );
+            cpu_session(model, config.onnxruntime, config.intra_threads)
+        }
+    }
+}
+
 pub(crate) struct DetEngine {
     session: Session,
     output_name: String,
@@ -46,7 +106,18 @@ impl DetEngine {
         onnxruntime: Option<&Path>,
         intra_threads: Option<usize>,
     ) -> Result<Self> {
-        let session = cpu_session(model, onnxruntime, intra_threads)
+        let config = OcrSessionConfig {
+            onnxruntime,
+            device: ExecutionDevice::Cpu,
+            intra_threads,
+            cuda_lib_dirs: &[],
+            auto_cuda_libs: false,
+        };
+        Self::load_with(model, &config)
+    }
+
+    pub(crate) fn load_with(model: &Path, config: &OcrSessionConfig<'_>) -> Result<Self> {
+        let session = build_session(model, config)
             .with_context(|| format!("ouverture du modèle OCR det {}", model.display()))?;
         ensure!(
             session.inputs.len() == 1,
@@ -274,7 +345,18 @@ impl RecEngine {
         onnxruntime: Option<&Path>,
         intra_threads: Option<usize>,
     ) -> Result<Self> {
-        let session = cpu_session(model, onnxruntime, intra_threads)
+        let config = OcrSessionConfig {
+            onnxruntime,
+            device: ExecutionDevice::Cpu,
+            intra_threads,
+            cuda_lib_dirs: &[],
+            auto_cuda_libs: false,
+        };
+        Self::load_with(model, &config)
+    }
+
+    pub(crate) fn load_with(model: &Path, config: &OcrSessionConfig<'_>) -> Result<Self> {
+        let session = build_session(model, config)
             .with_context(|| format!("ouverture du modèle OCR rec {}", model.display()))?;
         ensure!(
             session.outputs.len() == 1,

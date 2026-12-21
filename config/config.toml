@@ -248,13 +248,29 @@ a2_ocr = true
 # Modèles PP-OCRv6, relatifs à paths.models ou absolus.
 a2_ocr_det = "qa/PP-OCRv6_det_small.onnx"
 a2_ocr_rec = "qa/PP-OCRv6_rec_small.onnx"
-# Bibliothèque ONNX Runtime locale (copie vendor/, indépendante de l'archive legacy).
-a2_ocr_onnxruntime = "/home/kidpixel/workflow-rs/vendor/libonnxruntime.so.1.23.2"
+# Runtime ONNX Runtime du gate OCR A2. En CUDA, on utilise le runtime GPU du
+# venv TransNet (`onnxruntime-gpu 1.23.2`), avec découverte automatique des
+# bibliothèques CUDA/cuDNN `nvidia/*/lib` voisines. Si ce runtime GPU est
+# introuvable, `a2_ocr_cpu_onnxruntime` sert de repli CPU sans changer les
+# décisions OCR.
+a2_ocr_onnxruntime = "/mnt/venv_ext4/transnet_cv5_env/lib/python3.11/site-packages/onnxruntime/capi/libonnxruntime.so.1.23.2"
+a2_ocr_cpu_onnxruntime = "/home/kidpixel/workflow-rs/vendor/libonnxruntime.so.1.23.2"
+a2_ocr_device = "cuda"
+a2_ocr_auto_cuda_libs = true
 # Threads intra-op par session PP-OCRv6 det/rec (les deux sessions sont
 # séquentielles). Mesuré sur le Ryzen 1920X (24 threads) : 2 threads = 23,6 s,
 # 8 = 13,2 s, 12 = 12,5 s pour les 12 échantillons A2 de `54`. 8 est retenu :
 # il laisse de la marge à ffmpeg/A1 et au serveur, 12 n'apporte que ~5 %.
 a2_ocr_threads = 8
+# Parallélisation du post-traitement, validée sur copies des lots 237/264/
+# 266/271/273 (parité JSON et .ecproj octet pour octet) : A1 par cropdetect
+# parallèles, frames OCR parallèles, sessions OCR persistantes sur le lot,
+# scan A2 préalable puis recouvrement A1/OCR. `a2_band_threads = 64` accélère
+# le décodage ffmpeg du scan sans changer les frames (H.264 1080p long).
+workers = 24
+project_concurrency = 1
+overlap_stages = true
+a2_band_threads = 64
 # Registre spatial des logos de programme (D-052), annotation et exclusion OCR.
 # Activé en pilote contrôlé (D-062) : A2 peut créer un `apply` sur un logo
 # source reconnu. Le détecteur YOLOX reste désactivé (`a2_logo_detector`).

@@ -445,6 +445,25 @@ impl Config {
                 "steps.step8.post.a2_logo_detector_model est vide".into(),
             ));
         }
+        if !matches!(
+            post.a2_ocr_device.trim().to_ascii_lowercase().as_str(),
+            "cpu" | "cuda" | "gpu"
+        ) {
+            return Err(ConfigError::Invalid(
+                "steps.step8.post.a2_ocr_device doit être cpu ou cuda".into(),
+            ));
+        }
+        if post.workers == 0 {
+            return Err(ConfigError::Invalid(
+                "steps.step8.post.workers doit être strictement positif".into(),
+            ));
+        }
+        if post.project_concurrency == 0 {
+            return Err(ConfigError::Invalid(
+                "steps.step8.post.project_concurrency doit être strictement positif".into(),
+            ));
+        }
+        // `a2_band_threads == 0` laisse ffmpeg choisir (défaut historique).
         Ok(())
     }
 
@@ -1196,6 +1215,20 @@ pub struct PostConfig {
     /// Threads intra-op ONNX par session det/rec du gate A2. Les deux
     /// sessions sont séquentielles ; cette valeur borne chacune d'elles.
     pub a2_ocr_threads: usize,
+    /// Périphérique du gate OCR A2 : `cpu` (défaut) ou `cuda`.
+    pub a2_ocr_device: String,
+    /// Runtime CPU de repli quand `a2_ocr_device = "cuda"` mais que le runtime
+    /// GPU configuré dans `a2_ocr_onnxruntime` est introuvable.
+    pub a2_ocr_cpu_onnxruntime: Option<PathBuf>,
+    /// Répertoires CUDA/cuDNN supplémentaires pour le runtime OCR A2.
+    pub a2_ocr_cuda_lib_dirs: Vec<PathBuf>,
+    /// Ajoute automatiquement les répertoires `nvidia/*/lib` voisins de
+    /// `a2_ocr_onnxruntime` (site-packages Python) pour le gate OCR CUDA.
+    pub a2_ocr_auto_cuda_libs: bool,
+    /// Threads du décodeur ffmpeg pour le scan A2 des bandes (0 = défaut
+    /// ffmpeg). Un décode H.264 1080p long gagne à dépasser le nombre de
+    /// cœurs logiques ; la sortie reste identique.
+    pub a2_band_threads: usize,
     /// Registre spatial des logos de programme (D-052). Désactivé par défaut :
     /// la décision A2 reste strictement inchangée. Activé, il annote le logo
     /// et retire son texte du groupe OCR dominant.
@@ -1228,6 +1261,14 @@ pub struct PostConfig {
     pub a2_mission_mask: bool,
     /// A7 : fallback global par titre (−30 j / +1 j) ; une mission `no_logo` retrouvée produit un noop, jamais une revue `video_not_in_mission`. Désactivé par défaut.
     pub a7_global_fallback: bool,
+    /// Travailleurs médias parallèles du post-traitement (cropdetect A1 et
+    /// extraction des frames OCR A2). 1 = séquentiel historique.
+    pub workers: usize,
+    /// Nombre de projets traités simultanément dans une même exécution post.
+    /// 1 = séquentiel historique.
+    pub project_concurrency: usize,
+    /// Exécute A1 et A2 (bandes + OCR) en parallèle dans un même projet.
+    pub overlap_stages: bool,
 }
 
 impl Default for PostConfig {
@@ -1257,6 +1298,11 @@ impl Default for PostConfig {
             a2_ocr_rec: PathBuf::from("qa/PP-OCRv6_rec_small.onnx"),
             a2_ocr_onnxruntime: None,
             a2_ocr_threads: 2,
+            a2_ocr_device: "cpu".into(),
+            a2_ocr_cpu_onnxruntime: None,
+            a2_ocr_cuda_lib_dirs: Vec::new(),
+            a2_ocr_auto_cuda_libs: true,
+            a2_band_threads: 0,
             a2_logo_prior: false,
             a2_logo_catalog: PathBuf::from("qa/source_logos.toml"),
             a2_logo_detector: false,
@@ -1272,6 +1318,9 @@ impl Default for PostConfig {
             mission_end_card_max_s: 5.0,
             a2_mission_mask: false,
             a7_global_fallback: false,
+            workers: 1,
+            project_concurrency: 1,
+            overlap_stages: false,
         }
     }
 }

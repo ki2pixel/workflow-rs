@@ -4,7 +4,7 @@ Ce document enregistre les décisions architecturales et techniques durables de
 workflow-rs. Les écarts de comportement legacy sont détaillés dans
 `parity/DRIFT.md`.
 
-> **Politique de conservation** : les décisions actives D-041 → D-086 restent
+> **Politique de conservation** : les décisions actives D-041 → D-087 restent
 > en texte intégral. L'historique de bootstrap, les audits d'octobre 2026, les
 > décisions fondatrices D-028 → D-040 et les brouillons D-058 sont conservés
 > dans
@@ -17,13 +17,61 @@ workflow-rs. Les écarts de comportement legacy sont détaillés dans
 
 | Bloc | Décisions | Emplacement |
 | --- | --- | --- |
-| Journal actif récent | D-086 → D-060 | ci-dessous |
+| Journal actif récent | D-087 → D-060 | ci-dessous |
 | Journal actif consolidé | D-058 → D-041 | ci-dessous |
 | Numéro réservé | D-059 (option C A1, non ouverte) | voir D-058 |
 | Fondations, QA et bypass | D-040 → D-028 | [archive](file:///home/kidpixel/workflow-rs/memory-bank/archives/decisionLog-archive-2026-10.md) |
 | Écarts legacy | D-027 → D-001 | tableau ci-dessous ; détail `parity/DRIFT.md` |
 | Bootstrap, migration et audits | 2026-10-22 → 2026-10-24 | archive |
 | Brouillons D-058 | calibration v2, proposition | archive |
+
+## 2026-12-21 — D-087 : accélération du post-traitement A1/A2 (parallélisme et OCR CUDA)
+
+- **Contexte** : sur les lots réels, le post-STEP8 était dominé par A1
+  (`cropdetect` ffmpeg séquentiel par segment) et A2 (scan complet à 1 fps,
+  extraction séquentielle des 12 frames OCR, sessions PP-OCR rechargées à
+  chaque projet). Priorité : temps mural d'abord, travail CPU/énergie ensuite,
+  à parité de décisions, JSON et `.ecproj` assisté.
+- **Décision** :
+  1. `workers` (défaut 1) : pool déterministe `parallel_map` pour les
+     `cropdetect` A1 et l'extraction des frames OCR ; les décisions et la
+     médiane Y sont réassemblées dans l'ordre historique.
+  2. `a2_ocr_device = "cuda"` (opt-in, défaut `cpu`), runtime GPU du venv
+     TransNet (`libonnxruntime.so.1.23.2`), préchargement `LD_LIBRARY_PATH` +
+     `RTLD_GLOBAL` des bibliothèques `nvidia/*/lib` voisines
+     (`a2_ocr_auto_cuda_libs`, `a2_ocr_cuda_lib_dirs`), provider CUDA avec
+     cuDNN heuristique et TF32 désactivé, verrou matériel partagé ; repli CPU
+     de session si CUDA échoue et runtime CPU de repli
+     (`a2_ocr_cpu_onnxruntime`) si le runtime GPU est introuvable. Un
+     `A2OcrRuntime` persistant partage les sessions sur tout le lot, y compris
+     entre dossiers en CLI.
+  3. Scan A2 : réutilisation des specs `ffprobe` du post, `a2_band_threads`
+     pour le décodeur ffmpeg (64 en production, sortie brute identique),
+     statistiques par rangée et médiane temporelle parallèles sans matrice
+     d'histogrammes de 132 Mio.
+  4. `overlap_stages = true` : avec OCR, le scan A2 est préparé avant A1, les
+     12 frames OCR ne sont préchargées que si la sonde `ocr_gate_needed`
+     confirme l'appel au gate, puis A1 recouvre l'inférence OCR. Sans OCR, A1
+     et le scan restent lancés ensemble. `project_concurrency` (défaut 1)
+     permet en option plusieurs projets simultanés.
+  5. Valeurs par défaut du code conservées historiques ; `config/config.toml`
+     active `workers = 24`, `overlap_stages = true`, `a2_band_threads = 64`,
+     `a2_ocr_device = "cuda"` avec le runtime TransNet et le repli
+     `vendor/libonnxruntime.so.1.23.2`.
+- **Alternatives écartées** : `-hwaccel cuda` sur le scan A2 (aucun gain,
+  échec NVDEC local) ; borner `-threads` de `cropdetect` (change le nombre de
+  crops ffmpeg et donc le JSON) ; recouvrement A1 avec le décodage du scan
+  (gain marginal, forte contention CPU) ; `project_concurrency > 1` par
+  défaut (les étapes saturent déjà les cœurs).
+- **Validation** : sur copies `/tmp` des lots `237/264/266/271/273`,
+  somme des temps muraux 91,8 s → 28,2 s (237 : 16,70 → 6,16 s ; 264 :
+  50,11 → 12,66 s ; 266 : 9,89 → 4,40 s ; 271 : 9,37 → 2,86 s ; 273 :
+  5,55 → 1,67 s), CPU `user` 451,7 → 442,5 s. Parité stricte des JSON
+  normalisés (hors chemins et timings), des `_assist.ecproj` à l'octet et de
+  l'OCR CPU/CUDA. `cargo fmt --check`, `cargo clippy --workspace --all-targets
+  -- -D warnings`, `cargo test --workspace` et build release
+  `workflow-server`/`workflow-cli` verts ; détail dans
+  `docs/lots/LOT-9-POST-STEP8.md`.
 
 ## 2026-12-21 — D-086 : décommissionnement du legacy Python et archivage
 

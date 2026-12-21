@@ -12,20 +12,26 @@
 //! quand un overlay déclaré cache ce logo, son veto « logo seul » est
 //! neutralisé.
 
-use crate::post::detect::{band_candidates, probe_video, BandCandidate, VideoSpecs};
+use crate::post::detect::{
+    band_candidates, band_candidates_with_options, probe_video, BandCandidate, VideoSpecs,
+};
 use crate::post::ecproj::{CompMeta, Segment};
 use crate::post::model::{Action, Decision};
 use crate::post::overlay::OverlayMask;
-use crate::vision::frame::{grab_frame, sample_time, FrameCache, SAMPLE_COUNT};
-use crate::vision::ocr::{DetEngine, RecEngine};
+use crate::post::parallel::parallel_map;
+use crate::vision::frame::{grab_frame, sample_time, BgrFrame, FrameCache, SAMPLE_COUNT};
+use crate::vision::logo_detector::ExecutionDevice;
+use crate::vision::ocr::{DetEngine, OcrSessionConfig, RecEngine};
 use crate::vision::source_logo::{bbox_area, bbox_intersection_area, clip_bbox, SourceLogoPrior};
 use crate::vision::text::normalize_text;
 use anyhow::{Context, Result};
 use serde_json::{json, Map, Value};
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
+use std::sync::Mutex;
 use std::time::Instant;
+use workflow_core::HardwareLock;
 use workflow_schema::round::round_to;
 
 const BANNER_MIN_WIDTH: f64 = 0.50;
@@ -78,6 +84,72 @@ pub struct A2OcrOptions {
     /// Threads intra-op par session det/rec. Les deux sessions tournent
     /// séquentiellement, pas en parallèle.
     pub intra_threads: usize,
+    /// `cpu` (défaut) ou `cuda` pour les sessions ONNX PP-OCR.
+    pub device: ExecutionDevice,
+    /// Répertoires CUDA/cuDNN supplémentaires pour le runtime OCR.
+    pub cuda_lib_dirs: Vec<PathBuf>,
+    /// Découvre les répertoires `nvidia/*/lib` voisins de `onnxruntime`.
+    pub auto_cuda_libs: bool,
+    /// Verrou matériel partagé (obligatoire quand le provider CUDA est actif).
+    pub hardware_lock: PathBuf,
+    /// Travailleurs parallèles pour l'extraction des 12 frames OCR.
+    pub frame_workers: usize,
+}
+
+/// Sessions OCR A2 réutilisées sur tout un lot de post-traitement.
+///
+/// Le chargement des modèles PP-OCR est coûteux ; une seule paire det/rec
+/// reste ouverte pour les projets successifs. En CUDA, le verrou matériel
+/// est conservé avec les sessions et relâché après leur destruction.
+pub(crate) struct A2OcrRuntime {
+    options: A2OcrOptions,
+    det: Option<DetEngine>,
+    rec: Option<RecEngine>,
+    lock: Option<HardwareLock>,
+}
+
+impl A2OcrRuntime {
+    pub(crate) fn new(options: A2OcrOptions) -> Self {
+        Self {
+            options,
+            det: None,
+            rec: None,
+            lock: None,
+        }
+    }
+
+    fn engines(&mut self) -> Result<(&mut DetEngine, &mut RecEngine)> {
+        if self.det.is_none() || self.rec.is_none() {
+            let mut device = self.options.device;
+            if device == ExecutionDevice::Cuda {
+                match HardwareLock::acquire(&self.options.hardware_lock, false) {
+                    Ok(lock) => self.lock = Some(lock),
+                    Err(error) => {
+                        tracing::warn!(
+                            error = %error,
+                            "OCR A2: verrou matériel indisponible, repli de la session sur le CPU"
+                        );
+                        device = ExecutionDevice::Cpu;
+                    }
+                }
+            }
+            let config = OcrSessionConfig {
+                onnxruntime: self.options.onnxruntime.as_deref(),
+                device,
+                intra_threads: Some(self.options.intra_threads.max(1)),
+                cuda_lib_dirs: &self.options.cuda_lib_dirs,
+                auto_cuda_libs: self.options.auto_cuda_libs,
+            };
+            let det = DetEngine::load_with(&self.options.det_model, &config)?;
+            let rec = RecEngine::load_with(&self.options.rec_model, &config)?;
+            self.det = Some(det);
+            self.rec = Some(rec);
+        }
+        match (self.det.as_mut(), self.rec.as_mut()) {
+            (Some(det), Some(rec)) => Ok((det, rec)),
+            _ => anyhow::bail!("moteurs OCR A2 non chargés"),
+        }
+    }
 }
 
 /// Politique A2 attachée à une émission (shadow Corpus 4).
@@ -93,6 +165,8 @@ pub struct A2EmissionPrior {
 #[derive(Debug, Clone)]
 pub struct A2Options {
     pub margin: f64,
+    /// Threads du décodeur ffmpeg pour le scan des bandes (0 = défaut).
+    pub band_threads: usize,
     pub ocr: Option<A2OcrOptions>,
     /// Triage conservateur des revues validé par le shadow Corpus 4.
     pub triage: bool,
@@ -233,6 +307,85 @@ enum OcrVerdict {
     LogoOnly,
 }
 
+/// Frames OCR extraites avant le lancement d'A1 pour ne pas faire concourir
+/// douze ffmpeg de seek avec les cropdetect A1.
+pub(crate) struct PrecomputedOcrFrames {
+    frames: Vec<Option<BgrFrame>>,
+}
+
+/// Prédit si `decide_impl` appellera le gate OCR (même candidat, mêmes
+/// garde-fous durs) sans lancer l'inférence. Utilisé pour n'extraire les
+/// frames que sur les projets qui en ont réellement besoin.
+pub(crate) fn ocr_gate_needed(
+    segments: &[Segment],
+    candidates: &[BandCandidate],
+    source_height: u32,
+    comp_height: f64,
+    margin: f64,
+) -> bool {
+    struct ProbeGate<'a>(&'a Cell<bool>);
+    impl OcrEvidenceSource for ProbeGate<'_> {
+        fn evidence(&self, _candidate: &BandCandidate) -> Option<A2OcrEvidence> {
+            self.0.set(true);
+            None
+        }
+    }
+    let called = Cell::new(false);
+    let gate = ProbeGate(&called);
+    let _ = decide_impl(
+        segments,
+        candidates,
+        source_height,
+        comp_height,
+        margin,
+        Some(&gate),
+    );
+    called.get()
+}
+
+/// Extrait les 12 frames OCR en parallèle avant A1. Les erreurs sont
+/// journalisées ici puis comptées comme `frame_errors` par le gate, comme
+/// dans l'extraction historique.
+pub(crate) fn preload_ocr_frames(
+    ffmpeg: &Path,
+    video: &Path,
+    specs: &VideoSpecs,
+    workers: usize,
+) -> PrecomputedOcrFrames {
+    let width = specs.width as usize;
+    let height = specs.height as usize;
+    let mut frames = Vec::with_capacity(A2_OCR_SAMPLES);
+    if workers <= 1 {
+        for index in 0..A2_OCR_SAMPLES {
+            let time = sample_time(specs.duration_s, index);
+            match grab_frame(ffmpeg, video, time, width, height) {
+                Ok(frame) => frames.push(frame),
+                Err(error) => {
+                    tracing::warn!(time, error = %error, "extraction de frame A2 OCR en échec");
+                    frames.push(None);
+                }
+            }
+        }
+    } else {
+        let indices: Vec<usize> = (0..A2_OCR_SAMPLES).collect();
+        let extracted = parallel_map(&indices, workers, |_, index| {
+            let time = sample_time(specs.duration_s, *index);
+            let result = grab_frame(ffmpeg, video, time, width, height);
+            (*index, time, result)
+        });
+        for (_index, time, result) in extracted {
+            match result {
+                Ok(frame) => frames.push(frame),
+                Err(error) => {
+                    tracing::warn!(time, error = %error, "extraction de frame A2 OCR en échec");
+                    frames.push(None);
+                }
+            }
+        }
+    }
+    PrecomputedOcrFrames { frames }
+}
+
 struct OcrGate<'a> {
     video: &'a Path,
     ffmpeg: &'a Path,
@@ -241,6 +394,8 @@ struct OcrGate<'a> {
     logo_prior: Option<&'a SourceLogoPrior>,
     logo_coverage: LogoOverlayCoverage,
     frames: Option<&'a FrameCache>,
+    preloaded_frames: Option<&'a PrecomputedOcrFrames>,
+    runtime: &'a Mutex<A2OcrRuntime>,
 }
 
 trait OcrEvidenceSource {
@@ -258,6 +413,8 @@ impl OcrEvidenceSource for OcrGate<'_> {
             self.logo_prior,
             self.logo_coverage,
             self.frames,
+            self.preloaded_frames,
+            self.runtime,
         ) {
             Ok(evidence) => Some(evidence),
             Err(error) => {
@@ -266,6 +423,22 @@ impl OcrEvidenceSource for OcrGate<'_> {
             }
         }
     }
+}
+
+/// Prépare le scan des bandes avant de lancer A1, pour que A1 recouvre
+/// l'OCR A2 plutôt que le décodage ffmpeg du scan des bandes. Retourne
+/// `None` si les specs manquent : `decide_a2` fera alors le probe lui-même.
+pub(crate) fn prepare_band_candidates(
+    ffmpeg: &Path,
+    video: Option<&Path>,
+    specs: Option<&VideoSpecs>,
+    band_threads: usize,
+) -> Option<Result<Vec<BandCandidate>, String>> {
+    let (video, specs) = (video?, specs?);
+    Some(
+        band_candidates_with_options(ffmpeg, video, specs, band_threads)
+            .map_err(|error| format!("{error}")),
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -278,6 +451,10 @@ pub(crate) fn decide_a2(
     source_height: u32,
     options: &A2Options,
     frames: Option<&FrameCache>,
+    specs: Option<&VideoSpecs>,
+    prepared_bands: Option<Result<Vec<BandCandidate>, String>>,
+    precomputed_frames: Option<PrecomputedOcrFrames>,
+    runtime: &Mutex<A2OcrRuntime>,
 ) -> Vec<Decision> {
     let margin = options.margin;
     let ocr = options.ocr.as_ref();
@@ -302,7 +479,21 @@ pub(crate) fn decide_a2(
             json!({"width": meta.width, "height": meta.height}),
         )];
     }
-    let candidates = match band_candidates(ffmpeg, ffprobe, video) {
+    let owned_specs = if specs.is_none() {
+        probe_video(ffprobe, video).ok()
+    } else {
+        None
+    };
+    let resolved_specs = specs.or(owned_specs.as_ref());
+    let candidates = match prepared_bands {
+        Some(Ok(candidates)) => Ok(candidates),
+        Some(Err(error)) => Err(anyhow::anyhow!("{error}")),
+        None => match resolved_specs {
+            Some(specs) => band_candidates_with_options(ffmpeg, video, specs, options.band_threads),
+            None => band_candidates(ffmpeg, ffprobe, video),
+        },
+    };
+    let candidates = match candidates {
         Ok(candidates) => candidates,
         Err(error) => {
             return vec![Decision::review(
@@ -323,13 +514,7 @@ pub(crate) fn decide_a2(
             );
             None
         }
-        Some(_) => match probe_video(ffprobe, video) {
-            Ok(specs) => Some(specs),
-            Err(error) => {
-                tracing::warn!("A2 OCR: ffprobe en échec pour {}: {error}", video.display());
-                None
-            }
-        },
+        Some(_) => resolved_specs.cloned(),
         None => None,
     };
     let gate = match (ocr, ocr_specs.as_ref()) {
@@ -350,6 +535,8 @@ pub(crate) fn decide_a2(
                 None => LogoOverlayCoverage::default(),
             },
             frames,
+            preloaded_frames: precomputed_frames.as_ref(),
+            runtime,
         }),
         _ => None,
     };
@@ -1388,6 +1575,56 @@ fn detection_is_logo(bbox: [i64; 4], prior: &SourceLogoPrior) -> bool {
 }
 
 #[allow(clippy::too_many_arguments)]
+fn detect_ocr_sample(
+    det: &mut DetEngine,
+    rec: &mut RecEngine,
+    frame: &BgrFrame,
+    x0: i64,
+    y0: i64,
+    x1: i64,
+    y1: i64,
+    candidate: &BandCandidate,
+    time: f64,
+) -> Result<(usize, Vec<SampleDetection>)> {
+    let crop = frame.crop(
+        x0 as usize,
+        y0 as usize,
+        (x1 - x0) as usize,
+        (y1 - y0) as usize,
+    );
+    let boxes = det.detect(&crop)?;
+    let texts = rec.recognize(&crop, &boxes)?;
+    let mut detections = Vec::new();
+    for ((text, score), det_box) in texts.into_iter().zip(boxes.iter()) {
+        let clean = text.trim();
+        let normalized = normalize_text(clean);
+        if score < A2_OCR_MIN_SCORE || normalized.chars().count() < A2_OCR_MIN_TEXT_LEN {
+            continue;
+        }
+        let [bx1, by1, bx2, by2] = det_box.bbox;
+        let bbox = [bx1 + x0, by1 + y0, bx2 - bx1, by2 - by1];
+        if box_overlap(bbox, candidate) <= 0.0 {
+            continue;
+        }
+        detections.push(SampleDetection {
+            normalized,
+            text: clean.to_string(),
+            score,
+            bbox,
+        });
+        tracing::debug!(
+            time,
+            text = %clean,
+            score,
+            bbox = ?bbox,
+            "A2 OCR détection"
+        );
+    }
+    let count = detections.len();
+    Ok((count, merge_lines(detections)))
+}
+
+#[allow(clippy::too_many_arguments)]
 fn collect_ocr_evidence(
     video: &Path,
     ffmpeg: &Path,
@@ -1397,6 +1634,8 @@ fn collect_ocr_evidence(
     logo_prior: Option<&SourceLogoPrior>,
     logo_coverage: LogoOverlayCoverage,
     frames: Option<&FrameCache>,
+    preloaded_frames: Option<&PrecomputedOcrFrames>,
+    runtime: &Mutex<A2OcrRuntime>,
 ) -> Result<A2OcrEvidence> {
     let started = Instant::now();
     let x0 = (candidate.x0_src - A2_OCR_MARGIN_PX).max(0);
@@ -1410,25 +1649,13 @@ fn collect_ocr_evidence(
             (y1 - y0).max(0)
         );
     }
-    let mut det = DetEngine::load(
-        &options.det_model,
-        options.onnxruntime.as_deref(),
-        Some(options.intra_threads.max(1)),
-    )
-    .with_context(|| {
+    let mut runtime_guard = runtime
+        .lock()
+        .map_err(|_| anyhow::anyhow!("verrou OCR A2 empoisonné"))?;
+    let (det, rec) = runtime_guard.engines().with_context(|| {
         format!(
-            "ouverture du modèle A2 OCR det {}",
-            options.det_model.display()
-        )
-    })?;
-    let mut rec = RecEngine::load(
-        &options.rec_model,
-        options.onnxruntime.as_deref(),
-        Some(options.intra_threads.max(1)),
-    )
-    .with_context(|| {
-        format!(
-            "ouverture du modèle A2 OCR rec {}",
+            "ouverture des modèles A2 OCR {} / {}",
+            options.det_model.display(),
             options.rec_model.display()
         )
     })?;
@@ -1436,10 +1663,10 @@ fn collect_ocr_evidence(
     let mut samples: Vec<Vec<SampleDetection>> = Vec::new();
     let mut frame_errors = 0usize;
     let mut detections_total = 0usize;
-    for index in 0..A2_OCR_SAMPLES {
-        let time = sample_time(specs.duration_s, index);
-        let frame = match frames {
-            Some(cache) => match cache.frame(ffmpeg, index) {
+    if let Some(cache) = frames {
+        for index in 0..A2_OCR_SAMPLES {
+            let time = sample_time(specs.duration_s, index);
+            let frame = match cache.frame(ffmpeg, index) {
                 Ok(Some(frame)) => frame,
                 Ok(None) => {
                     frame_errors += 1;
@@ -1450,15 +1677,35 @@ fn collect_ocr_evidence(
                     frame_errors += 1;
                     continue;
                 }
-            },
-            None => match grab_frame(
+            };
+            let (count, lines) =
+                detect_ocr_sample(det, rec, &frame, x0, y0, x1, y1, candidate, time)?;
+            detections_total += count;
+            samples.push(lines);
+        }
+    } else if let Some(preloaded) = preloaded_frames {
+        for index in 0..A2_OCR_SAMPLES {
+            let time = sample_time(specs.duration_s, index);
+            let Some(frame) = preloaded.frames.get(index).and_then(|frame| frame.as_ref()) else {
+                frame_errors += 1;
+                continue;
+            };
+            let (count, lines) =
+                detect_ocr_sample(det, rec, frame, x0, y0, x1, y1, candidate, time)?;
+            detections_total += count;
+            samples.push(lines);
+        }
+    } else if options.frame_workers <= 1 {
+        for index in 0..A2_OCR_SAMPLES {
+            let time = sample_time(specs.duration_s, index);
+            let frame = match grab_frame(
                 ffmpeg,
                 video,
                 time,
                 specs.width as usize,
                 specs.height as usize,
             ) {
-                Ok(Some(frame)) => Rc::new(frame),
+                Ok(Some(frame)) => frame,
                 Ok(None) => {
                     frame_errors += 1;
                     continue;
@@ -1468,44 +1715,43 @@ fn collect_ocr_evidence(
                     frame_errors += 1;
                     continue;
                 }
-            },
-        };
-        let crop = frame.crop(
-            x0 as usize,
-            y0 as usize,
-            (x1 - x0) as usize,
-            (y1 - y0) as usize,
-        );
-        let boxes = det.detect(&crop)?;
-        let texts = rec.recognize(&crop, &boxes)?;
-        let mut detections = Vec::new();
-        for ((text, score), det_box) in texts.into_iter().zip(boxes.iter()) {
-            let clean = text.trim();
-            let normalized = normalize_text(clean);
-            if score < A2_OCR_MIN_SCORE || normalized.chars().count() < A2_OCR_MIN_TEXT_LEN {
-                continue;
-            }
-            let [bx1, by1, bx2, by2] = det_box.bbox;
-            let bbox = [bx1 + x0, by1 + y0, bx2 - bx1, by2 - by1];
-            if box_overlap(bbox, candidate) <= 0.0 {
-                continue;
-            }
-            detections.push(SampleDetection {
-                normalized,
-                text: clean.to_string(),
-                score,
-                bbox,
-            });
-            tracing::debug!(
-                time,
-                text = %clean,
-                score,
-                bbox = ?bbox,
-                "A2 OCR détection"
-            );
+            };
+            let (count, lines) =
+                detect_ocr_sample(det, rec, &frame, x0, y0, x1, y1, candidate, time)?;
+            detections_total += count;
+            samples.push(lines);
         }
-        detections_total += detections.len();
-        samples.push(merge_lines(detections));
+    } else {
+        let indices: Vec<usize> = (0..A2_OCR_SAMPLES).collect();
+        let extracted = parallel_map(&indices, options.frame_workers, |_, index| {
+            let time = sample_time(specs.duration_s, *index);
+            let result = grab_frame(
+                ffmpeg,
+                video,
+                time,
+                specs.width as usize,
+                specs.height as usize,
+            );
+            (*index, time, result)
+        });
+        for (_index, time, result) in extracted {
+            let frame = match result {
+                Ok(Some(frame)) => frame,
+                Ok(None) => {
+                    frame_errors += 1;
+                    continue;
+                }
+                Err(error) => {
+                    tracing::warn!(time, error = %error, "extraction de frame A2 OCR en échec");
+                    frame_errors += 1;
+                    continue;
+                }
+            };
+            let (count, lines) =
+                detect_ocr_sample(det, rec, &frame, x0, y0, x1, y1, candidate, time)?;
+            detections_total += count;
+            samples.push(lines);
+        }
     }
     if samples.len() < A2_OCR_MIN_FRAMES {
         anyhow::bail!(

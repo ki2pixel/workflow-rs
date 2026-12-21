@@ -182,7 +182,8 @@ Linux et le panneau CEP continue d'appeler Python.
   245, 249 et 250. Détail dans `docs/lots/LOT-5-ORCHESTRATOR.md`.
 - Lot 6 terminé : STEP1 Rust extrait les archives ZIP/RAR/TAR avec
   assainissement des chemins, réinitialisation mensuelle et suppression après
-  succès, puis normalise les vidéos (ffprobe, GPU avec repli CPU, `yadif`) en
+  succès, puis normalise les vidéos (ffprobe, GPU avec repli CPU, `yadif`,
+  profil 1920×1080 avec redimensionnement des sources 4K/720p, D-088) en
   préservant les `.mov` alpha ou listés. Validation réelle sur une archive
   synthétique et via le serveur 5004. Détail dans `docs/lots/LOT-6-STEP1.md`.
 - Lot 7 terminé : séquence STEP2 → STEP8 sur une copie de 244, STEP5/6

@@ -4,7 +4,7 @@ Ce document enregistre les décisions architecturales et techniques durables de
 workflow-rs. Les écarts de comportement legacy sont détaillés dans
 `parity/DRIFT.md`.
 
-> **Politique de conservation** : les décisions actives D-041 → D-087 restent
+> **Politique de conservation** : les décisions actives D-041 → D-088 restent
 > en texte intégral. L'historique de bootstrap, les audits d'octobre 2026, les
 > décisions fondatrices D-028 → D-040 et les brouillons D-058 sont conservés
 > dans
@@ -17,13 +17,56 @@ workflow-rs. Les écarts de comportement legacy sont détaillés dans
 
 | Bloc | Décisions | Emplacement |
 | --- | --- | --- |
-| Journal actif récent | D-087 → D-060 | ci-dessous |
+| Journal actif récent | D-088 → D-060 | ci-dessous |
 | Journal actif consolidé | D-058 → D-041 | ci-dessous |
 | Numéro réservé | D-059 (option C A1, non ouverte) | voir D-058 |
 | Fondations, QA et bypass | D-040 → D-028 | [archive](file:///home/kidpixel/workflow-rs/memory-bank/archives/decisionLog-archive-2026-10.md) |
 | Écarts legacy | D-027 → D-001 | tableau ci-dessous ; détail `parity/DRIFT.md` |
 | Bootstrap, migration et audits | 2026-10-22 → 2026-10-24 | archive |
 | Brouillons D-058 | calibration v2, proposition | archive |
+
+## 2026-12-21 — D-088 : profil STEP1 1920×1080 (détection et redimensionnement 4K/720p)
+
+- **Contexte** : des missions client contiennent des MP4 4K 3840×2160 (trois
+  exemples dans `runtime/projets_extraits/`) et des sources 720p. STEP1 ne
+  sondait pas la résolution : ces MP4 H.264 25 fps étaient jugés conformes et
+  ignorés. En aval, STEP2 redimensionnait mais décodait en 4K, STEP4 décodait
+  en natif 4K (`decode_width = 0`), STEP8 applique une échelle fixe 180 % dans
+  une composition 1080×1920 (cadrage faux avec une source 4K) et A1/A2/QA sont
+  calibrés 1080p. Les 720p demandaient une mise à l'échelle manuelle dans
+  EffectCraft.
+- **Décision** :
+  1. `ffprobe` lit `width,height` du premier flux vidéo ; une résolution
+     absente devient une erreur d'analyse (fichier laissé en l'état).
+  2. `is_conformant` exige exactement 1920×1080, avec des constantes en dur
+     (`TARGET_WIDTH`/`TARGET_HEIGHT`), sans clé de configuration. Toute autre
+     résolution (4K, 720p, autre) est normalisée.
+  3. La passe d'encodage unique ajoute `scale=1920:1080:flags=lanczos` après
+     `yadif` et `fps` ; chemins GPU `h264_nvenc` et repli CPU `libx264`,
+     audio et CRF inchangés. Le journal indique le redimensionnement et la
+     résolution finale.
+  4. Avertissement si des artefacts aval existent déjà à côté de la vidéo à
+     redimensionner (`<stem>.csv`, `_audio.json`, `.json`, `_tracking.json`,
+     `_ae.json`, `_9x16*.ecproj`, `_mission.json`) : ils deviennent obsolètes.
+  5. Rattrapage des projets déjà extraits par `step1 normalize-only` sans
+     `--force` ; aucune nouvelle configuration.
+- **Alternatives écartées** : ne réduire que les sources > 1920×1080 (les 720p
+  resteraient hors profil) ; clés `max_width`/`max_height` ; passe séparée de
+  downscale (double encodage) ; corriger STEP4 via `decode_width` (ne règle ni
+  STEP8 ni le cadrage, et les coordonnées restent dans l'espace de décodage) ;
+  toucher aux `.mov` préservés (D-010).
+- **Validation** : 38 tests STEP1 verts ; sur copies `/tmp` des trois exemples,
+  `step1 normalize-only` GPU : 3/3 réussies en 42,1 s murales, sorties
+  1920×1080 progressives 25 fps H.264 yuv420p AAC, 1 746 / 1 407 / 3 775
+  trames conservées, tailles 40,5 / 28,4 / 72,4 Mo contre 357 / 295 / 789 Mo ;
+  second passage : 3 ignorées. Un MP4 720p synthétique est agrandi en
+  1920×1080 (avertissement artefact CSV) et un témoin 1080p reste identique au
+  md5. Contrôle indicatif STEP4 sur extrait 10 s : 4,83 s murales / 20,47 s
+  CPU `user` / 1,58 Go RSS en 4K contre 2,44 s / 6,12 s / 458 Mo en 1080p.
+  `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D
+  warnings`, `cargo test --workspace` (723 passés + 2 ignorés) et build release
+  `workflow-server`/`workflow-cli` verts ; aucune écriture dans `runtime/` ni
+  `/mnt/cache`. Détail dans `docs/lots/LOT-6-STEP1.md`.
 
 ## 2026-12-21 — D-087 : accélération du post-traitement A1/A2 (parallélisme et OCR CUDA)
 

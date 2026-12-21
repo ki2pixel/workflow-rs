@@ -287,7 +287,7 @@ Nomenclature des artefacts :
 
 | Étape | Fichier |
 | --- | --- |
-| STEP1 | `<stem>.mp4` normalisé, ou fichier `.mov` préservé tel quel |
+| STEP1 | `<stem>.mp4` normalisé en 1920×1080 / H.264 / 25 fps, ou fichier `.mov` préservé tel quel |
 | STEP2 | `<stem>.csv` (le suffixe `_scenes.csv` n'apparaît qu'à l'archivage STEP7) |
 | STEP3 | `<stem>_audio.json` |
 | STEP4 | `<stem>.json`, structure `{"metadata": {...}, "frames": [{"frame": 1, "tracked_objects": [...]}]}` |
@@ -298,6 +298,7 @@ Nomenclature des artefacts :
 
 Points d'attention :
 
+- STEP1 conformise toute vidéo non préservée en 1920×1080 (4K réduite, 720p agrandie) dans la passe de normalisation ; renormaliser une vidéo d'un projet déjà analysé rend ses CSV/JSON aval obsolètes (avertissement journalisé).
 - STEP5 modifie `_audio.json` en place. Toute réexécution doit être idempotente.
 - STEP5 n'est pas idempotent sur l'ordre des clés : il écrit `fps` et `total_frames` après `frames_analysis`, alors que son parseur streaming s'arrête au début du tableau. Une seconde passe perd `audio_fps` et `temporal_alignment`. La version Rust doit écrire l'en-tête avant le tableau ou parser indépendamment de l'ordre.
 - STEP4 dépend implicitement de `<stem>.csv` et `<stem>_audio.json` pour remplir `speaking_sources.audio` et `.segment`. Sans eux, il sort en 0 mais produit un JSON partiel. Ces entrées doivent être explicites dans le graphe Rust.

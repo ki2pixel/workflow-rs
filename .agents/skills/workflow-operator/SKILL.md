@@ -119,6 +119,9 @@ un usage agent, préférer `switch-rust.sh`.
 - Le moniteur webhook refuse une base vide et exige
   `steps.step1.source_dir == paths.downloads`.
 - `step1 run` supprime les archives après succès par défaut.
+- `step1 normalize-only` rattrape les vidéos déjà extraites hors profil
+  1920×1080 (4K réduite, 720p agrandie) sans `--force` ; relancer STEP2 à
+  STEP8 ensuite, car les artefacts aval existants deviennent obsolètes (D-088).
 - Un STEP8 réussi publie aussi `<video>_9x16_assist.ecproj` et les rapports
   `docs/post/` : le brut reste intact. A7 ajoute le sidecar
   `<docs>/<stem>_mission.json` quand des missions sont disponibles et que

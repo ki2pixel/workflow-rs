@@ -10,7 +10,7 @@ Complément technique à `.agents/rules/codingstandards.md` détaillant les inva
 
 ## 1. Étapes 1 à 4 (Ingestion, Scènes, Audio, Tracking)
 
-- **STEP1 (Extraction & Normalisation)** : scan non récursif de `step1.source_dir` (`.zip`, `.zipx`, `.rar`, `.tgz`, `.7z`, `.tar`, D-016). Assainissement anti-traversée. Liste mensuelle `processed_archives.txt` et suppression archive post-succès. Normalisation MP4 H.264 progressif 25 fps yuv420p (`yadif` si entrelacé, repli `libx264`). Préservation des `.mov` alpha à l'octet près (D-010).
+- **STEP1 (Extraction & Normalisation)** : scan non récursif de `step1.source_dir` (`.zip`, `.zipx`, `.rar`, `.tgz`, `.7z`, `.tar`, D-016). Assainissement anti-traversée. Liste mensuelle `processed_archives.txt` et suppression archive post-succès. Normalisation MP4 H.264 progressif 1920×1080 25 fps yuv420p (`scale=1920:1080:flags=lanczos` si la résolution diffère, `yadif` si entrelacé, repli `libx264`, D-088). Préservation des `.mov` alpha à l'octet près (D-010).
 - **STEP2 (TransNetV2)** : FFmpeg `rawvideo` 48×27 25 fps, fenêtres 100/pas 50/padding 25. `ort` avec `CUDAExecutionProvider`, cuDNN exhaustif, TF32 désactivé. CSV `\r\n` avec en-tête Python ; aucun repli CPU silencieux.
 - **STEP3 (Audio)** : YAMNet Split INT8 sur Edge TPU ; log-mel CPU ; ECAPA-TDNN ONNX CPU. AHC moyenne, cosinus, seuil 0,32. Sans audio : `SKIP_NO_AUDIO`, aucune sortie, code 0 (D-002).
 - **STEP4 (Tracking)** : BlazeFace 128×128, FaceMesh 192×192, EfficientDet 300×300, One-Euro 52D. `<stem>.csv` et `<stem>_audio.json` requis par défaut (D-004). JSON streamé vers temporaire puis renommé.

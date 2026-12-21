@@ -8,7 +8,7 @@ Porter STEP1 sans modifier le serveur Python legacy :
 - extraire les archives ZIP, RAR et TAR de façon sécurisée ;
 - assainir chaque chemin de membre et refuser les traversées ;
 - déplacer le contenu dans `<projet>/docs` ;
-- normaliser les vidéos en MP4 / H.264 / progressif / 25 fps ;
+- normaliser les vidéos en MP4 / H.264 / progressif / 1920×1080 / 25 fps ;
 - préserver les `.mov` alpha ou listés ;
 - conserver la liste mensuelle des archives traitées et les journaux ;
 - exposer STEP1 dans le serveur 5004 et dans les séquences.
@@ -128,14 +128,20 @@ Les collisions de nom de projet reçoivent un suffixe horodaté, puis un compteu
   `.temp_compress`, `.temp_normalize` ;
 - séparation des `.mov` préservés (alpha réel, nom listé, ou sonde
   indéterminée) ;
-- sonde `ffprobe` JSON pour le fps réel, les codecs vidéo/audio et les compteurs
-  `nb_frames` / `duration` ;
+- sonde `ffprobe` JSON pour le fps réel, les codecs vidéo/audio, la résolution
+  (`width` / `height`) et les compteurs `nb_frames` / `duration` ; une
+  résolution absente laisse le fichier en échec d'analyse ;
 - sonde `interlaced_frame` sur une seconde pour détecter le 1080i ;
-- conformité = MP4 + H.264 + fps à ±0,1 + non entrelacé ;
+- conformité = MP4 + H.264 + 1920×1080 exactement + fps à ±0,1 + non entrelacé ;
 - encodage GPU `h264_nvenc` (`p5`, `hq`, `cq`) puis repli CPU `libx264`
   (`medium`, `crf`) ;
-- `yadif` pour l'entrelacement, `fps=25` si la cadence diverge ;
+- `yadif` pour l'entrelacement, `fps=25` si la cadence diverge,
+  `scale=1920:1080:flags=lanczos` si la source n'est pas en 1920×1080 (4K
+  réduite, 720p agrandie) dans la même passe d'encodage ;
 - copie audio pour `aac`, `mp3`, `ac3`, sinon AAC 192 kbit/s ;
+- avertissement si des artefacts aval (`<stem>.csv`, `_audio.json`, `.json`,
+  `_tracking.json`, `_ae.json`, `_9x16*.ecproj`, `_mission.json`) existent déjà
+  à côté d'une vidéo à redimensionner : ils deviennent obsolètes ;
 - écriture dans `.temp_normalize.mp4`, vérification de collision, puis
   remplacement du fichier source ;
 - progression `TOTAL_VIDEOS_TO_PROCESS` et `INTERNAL_PROGRESS`.
@@ -190,3 +196,39 @@ et les expose via `/status/STEP1`, `/get_specific_log/STEP1/0` et
 - `unrar`, `ffmpeg` et `ffprobe` restent des dépendances système ; le lot ne
   les embarque pas.
 - La validation Windows/After Effects reste hors périmètre.
+- Les `.mov` préservés (alpha ou liste noire, D-010) ne sont ni redimensionnés
+  ni réencodés, même en 4K.
+- Le redimensionnement cible exactement 1920×1080 : une source non 16:9 ou
+  portrait est étirée, et un 10 bits/HDR est converti en H.264 8 bits sans tone
+  mapping, comme le reste de la normalisation.
+- Les sources 4K et 720p conformes au legacy Python étaient ignorées ; elles
+  sont désormais renormalisées en 1920×1080 (écart volontaire, D-088).
+
+## Profil 1920×1080 : détection et redimensionnement (D-088, 2026-12-21)
+
+- **Motif** : des missions client contiennent des MP4 4K (3840×2160) et des
+  sources 720p. Le pipeline et STEP8 (`MediaSolution.jsx`, composition
+  1080×1920 à échelle fixe 180 %) sont calibrés pour 1920×1080 ; le 4K
+  alourdissait STEP2/STEP4/STEP8 et décalait le cadrage, le 720p nécessitait
+  une mise à l'échelle manuelle dans EffectCraft.
+- **Détection** : `ffprobe` lit `width,height` du premier flux vidéo ;
+  `is_conformant` exige exactement 1920×1080 (constantes en dur, sans clé de
+  configuration). Toute autre résolution passe par la normalisation.
+- **Redimensionnement** : `scale=1920:1080:flags=lanczos` est ajouté au filtre
+  `-vf` après `yadif` et `fps` ; un seul encodage GPU/CPU, audio inchangé.
+  Log `Redimensionnement 1920x1080 requis ...` et succès avec la résolution
+  finale. `step1 normalize-only` rattrape les projets déjà extraits sans
+  `--force`.
+- **Validation** : tests unitaires STEP1 (38 passés) : parsing résolution,
+  rejets 4K/720p/résolution absente, ordre des filtres, arguments ffmpeg 4K et
+  720p, 1080p sans `scale`, artefacts aval détectés, ffprobe sans dimensions.
+  Sur copies `/tmp` des trois exemples de `runtime/projets_extraits` (3840×2160
+  25 fps H.264 AAC), `step1 normalize-only` GPU : 3/3 réussies en 42,1 s
+  murales, sorties 1920×1080 progressives 25 fps H.264 yuv420p AAC, 1 746 /
+  1 407 / 3 775 trames conservées, tailles 40,5 / 28,4 / 72,4 Mo contre 357 /
+  295 / 789 Mo ; second passage : 3 ignorées. Un MP4 720p synthétique est
+  agrandi en 1920×1080 (avertissement artefact CSV) et un témoin 1080p reste
+  identique au md5. Contrôle indicatif STEP4 (`--allow-partial-speaking`,
+  extrait 10 s) : 4,83 s murales, 20,47 s CPU `user` et 1,58 Go RSS en 4K
+  contre 2,44 s, 6,12 s et 458 Mo en 1080p (252 contre 255 trames).
+  Aucune écriture dans `runtime/` ni `/mnt/cache`.

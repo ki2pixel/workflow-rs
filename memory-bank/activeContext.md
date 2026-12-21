@@ -2,9 +2,16 @@
 
 ## Tâche en cours
 
-**Aucune tâche active** — Optimisation du post-traitement A1/A2 livrée (D-087) : parallélisme A1/OCR, scan A2 allégé, `overlap_stages` et OCR CUDA opt-in via le runtime du venv TransNet, avec parité stricte sur copies de cinq lots réels.
+**Aucune tâche active** — Profil STEP1 1920×1080 livré (D-088) : détection et redimensionnement 4K/720p dans la passe de normalisation, validés sur copies `/tmp`.
 
 ## Dernière session
+
+- [2026-12-21] - **Profil STEP1 1920×1080 et redimensionnement 4K/720p (D-088)** :
+  - `workflow-steps/src/step1/normalize.rs` : `ffprobe` lit `width,height` du premier flux vidéo (résolution absente = erreur d'analyse), `is_conformant` exige exactement 1920×1080 (constantes en dur), filtre `scale=1920:1080:flags=lanczos` ajouté après `yadif`/`fps` dans la passe unique GPU/CPU, log de redimensionnement et du succès avec résolution finale, avertissement sur artefacts aval existants.
+  - Rattrapage : `step1 normalize-only` sélectionne sans `--force` les 4K et 720p déjà extraits ; `runtime/` et `/mnt/cache` non modifiés.
+  - Tests : 38 tests STEP1 (parsing résolution, conformité 4K/720p/absent, ordre des filtres, arguments ffmpeg 4K et 720p, 1080p sans scale, artefacts aval, ffprobe sans dimensions) ; `cargo test --workspace` 723 passés + 2 ignorés, `fmt --check`, `clippy -D warnings`, build release `workflow-server`/`workflow-cli` verts.
+  - Validation réelle sur copies `/tmp` des trois exemples 3840×2160 : 3/3 en 42,1 s murales GPU, sorties 1920×1080 progressives 25 fps H.264 yuv420p AAC, trames conservées, tailles 40,5/28,4/72,4 Mo contre 357/295/789 Mo ; second passage 3 ignorées ; MP4 720p synthétique agrandi en 1920×1080 ; témoin 1080p md5 inchangé ; contrôle STEP4 10 s : 4,83 s / 20,47 s CPU user / 1,58 Go RSS en 4K contre 2,44 s / 6,12 s / 458 Mo en 1080p.
+  - Documentation : `docs/lots/LOT-6-STEP1.md`, `docs/architecture/CONTRAT-ENVIRONNEMENT.md`, `.agents/rules/pipeline-standards.md`, `.agents/skills/workflow-operator/SKILL.md`, `README.md`, D-088.
 
 - [2026-12-21] - **Accélération post-STEP8 A1/A2 et OCR CUDA (D-087)** :
   - `post/parallel.rs` + `A1Options.workers` : `parallel_map` déterministe pour les `cropdetect` A1 et les frames OCR ; réassemblage dans l'ordre d'entrée (médiane Y inchangée).
@@ -370,7 +377,7 @@
   natif (D-028, D-085).
 - Webhook Rust activé dans la configuration depuis le 2026-10-23
   (`enabled = true`) ; il ne tourne que si le serveur est démarré.
-- 715 tests unitaires listés (713 exécutés + 2 ignorés) ; pas de CI.
+- 725 tests unitaires listés (723 exécutés + 2 ignorés) ; pas de CI.
 - Audit backend du 2026-10-24 remédié : 33 corrigés, 3 documentés
   (C3 → D-025, C4 → D-015, C8 → D-024).
 - Audit backend du 2026-11-16 : actions P1 (AUD-01, AUD-02, AUD-03) remédiées

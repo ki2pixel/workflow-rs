@@ -1,8 +1,9 @@
-//! Normalisation vidéo STEP1 : MP4 / H.264 / progressif / cadence cible.
+//! Normalisation vidéo STEP1 : MP4 / H.264 / progressif / 1920x1080 / cadence cible.
 //!
 //! Reproduit `utils/media_normalizer.py` : analyse ffprobe (fps réel, codec,
-//! entrelacement), décision de conformité, encodage GPU avec repli CPU et
-//! protection des `.mov` préservés.
+//! résolution, entrelacement), décision de conformité, encodage GPU avec repli
+//! CPU et protection des `.mov` préservés. Les sources hors 1920x1080 sont
+//! redimensionnées dans la même passe d'encodage (profil unique du pipeline).
 
 use super::{RunLogger, Step1Options};
 use crate::step2::is_preserved_media_with;
@@ -16,6 +17,8 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 const FPS_TOLERANCE: f64 = 0.1;
+const TARGET_WIDTH: u32 = 1920;
+const TARGET_HEIGHT: u32 = 1080;
 const VIDEO_EXTENSIONS: [&str; 7] = ["mp4", "mov", "avi", "mkv", "webm", "flv", "wmv"];
 const DEINTERLACE_FILTER: &str = "yadif";
 const INTERLACE_PROBE_SECONDS: u32 = 1;
@@ -33,6 +36,8 @@ const MAX_PROBE_WORKERS: usize = 10;
 pub struct VideoInfo {
     pub path: PathBuf,
     pub fps: Option<f64>,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
     pub video_codec: Option<String>,
     pub audio_codec: Option<String>,
     pub interlaced: Option<bool>,
@@ -70,11 +75,32 @@ pub fn parse_ffprobe_fraction(value: &str) -> Option<f64> {
     }
 }
 
-pub fn parse_ffprobe_fps(payload: &Value) -> Option<f64> {
-    let streams = payload.get("streams")?.as_array()?;
-    let video = streams
+fn first_video_stream(payload: &Value) -> Option<&Value> {
+    payload
+        .get("streams")?
+        .as_array()?
         .iter()
-        .find(|stream| stream.get("codec_type").and_then(Value::as_str) == Some("video"))?;
+        .find(|stream| stream.get("codec_type").and_then(Value::as_str) == Some("video"))
+}
+
+fn parse_positive_u32(value: Option<&Value>) -> Option<u32> {
+    let value = value?;
+    let raw = value
+        .as_u64()
+        .or_else(|| value.as_str().and_then(|text| text.trim().parse().ok()))?;
+    let parsed = u32::try_from(raw).ok()?;
+    (parsed > 0).then_some(parsed)
+}
+
+pub fn parse_ffprobe_resolution(payload: &Value) -> Option<(u32, u32)> {
+    let video = first_video_stream(payload)?;
+    let width = parse_positive_u32(video.get("width"))?;
+    let height = parse_positive_u32(video.get("height"))?;
+    Some((width, height))
+}
+
+pub fn parse_ffprobe_fps(payload: &Value) -> Option<f64> {
+    let video = first_video_stream(payload)?;
 
     let avg_fps = video
         .get("avg_frame_rate")
@@ -113,7 +139,7 @@ pub fn analyze_video(video_path: &Path, ffprobe: &Path) -> VideoInfo {
             "-v",
             "error",
             "-show_entries",
-            "stream=codec_type,codec_name,avg_frame_rate,r_frame_rate,nb_frames,duration",
+            "stream=codec_type,codec_name,width,height,avg_frame_rate,r_frame_rate,nb_frames,duration",
             "-of",
             "json",
         ])
@@ -126,6 +152,8 @@ pub fn analyze_video(video_path: &Path, ffprobe: &Path) -> VideoInfo {
             return VideoInfo {
                 path: video_path.to_path_buf(),
                 fps: None,
+                width: None,
+                height: None,
                 video_codec: None,
                 audio_codec: None,
                 interlaced: None,
@@ -139,6 +167,8 @@ pub fn analyze_video(video_path: &Path, ffprobe: &Path) -> VideoInfo {
             return VideoInfo {
                 path: video_path.to_path_buf(),
                 fps: None,
+                width: None,
+                height: None,
                 video_codec: None,
                 audio_codec: None,
                 interlaced: None,
@@ -153,6 +183,8 @@ pub fn analyze_video(video_path: &Path, ffprobe: &Path) -> VideoInfo {
             return VideoInfo {
                 path: video_path.to_path_buf(),
                 fps: None,
+                width: None,
+                height: None,
                 video_codec: None,
                 audio_codec: None,
                 interlaced: None,
@@ -162,6 +194,7 @@ pub fn analyze_video(video_path: &Path, ffprobe: &Path) -> VideoInfo {
     };
 
     let fps = parse_ffprobe_fps(&payload);
+    let resolution = parse_ffprobe_resolution(&payload);
     let mut video_codec = None;
     let mut audio_codec = None;
     if let Some(streams) = payload.get("streams").and_then(Value::as_array) {
@@ -184,10 +217,25 @@ pub fn analyze_video(video_path: &Path, ffprobe: &Path) -> VideoInfo {
         }
     }
 
+    let Some((width, height)) = resolution else {
+        return VideoInfo {
+            path: video_path.to_path_buf(),
+            fps,
+            width: None,
+            height: None,
+            video_codec,
+            audio_codec,
+            interlaced: None,
+            error: Some("résolution vidéo introuvable dans la sortie ffprobe".into()),
+        };
+    };
+
     let interlaced = probe_interlaced(video_path, ffprobe);
     VideoInfo {
         path: video_path.to_path_buf(),
         fps,
+        width: Some(width),
+        height: Some(height),
         video_codec,
         audio_codec,
         interlaced,
@@ -249,6 +297,9 @@ pub fn is_conformant(info: &VideoInfo, target_fps: f64) -> bool {
     {
         return false;
     }
+    if info.width != Some(TARGET_WIDTH) || info.height != Some(TARGET_HEIGHT) {
+        return false;
+    }
     let Some(fps) = info.fps else {
         return false;
     };
@@ -256,6 +307,56 @@ pub fn is_conformant(info: &VideoInfo, target_fps: f64) -> bool {
         return false;
     }
     (fps - target_fps).abs() <= FPS_TOLERANCE
+}
+
+fn resize_filter(info: &VideoInfo) -> Option<String> {
+    let (Some(width), Some(height)) = (info.width, info.height) else {
+        return None;
+    };
+    if width == TARGET_WIDTH && height == TARGET_HEIGHT {
+        return None;
+    }
+    Some(format!(
+        "scale={TARGET_WIDTH}:{TARGET_HEIGHT}:flags=lanczos"
+    ))
+}
+
+fn build_filters(info: &VideoInfo, options: &Step1Options) -> Vec<String> {
+    let mut filters = Vec::new();
+    if info.interlaced == Some(true) {
+        filters.push(DEINTERLACE_FILTER.to_string());
+    }
+    let needs_fps_fix = info
+        .fps
+        .is_some_and(|fps| (fps - options.fps).abs() > FPS_TOLERANCE);
+    if needs_fps_fix {
+        filters.push(format!("fps={}", options.fps));
+    }
+    if let Some(scale) = resize_filter(info) {
+        filters.push(scale);
+    }
+    filters
+}
+
+fn downstream_artifacts(video_path: &Path) -> Vec<PathBuf> {
+    let Some(stem) = video_path.file_stem().and_then(|value| value.to_str()) else {
+        return Vec::new();
+    };
+    let directory = video_path.parent().unwrap_or_else(|| Path::new(""));
+    [
+        format!("{stem}.csv"),
+        format!("{stem}_audio.json"),
+        format!("{stem}.json"),
+        format!("{stem}_tracking.json"),
+        format!("{stem}_ae.json"),
+        format!("{stem}_9x16.ecproj"),
+        format!("{stem}_9x16_assist.ecproj"),
+        format!("{stem}_mission.json"),
+    ]
+    .into_iter()
+    .map(|name| directory.join(name))
+    .filter(|path| path.is_file())
+    .collect()
 }
 
 pub fn discover_videos(root: &Path, options: &Step1Options) -> (Vec<PathBuf>, Vec<PathBuf>) {
@@ -350,17 +451,34 @@ pub fn normalize_video(
         }
     ));
 
-    let mut filters = Vec::new();
-    if interlaced {
-        filters.push(DEINTERLACE_FILTER.to_string());
-    }
-    let needs_fps_fix = info
-        .fps
-        .is_some_and(|fps| (fps - options.fps).abs() > FPS_TOLERANCE);
-    if needs_fps_fix {
-        filters.push(format!("fps={}", options.fps));
+    if let Some(scale) = resize_filter(info) {
+        let source_width = info.width.unwrap_or(0);
+        let source_height = info.height.unwrap_or(0);
+        logger.line(format!(
+            "Redimensionnement 1920x1080 requis pour {} : {}x{} → {}x{} (filtre {scale})",
+            video_path.display(),
+            source_width,
+            source_height,
+            TARGET_WIDTH,
+            TARGET_HEIGHT
+        ));
+        let artifacts = downstream_artifacts(video_path);
+        if !artifacts.is_empty() {
+            let names = artifacts
+                .iter()
+                .filter_map(|path| path.file_name())
+                .map(|name| name.to_string_lossy().into_owned())
+                .collect::<Vec<_>>()
+                .join(", ");
+            logger.line(format!(
+                "AVERTISSEMENT STEP1: {} artefact(s) aval existant(s) pour {} ({names}) ; ils seront obsolètes après redimensionnement, relancer STEP2 à STEP8.",
+                artifacts.len(),
+                video_path.display()
+            ));
+        }
     }
 
+    let filters = build_filters(info, options);
     let mut command = Command::new(&options.ffmpeg);
     command.args(["-y", "-hide_banner"]);
     if use_gpu {
@@ -455,8 +573,10 @@ pub fn normalize_video(
         return false;
     }
     logger.line(format!(
-        "Succès ({worker_type}): {} normalisée (MP4/H.264/{:.1} fps).",
+        "Succès ({worker_type}): {} normalisée (MP4/H.264/{}x{}/{:.1} fps).",
         video_path.display(),
+        TARGET_WIDTH,
+        TARGET_HEIGHT,
         options.fps
     ));
     true
@@ -675,10 +795,54 @@ mod tests {
         assert_eq!(parse_ffprobe_fraction("25/2"), Some(12.5));
     }
 
-    fn info(path: &str, fps: f64, codec: &str, interlaced: bool) -> VideoInfo {
+    #[test]
+    fn resolution_is_parsed_from_first_video_stream() {
+        let payload = json!({
+            "streams": [
+                {"codec_type": "audio", "width": 1, "height": 2},
+                {"codec_type": "video", "width": 3840, "height": 2160},
+                {"codec_type": "video", "width": 1920, "height": 1080}
+            ]
+        });
+        assert_eq!(parse_ffprobe_resolution(&payload), Some((3840, 2160)));
+    }
+
+    #[test]
+    fn resolution_rejects_missing_or_zero_dimensions() {
+        assert_eq!(parse_ffprobe_resolution(&json!({"streams": []})), None);
+        assert_eq!(
+            parse_ffprobe_resolution(&json!({
+                "streams": [{"codec_type": "video", "width": 3840}]
+            })),
+            None
+        );
+        assert_eq!(
+            parse_ffprobe_resolution(&json!({
+                "streams": [{"codec_type": "video", "width": 0, "height": 2160}]
+            })),
+            None
+        );
+        assert_eq!(
+            parse_ffprobe_resolution(&json!({
+                "streams": [{"codec_type": "video", "width": "1280", "height": "720"}]
+            })),
+            Some((1280, 720))
+        );
+    }
+
+    fn info_with_resolution(
+        path: &str,
+        fps: f64,
+        codec: &str,
+        interlaced: bool,
+        resolution: Option<(u32, u32)>,
+    ) -> VideoInfo {
+        let (width, height) = resolution.map_or((None, None), |(w, h)| (Some(w), Some(h)));
         VideoInfo {
             path: PathBuf::from(path),
             fps: Some(fps),
+            width,
+            height,
             video_codec: Some(codec.into()),
             audio_codec: None,
             interlaced: Some(interlaced),
@@ -686,8 +850,12 @@ mod tests {
         }
     }
 
+    fn info(path: &str, fps: f64, codec: &str, interlaced: bool) -> VideoInfo {
+        info_with_resolution(path, fps, codec, interlaced, Some((1920, 1080)))
+    }
+
     #[test]
-    fn conformance_requires_mp4_h264_and_target_fps() {
+    fn conformance_requires_mp4_h264_target_fps_and_resolution() {
         assert!(is_conformant(&info("clip.mp4", 25.0, "h264", false), 25.0));
         assert!(!is_conformant(&info("clip.mkv", 25.0, "h264", false), 25.0));
         assert!(!is_conformant(
@@ -696,6 +864,18 @@ mod tests {
         ));
         assert!(!is_conformant(&info("clip.mp4", 30.0, "h264", false), 25.0));
         assert!(!is_conformant(&info("clip.mp4", 25.0, "h264", true), 25.0));
+        assert!(!is_conformant(
+            &info_with_resolution("clip.mp4", 25.0, "h264", false, Some((3840, 2160))),
+            25.0
+        ));
+        assert!(!is_conformant(
+            &info_with_resolution("clip.mp4", 25.0, "h264", false, Some((1280, 720))),
+            25.0
+        ));
+        assert!(!is_conformant(
+            &info_with_resolution("clip.mp4", 25.0, "h264", false, None),
+            25.0
+        ));
     }
 
     #[test]
@@ -706,6 +886,54 @@ mod tests {
         let mut failed = info("clip.mp4", 25.0, "h264", false);
         failed.error = Some("boom".into());
         assert!(!is_conformant(&failed, 25.0));
+    }
+
+    #[test]
+    fn filters_resize_sources_outside_1080p_and_keep_existing_order() {
+        let temp = tempfile::tempdir().unwrap();
+        let options = test_options(&temp, PathBuf::from("ffmpeg"));
+        let hd = info("clip.mp4", 25.0, "h264", false);
+        assert!(build_filters(&hd, &options).is_empty());
+
+        let mut uhd = info("clip.uhd.mp4", 25.0, "h264", false);
+        uhd.width = Some(3840);
+        uhd.height = Some(2160);
+        assert_eq!(
+            build_filters(&uhd, &options),
+            vec!["scale=1920:1080:flags=lanczos"]
+        );
+
+        let mut hd720 = info("clip.720.mp4", 25.0, "h264", false);
+        hd720.width = Some(1280);
+        hd720.height = Some(720);
+        assert_eq!(
+            build_filters(&hd720, &options),
+            vec!["scale=1920:1080:flags=lanczos"]
+        );
+
+        let interlaced_4k =
+            info_with_resolution("clip.1080i.mp4", 30.0, "h264", true, Some((3840, 2160)));
+        assert_eq!(
+            build_filters(&interlaced_4k, &options),
+            vec!["yadif", "fps=25", "scale=1920:1080:flags=lanczos"]
+        );
+    }
+
+    #[test]
+    fn downstream_artifacts_are_detected() {
+        let temp = tempfile::tempdir().unwrap();
+        let video = temp.path().join("clip.mp4");
+        fs::write(&video, b"video").unwrap();
+        fs::write(temp.path().join("clip.csv"), b"csv").unwrap();
+        fs::write(temp.path().join("clip_tracking.json"), b"{}").unwrap();
+        fs::write(temp.path().join("other_tracking.json"), b"{}").unwrap();
+        let artifacts = downstream_artifacts(&video);
+        let names: Vec<_> = artifacts
+            .iter()
+            .filter_map(|path| path.file_name())
+            .map(|name| name.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(names, vec!["clip.csv", "clip_tracking.json"]);
     }
 
     #[test]
@@ -723,6 +951,19 @@ mod tests {
             &path,
             &format!(
                 "#!/bin/sh\nfor last; do :; done\nprintf converted > \"$last\"\nexit {exit_code}\n"
+            ),
+        );
+        path
+    }
+
+    #[cfg(unix)]
+    fn fake_ffmpeg_recording_args(temp: &tempfile::TempDir, args_file: &Path) -> PathBuf {
+        let path = temp.path().join("fake-ffmpeg-recording");
+        crate::test_support::write_executable(
+            &path,
+            &format!(
+                "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{}'\nfor last; do :; done\nprintf converted > \"$last\"\nexit 0\n",
+                args_file.display()
             ),
         );
         path
@@ -798,6 +1039,106 @@ mod tests {
         assert!(!normalize_video(&info, &options, false, &logger));
         assert!(video.exists());
         assert!(!temp.path().join("clip.temp_normalize.mp4").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn normalize_applies_scale_filter_for_4k_and_720p_sources() {
+        let temp = tempfile::tempdir().unwrap();
+        let video = temp.path().join("clip.mp4");
+        fs::write(&video, b"source").unwrap();
+        let args_file = temp.path().join("ffmpeg-args.txt");
+        let options = test_options(&temp, fake_ffmpeg_recording_args(&temp, &args_file));
+        let source = info_with_resolution(
+            video.to_str().unwrap(),
+            25.0,
+            "h264",
+            false,
+            Some((3840, 2160)),
+        );
+        let logger = RunLogger::new(None);
+        assert!(normalize_video(&source, &options, false, &logger));
+        let args = fs::read_to_string(&args_file).unwrap();
+        assert!(
+            args.lines()
+                .any(|line| line == "scale=1920:1080:flags=lanczos"),
+            "arguments ffmpeg: {args}"
+        );
+        assert!(temp.path().join("clip.mp4").exists());
+        assert!(!temp.path().join("clip.temp_normalize.mp4").exists());
+
+        let low = info_with_resolution(
+            video.to_str().unwrap(),
+            25.0,
+            "h264",
+            false,
+            Some((1280, 720)),
+        );
+        assert!(normalize_video(&low, &options, false, &logger));
+        let args = fs::read_to_string(&args_file).unwrap();
+        assert!(
+            args.lines()
+                .any(|line| line == "scale=1920:1080:flags=lanczos"),
+            "arguments ffmpeg 720p: {args}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn normalize_1080p_force_keeps_filters_empty_and_does_not_rescale() {
+        let temp = tempfile::tempdir().unwrap();
+        let video = temp.path().join("clip.mp4");
+        fs::write(&video, b"source").unwrap();
+        let args_file = temp.path().join("ffmpeg-args.txt");
+        let options = test_options(&temp, fake_ffmpeg_recording_args(&temp, &args_file));
+        let source = info(video.to_str().unwrap(), 25.0, "h264", false);
+        let logger = RunLogger::new(None);
+        assert!(normalize_video(&source, &options, false, &logger));
+        let args = fs::read_to_string(&args_file).unwrap();
+        assert!(!args.lines().any(|line| line == "-vf"), "arguments: {args}");
+        assert!(
+            !args.lines().any(|line| line.starts_with("scale=")),
+            "arguments: {args}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn analyze_video_reads_resolution_and_reports_missing_dimensions() {
+        let temp = tempfile::tempdir().unwrap();
+        let video = temp.path().join("clip.mp4");
+        fs::write(&video, b"video").unwrap();
+        let ffprobe = temp.path().join("ffprobe");
+        crate::test_support::write_executable(
+            &ffprobe,
+            r#"#!/bin/sh
+case "$*" in
+  *interlaced_frame*) printf '0\n' ;;
+  *) printf '%s' '{"streams":[{"codec_type":"video","codec_name":"h264","width":3840,"height":2160,"avg_frame_rate":"25/1","r_frame_rate":"25/1","nb_frames":"25","duration":"1.000000"}]}' ;;
+esac
+"#,
+        );
+        let parsed = analyze_video(&video, &ffprobe);
+        assert_eq!(parsed.error, None);
+        assert_eq!((parsed.width, parsed.height), (Some(3840), Some(2160)));
+        assert_eq!(parsed.video_codec.as_deref(), Some("h264"));
+        assert_eq!(parsed.interlaced, Some(false));
+
+        let missing = temp.path().join("ffprobe-missing-resolution");
+        crate::test_support::write_executable(
+            &missing,
+            r#"#!/bin/sh
+case "$*" in
+  *interlaced_frame*) printf '0\n' ;;
+  *) printf '%s' '{"streams":[{"codec_type":"video","codec_name":"h264","avg_frame_rate":"25/1","r_frame_rate":"25/1","nb_frames":"25","duration":"1.000000"}]}' ;;
+esac
+"#,
+        );
+        let failed = analyze_video(&video, &missing);
+        assert!(failed
+            .error
+            .as_deref()
+            .is_some_and(|message| message.contains("résolution")));
     }
 
     #[test]

@@ -5,14 +5,14 @@
 //! demandé explicitement (`device = "cpu"`).
 
 use crate::step2::windows::{FRAME_BYTES, FRAME_CHANNELS, FRAME_HEIGHT, FRAME_WIDTH};
+use crate::vision::inference::init_ort_with_cuda;
 use anyhow::{bail, Context, Result};
 use ort::execution_providers::cuda::{CUDAExecutionProvider, CuDNNConvAlgorithmSearch};
 use ort::execution_providers::CPUExecutionProvider;
 use ort::session::builder::GraphOptimizationLevel;
 use ort::session::Session;
 use ort::value::Tensor;
-use std::env;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ExecutionDevice {
@@ -68,16 +68,12 @@ impl TransNetEngine {
             bail!("modèle TransNetV2 introuvable: {}", config.model.display());
         }
 
-        configure_library_paths(config)?;
-        if let Some(runtime) = &config.onnxruntime {
-            ort::init_from(runtime.to_string_lossy())
-                .commit()
-                .with_context(|| format!("chargement ONNX Runtime: {}", runtime.display()))?;
-        } else {
-            ort::init()
-                .commit()
-                .context("initialisation ONNX Runtime système")?;
-        }
+        init_ort_with_cuda(
+            config.onnxruntime.as_deref(),
+            config.device == ExecutionDevice::Cuda,
+            &config.cuda_lib_dirs,
+            config.auto_cuda_libs,
+        )?;
 
         let mut builder = Session::builder()?
             .with_optimization_level(GraphOptimizationLevel::Level3)?
@@ -205,138 +201,6 @@ impl TransNetEngine {
 
 fn sigmoid(value: f32) -> f32 {
     1.0 / (1.0 + (-value).exp())
-}
-
-fn configure_library_paths(config: &EngineConfig) -> Result<()> {
-    let mut dirs = Vec::new();
-    if let Some(runtime) = &config.onnxruntime {
-        if let Some(parent) = runtime.parent() {
-            dirs.push(parent.to_path_buf());
-        }
-        if config.auto_cuda_libs {
-            dirs.extend(discover_nvidia_libs(runtime));
-        }
-    }
-    dirs.extend(config.cuda_lib_dirs.iter().cloned());
-
-    if config.onnxruntime.is_none() {
-        return Ok(());
-    }
-    if dirs.is_empty() {
-        return Ok(());
-    }
-    let variable = if cfg!(windows) {
-        "PATH"
-    } else {
-        "LD_LIBRARY_PATH"
-    };
-    let mut paths = dirs.clone();
-    if let Some(existing) = env::var_os(variable) {
-        paths.extend(env::split_paths(&existing));
-    }
-    let joined = env::join_paths(paths)
-        .with_context(|| format!("construction de {variable} pour ONNX Runtime"))?;
-    env::set_var(variable, joined);
-    if config.device == ExecutionDevice::Cuda {
-        // Le loader glibc fige `LD_LIBRARY_PATH` au démarrage. Les bibliothèques
-        // CUDA/cuDNN sont donc préchargées en RTLD_GLOBAL avant ONNX Runtime.
-        preload_cuda_libraries(&dirs);
-    }
-    Ok(())
-}
-
-#[cfg(unix)]
-fn preload_cuda_libraries(dirs: &[PathBuf]) {
-    use libloading::os::unix::{Library, RTLD_GLOBAL, RTLD_NOW};
-    use std::collections::HashSet;
-
-    let mut candidates = Vec::new();
-    for dir in dirs {
-        let Ok(entries) = std::fs::read_dir(dir) else {
-            continue;
-        };
-        let is_capi = dir
-            .file_name()
-            .and_then(|name| name.to_str())
-            .is_some_and(|name| name == "capi");
-        for entry in entries.flatten() {
-            let path = entry.path();
-            let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
-                continue;
-            };
-            if is_capi && !name.starts_with("libonnxruntime_providers_shared") {
-                continue;
-            }
-            if name.contains(".so") {
-                candidates.push(path);
-            }
-        }
-    }
-    candidates.sort();
-
-    let mut loaded = HashSet::new();
-    let mut remaining = candidates;
-    loop {
-        let mut next = Vec::new();
-        let mut progress = false;
-        for path in remaining {
-            let name = path
-                .file_name()
-                .and_then(|name| name.to_str())
-                .unwrap_or_default()
-                .to_string();
-            if loaded.contains(&name) {
-                continue;
-            }
-            let result = unsafe { Library::open(Some(&path), RTLD_NOW | RTLD_GLOBAL) };
-            match result {
-                Ok(library) => {
-                    std::mem::forget(library);
-                    loaded.insert(name);
-                    progress = true;
-                }
-                Err(error) => {
-                    next.push(path);
-                    tracing::debug!(
-                        library = %name,
-                        error = %error,
-                        "préchargement CUDA différé"
-                    );
-                }
-            }
-        }
-        if !progress || next.is_empty() {
-            break;
-        }
-        remaining = next;
-    }
-    if loaded.is_empty() {
-        tracing::warn!("aucune bibliothèque CUDA préchargée pour ONNX Runtime");
-    }
-}
-
-#[cfg(not(unix))]
-fn preload_cuda_libraries(_dirs: &[PathBuf]) {}
-
-fn discover_nvidia_libs(runtime: &Path) -> Vec<PathBuf> {
-    let mut dirs = Vec::new();
-    for ancestor in runtime.ancestors() {
-        if ancestor.file_name().and_then(|name| name.to_str()) != Some("site-packages") {
-            continue;
-        }
-        let nvidia = ancestor.join("nvidia");
-        let Ok(entries) = std::fs::read_dir(&nvidia) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            let lib = entry.path().join("lib");
-            if lib.is_dir() {
-                dirs.push(lib);
-            }
-        }
-        break;
-    }
-    dirs
 }
 
 #[cfg(test)]

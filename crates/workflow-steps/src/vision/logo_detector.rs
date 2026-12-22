@@ -14,7 +14,7 @@
 
 use crate::vision::frame::BgrFrame;
 use crate::vision::hash::sha256_file;
-use crate::vision::inference::init_ort;
+use crate::vision::inference::init_ort_with_cuda;
 use anyhow::{bail, ensure, Context, Result};
 use ort::execution_providers::cuda::{CUDAExecutionProvider, CuDNNConvAlgorithmSearch};
 use ort::execution_providers::CPUExecutionProvider;
@@ -217,7 +217,12 @@ impl LogoDetector {
             config.model.display()
         );
         let model_sha256 = sha256_file(&config.model)?;
-        init_ort(config.onnxruntime.as_deref())?;
+        init_ort_with_cuda(
+            config.onnxruntime.as_deref(),
+            config.device == ExecutionDevice::Cuda,
+            &[],
+            true,
+        )?;
 
         let size = config.input_size as usize;
         let mut builder = Session::builder()?

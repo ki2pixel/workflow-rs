@@ -55,7 +55,7 @@ fn build_session(model: &Path, config: &OcrSessionConfig<'_>) -> Result<Session>
     }
     init_ort_with_cuda(
         config.onnxruntime,
-        config.device,
+        config.device == ExecutionDevice::Cuda,
         config.cuda_lib_dirs,
         config.auto_cuda_libs,
     )?;

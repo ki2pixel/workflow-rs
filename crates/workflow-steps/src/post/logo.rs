@@ -80,9 +80,12 @@ impl LogoAnnotation {
             class_names: vec!["logo".into()],
             roi: options.a2_logo_detector_roi,
         };
-        // Initialise ONNX Runtime avant A2 OCR : sans cela, le gate OCR
-        // chargerait le runtime CPU de production et le détecteur CUDA ne
-        // pourrait plus changer de bibliothèque dans le même processus.
+        // Initialise ONNX Runtime (chemin CPU, sans préchargement CUDA) avant
+        // A2 OCR : le `OnceLock` partagé fige le runtime du détecteur, sinon
+        // le gate OCR chargerait le runtime CPU de production et le détecteur
+        // CUDA ne pourrait plus changer de bibliothèque dans le même
+        // processus. Le préchargement CUDA reste à la charge de
+        // `LogoDetector::load` quand la session CUDA est ouverte.
         if let Err(error) = init_ort(options.a2_logo_detector_onnxruntime.as_deref()) {
             tracing::warn!("A2: détecteur de logos désactivé, ONNX Runtime: {error}");
             return Self {

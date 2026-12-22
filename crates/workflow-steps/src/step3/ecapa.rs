@@ -6,11 +6,9 @@ use ort::session::builder::GraphOptimizationLevel;
 use ort::session::Session;
 use ort::value::Tensor;
 use std::path::Path;
-use std::sync::OnceLock;
 
 use crate::step3::mel::{ECAPA_MELS, ECAPA_TARGET_FRAMES};
-
-static ORT_INIT: OnceLock<Result<(), String>> = OnceLock::new();
+use crate::vision::inference::init_ort;
 
 pub struct EcapaEngine {
     session: Session,
@@ -23,24 +21,7 @@ impl EcapaEngine {
         if !model.is_file() {
             bail!("modèle ECAPA introuvable: {}", model.display());
         }
-        let initialized = ORT_INIT.get_or_init(|| {
-            if let Some(runtime) = onnxruntime {
-                ort::init_from(runtime.to_string_lossy().to_string())
-                    .commit()
-                    .map(|_| ())
-                    .map_err(|error| {
-                        format!("chargement ONNX Runtime {}: {error}", runtime.display())
-                    })
-            } else {
-                ort::init()
-                    .commit()
-                    .map(|_| ())
-                    .map_err(|error| format!("initialisation ONNX Runtime système: {error}"))
-            }
-        });
-        if let Err(message) = initialized {
-            bail!("{message}");
-        }
+        init_ort(onnxruntime)?;
 
         let builder = Session::builder()?
             .with_optimization_level(GraphOptimizationLevel::Level3)?

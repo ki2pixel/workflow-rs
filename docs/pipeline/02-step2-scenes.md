@@ -42,7 +42,7 @@ ffmpeg_threads = 0
 use_tf32 = false
 ```
 
-Avec `auto_cuda_libs = true`, les répertoires `nvidia/*/lib` voisins du `site-packages` Python sont découverts et préchargés en `RTLD_GLOBAL` avant l'initialisation d'ONNX Runtime (glibc fige `LD_LIBRARY_PATH` au démarrage du processus).
+Avec `auto_cuda_libs = true`, les répertoires `nvidia/*/lib` voisins du `site-packages` Python sont découverts et préchargés une seule fois par processus en `RTLD_GLOBAL` (`dlopen` partagé) avant l'initialisation d'ONNX Runtime. L'initialisation ORT/CUDA est centralisée dans `vision/inference.rs` (`OnceLock` unique, aucun `LD_LIBRARY_PATH` modifié à chaud).
 
 ## Commandes
 

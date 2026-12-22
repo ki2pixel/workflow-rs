@@ -36,7 +36,7 @@ Activée dans `config/config.toml` (défauts historiques conservés dans `PostCo
 
 - `workers = 24` : `parallel_map` déterministe (réassemblage dans l'ordre d'entrée) pour `cropdetect` A1 et extraction OCR ;
 - `a2_band_threads = 64` et `overlap_stages = true` : scan A2 préalable puis recouvrement A1/OCR ;
-- `a2_ocr_device = "cuda"` (`a2_ocr_onnxruntime` vers le runtime GPU TransNet `python3.11`, `a2_ocr_cpu_onnxruntime` vers `vendor/libonnxruntime.so.1.23.2` en repli CPU) avec sessions `A2OcrRuntime` persistantes sur le lot ;
+- `a2_ocr_device = "cuda"` (`a2_ocr_onnxruntime` vers le runtime GPU TransNet `python3.11`, `a2_ocr_cpu_onnxruntime` vers `vendor/libonnxruntime.so.1.23.2` en repli CPU) avec sessions `A2OcrRuntime` persistantes sur le lot ; l'initialisation ONNX Runtime et le préchargement CUDA passent par le `OnceLock` et le `dlopen` uniques de `vision/inference.rs` (aucun `LD_LIBRARY_PATH` modifié à chaud) ;
 - `project_concurrency = 1`.
 
 ## Bypass direct (SDM / LPHDF)

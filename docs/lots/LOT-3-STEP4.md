@@ -1,5 +1,7 @@
 # Lot 3 : STEP4 tracking Coral
 
+> **Bilan de lot figé.** Pour le fonctionnement courant, voir `docs/pipeline/04-step4-tracking.md`.
+
 > Mise à jour lot 5 : STEP4 est branché à l'orchestrateur Rust
 > (`workflow-server`, route `/run/STEP4`). Les mentions « pas encore branché »
 > ci-dessous décrivent l'état livré au lot 3.

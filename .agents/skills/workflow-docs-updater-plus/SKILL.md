@@ -10,9 +10,15 @@ description: Synchroniser la documentation Rust (README, docs/lots/LOT-*, contra
 - Après un changement de comportement, de configuration, de contrat JSON/CSV,
   de route HTTP, de verrou ou de procédure d'exploitation.
 - Après une validation de parité ou une bascule de backend.
-- Pour aligner `README.md`, `docs/lots/LOT-*.md`,
-  `docs/architecture/CONTRAT-ENVIRONNEMENT.md`, `parity/DRIFT.md`, `AGENTS.md`
-  et `memory-bank/`.
+- Pour aligner `README.md`, `docs/guide/`, `docs/pipeline/`, `docs/crates/`,
+  `docs/architecture/API-HTTP.md`, `docs/exploitation/`, `docs/lots/LOT-*.md`,
+  `parity/DRIFT.md`, `AGENTS.md` et `memory-bank/`.
+- Note : `docs/guide/`, `docs/pipeline/`, `docs/crates/`,
+  `docs/architecture/API-HTTP.md` et
+  `docs/exploitation/{SECURITE,MONITORING,TESTS-ET-PARITE}.md` décrivent l'état
+  **courant** ; `docs/lots/LOT-*.md` et
+  `docs/architecture/CONTRAT-ENVIRONNEMENT.md` sont des bilans/contrats figés
+  (à ne pas réécrire comme documentation vivante).
 - Pour ajouter une décision durable dans `memory-bank/decisionLog.md`.
 - Pour localiser un document, commencer par `docs/README.md` (index,
   taxonomie et table de correspondance).
@@ -41,13 +47,17 @@ arbitrage si le contrat est ambigu.
 
 | Changement | Docs à mettre à jour |
 | --- | --- |
-| Config TOML | `README.md`, `docs/architecture/CONTRAT-ENVIRONNEMENT.md`, `config/env.map.toml` |
-| STEP1/2/3/4 | `docs/lots/LOT-*.md`, `docs/validation/VALIDATION-STEP1-8.md`, `parity/DRIFT.md` |
-| Serveur/API | `docs/architecture/CONTRAT-ENVIRONNEMENT.md`, `docs/lots/LOT-5-ORCHESTRATOR.md` |
-| Ingestion | `docs/lots/LOT-8-INGESTION.md`, `docs/exploitation/SYNC-BACKENDS.md` |
-| Bascule | `docs/exploitation/SWITCH-PUBLIC.md`, `docs/exploitation/SYNC-BACKENDS.md` |
+| Démarrage / dev / CLI | `docs/guide/{demarrage,architecture,developpement,cli}.md`, `README.md` |
+| Config TOML | `README.md`, fiche `docs/pipeline/` ou `docs/crates/` concernée (`config/env.map.toml` gelé) |
+| STEP1 → STEP8 / post / QA | `docs/pipeline/00-vue-ensemble.md`, fiche `docs/pipeline/NN-*.md` concernée, `parity/DRIFT.md` (et nouveau `LOT-*` ou erratum seulement si nouvelle validation) |
+| Serveur / routes HTTP | `docs/architecture/API-HTTP.md`, `docs/crates/workflow-server.md` (`CONTRAT-ENVIRONNEMENT.md` reste historique) |
+| Frontend Vuexy | `docs/crates/frontend-web.md`, `assets/web/README.md` |
+| Ingestion / `email_proxy` | `docs/crates/workflow-ingest.md`, `docs/architecture/CONTRAT-EMAIL-PROXY.md`, `docs/pipeline/09-post-step8.md` |
+| Coral Edge TPU / verrou | `docs/crates/workflow-tpu.md`, `docs/pipeline/{03-step3-audio,04-step4-tracking}.md` |
+| Sécurité / monitoring / tests | `docs/exploitation/{SECURITE,MONITORING,TESTS-ET-PARITE}.md` |
+| Bascule / exposition publique | `docs/exploitation/SWITCH-PUBLIC.md`, `docs/exploitation/SECURITE.md` (`SYNC-BACKENDS.md` historique) |
 | Rétention | `docs/exploitation/RETENTION.md` |
-| Parité | `parity/DRIFT.md`, `parity/BASELINE.md`, `parity/README.md` |
+| Parité | `docs/exploitation/TESTS-ET-PARITE.md`, `parity/DRIFT.md`, `parity/BASELINE.md`, `parity/README.md` |
 | Agents | `AGENTS.md`, `.agents/rules/`, `.agents/skills/`, `memory-bank/` |
 
 ### 3. Rédiger
@@ -102,7 +112,8 @@ Après :
 - `README.md`
 - `AGENTS.md`
 - `docs/README.md`
-- `docs/architecture/CONTRAT-ENVIRONNEMENT.md`
+- `docs/architecture/API-HTTP.md`
+- `docs/architecture/CONTRAT-ENVIRONNEMENT.md` (historique)
 - `parity/DRIFT.md`
 - `memory-bank/`
 - `resources/docs_sync_checklist.md`

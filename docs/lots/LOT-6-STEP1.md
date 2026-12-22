@@ -1,5 +1,7 @@
 # Lot 6 — STEP1 Rust : extraction et normalisation
 
+> **Bilan de lot figé.** Pour le fonctionnement courant, voir `docs/pipeline/01-step1-extraction.md`.
+
 ## Objectif
 
 Porter STEP1 sans modifier le serveur Python legacy :

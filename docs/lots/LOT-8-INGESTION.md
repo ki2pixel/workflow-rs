@@ -1,5 +1,7 @@
 # Lot 8 — Ingestion webhook, historique et téléchargement
 
+> **Bilan de lot figé.** Pour le fonctionnement courant, voir `docs/crates/workflow-ingest.md`.
+
 > Mise à jour D-086 (2026-12-21) : le legacy Python est archivé dans
 > `/home/kidpixel/workflow_mediapipe.zip`. Les commandes `sync-backends.sh`,
 > le serveur `:5003` et les routes Python-only décrits dans §9 reflètent la

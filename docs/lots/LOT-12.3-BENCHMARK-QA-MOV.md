@@ -1,5 +1,7 @@
 # Lot 12.3 — benchmark stratifié, masque QA MOV et canari
 
+> **Bilan de lot figé.** Pour le fonctionnement courant, voir `docs/pipeline/09-post-step8.md` et `docs/pipeline/10-qa.md`.
+
 > Statut : **implémenté et validé le 2026-11-12** (D-067).
 > Date : 2026-11-12.
 > Décisions liées : D-064 (A7), D-065 (parseur, alias, `tail_overlay`), D-066

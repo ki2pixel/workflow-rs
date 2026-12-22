@@ -6,8 +6,10 @@ applicable). The legacy Python repository is archived in
 `/home/kidpixel/workflow_mediapipe.zip` and has been removed from the machine
 (D-086); `parity/DRIFT.md` lists intentional quirks, do not "clean them up".
 Start with `README.md` for scope/status, the documentation map
-`docs/README.md`, and `docs/architecture/CONTRAT-ENVIRONNEMENT.md` for the
-HTTP/artifact contract.
+`docs/README.md`, `docs/guide/`, `docs/pipeline/` and `docs/crates/` for
+current Rust behavior, and `docs/architecture/API-HTTP.md` for the live Axum
+routes (`docs/architecture/CONTRAT-ENVIRONNEMENT.md` is the historical Python
+parity contract).
 
 ## Agents, skills and memory
 
@@ -212,8 +214,9 @@ python3 scripts/audit-a7-benchmark.py <audit.json> [--split 2026-10] # Markdown
 - Add step behavior in the relevant `crates/workflow-steps/src/stepN` module
   (directory or `stepN.rs`), CLI wiring in `crates/workflow-cli/src/main.rs`,
   and server command mapping in `crates/workflow-server/src/catalog.rs`.
-- Read the relevant `docs/lots/LOT-*.md` before changing a step; it records the
-  validated scope, limits and parity evidence.
+- Read the relevant `docs/pipeline/` or `docs/crates/` sheet for current
+  behavior, and `docs/lots/LOT-*.md` before changing a step for the validated
+  historical scope, limits and parity evidence.
 
 ## MCP fast-filesystem — absolute paths required
 

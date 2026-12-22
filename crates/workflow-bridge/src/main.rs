@@ -1,3 +1,8 @@
+//! Pont JSON autonome pour le panneau After Effects (`mode = "cuts"` et
+//! `analyze_manifest`). Le panneau CEP reste sur Python (D-022).
+//!
+//! Voir aussi `docs/crates/workflow-bridge.md`.
+
 mod cuts;
 
 use anyhow::{Context, Result};

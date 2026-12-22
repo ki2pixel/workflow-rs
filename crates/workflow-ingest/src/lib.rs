@@ -1,8 +1,11 @@
-//! Ingestion des liens Dropbox / R2.
+//! Ingestion des liens Dropbox / R2 et cache des missions `email_proxy.php`.
 //!
 //! Ce crate est l'unique implémentation du moniteur webhook, de l'historique
-//! SQLite, du téléchargement reprenable et du suivi des téléchargements pour
-//! l'interface. Le serveur ne fait que l'exposer.
+//! SQLite (`download_history.sqlite3`), du téléchargement reprenable
+//! anti-SSRF, du suivi des téléchargements pour l'interface et du cache séparé
+//! `email_missions.sqlite3`. Le serveur ne fait que l'exposer.
+//!
+//! Voir aussi `docs/crates/workflow-ingest.md`.
 
 pub mod download;
 pub mod email;

@@ -1,5 +1,7 @@
 # Validation STEP2 sous Windows (optionnelle)
 
+> **Bilan historique figé (D-022).** Pour le fonctionnement courant sous Linux, voir `docs/pipeline/02-step2-scenes.md`.
+
 État au 2026-10-22 : **hors périmètre immédiat**. La cible de production est
 Linux uniquement ; la validation Windows est différée et non bloquante.
 `cargo check --target x86_64-pc-windows-msvc -p workflow-cli` passe depuis

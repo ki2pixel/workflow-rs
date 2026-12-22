@@ -1,5 +1,7 @@
 # Lot 1 — pont After Effects (`workflow-bridge`)
 
+> **Bilan de lot figé.** Pour le fonctionnement courant, voir `docs/crates/workflow-bridge.md`.
+
 ## Périmètre livré
 
 Le binaire `workflow-bridge` remplace les deux analyses JSON appelées par le

@@ -1,5 +1,7 @@
 # Lot 12.2 — banque centrale de repli A7
 
+> **Bilan de lot figé.** Pour le fonctionnement courant, voir `docs/pipeline/09-post-step8.md`.
+
 > Statut : **implémenté et validé le 2026-11-12** (D-066) ; résilience des
 > assets locaux corrompus validée le 2026-11-13 (D-069).
 > Date : 2026-11-12.

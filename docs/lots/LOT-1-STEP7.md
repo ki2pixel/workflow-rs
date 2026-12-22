@@ -1,5 +1,7 @@
 # Lot 1 — STEP7 finalisation
 
+> **Bilan de lot figé.** Pour le fonctionnement courant, voir `docs/pipeline/07-step7-finalisation.md`.
+
 ## Périmètre livré
 
 - Sélection des projets prêts selon `lenient`, `strict` ou `videos`.

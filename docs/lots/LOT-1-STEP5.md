@@ -1,5 +1,7 @@
 # Lot 1 — STEP5 audio et vidéo
 
+> **Bilan de lot figé.** Pour le fonctionnement courant, voir `docs/pipeline/05-step5-reduction.md`.
+
 ## Périmètre livré
 
 - Réduction audio : `frames_analysis` filtré sur `frame` et `audio_info`, comptage des locuteurs, conservation de `speaker_embeddings`, écriture atomique.

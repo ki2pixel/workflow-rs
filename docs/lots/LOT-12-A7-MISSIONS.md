@@ -1,5 +1,7 @@
 # Lot 12 — logos de mission A7 (emails `email_proxy.php`)
 
+> **Bilan de lot figé.** Pour le fonctionnement courant, voir `docs/pipeline/09-post-step8.md`.
+
 > Statut : **implémenté et validé le 2026-11-12** (D-064) ; sous-lot 12.1
 > (parseur, alias, `tail_overlay`, sidecar 2) validé le 2026-11-12 (D-065) ;
 > sous-lot 12.2 (banque centrale de repli) validé le 2026-11-12 (D-066) ;

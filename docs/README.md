@@ -8,36 +8,30 @@
 | Portée | Navigation, taxonomie et règles de maintenance de `docs/` |
 | Voir aussi | `../README.md`, `../AGENTS.md`, `../parity/DRIFT.md`, `../memory-bank/activeContext.md` |
 
-Ce répertoire contient la documentation de référence du pipeline Rust. Le
-contrat HTTP et les artefacts restent définis par
-[`architecture/CONTRAT-ENVIRONNEMENT.md`](architecture/CONTRAT-ENVIRONNEMENT.md) ;
-l'état courant du projet est dans
-[`../memory-bank/activeContext.md`](../memory-bank/activeContext.md).
+Ce répertoire sépare volontairement deux couches :
 
-> **Un audit ou une validation est une preuve datée, pas un contrat.** En cas de
-> conflit, le code, le contrat d'environnement et `parity/DRIFT.md` priment sur
-> un rapport d'audit. Les documents `Preuve` et `Historique` ne décrivent pas
-> nécessairement le comportement courant.
+1. **Documentation vivante** ([`guide/`](guide/), [`pipeline/`](pipeline/), [`crates/`](crates/), [`architecture/API-HTTP.md`](architecture/API-HTTP.md), [`exploitation/`](exploitation/)) : décrit **comment le pipeline Rust fonctionne aujourd'hui**, sans vocabulaire Python legacy.
+2. **Preuves, études et historique** ([`lots/`](lots/), [`decisions/`](decisions/), [`etudes/`](etudes/), [`validation/`](validation/), [`architecture/CONTRAT-ENVIRONNEMENT.md`](architecture/CONTRAT-ENVIRONNEMENT.md)) : conserve les bilans de portage, mesures, audits datés et ADR **sans renommer les chemins existants**.
 
-> **Attention au sens de `docs/`.** Dans les documents de lot et dans le code,
-> `docs/` sans nom de fichier désigne le dossier d'artefacts d'un projet analysé
-> (`<projet>/docs/`, `<projet>/docs/post/`), pas ce répertoire. Les chemins
-> applicatifs ne sont pas concernés par la taxonomie ci-dessous.
+> **Règle anti-duplication** : les fiches vivantes ne recopient ni les tableaux de parité historiques ni les longues validations de `lots/`. Elles documentent l'état courant, les invariants et la configuration TOML, puis renvoient vers `docs/lots/LOT-*.md`, `parity/DRIFT.md` et `docs/decisions/DECISION-*.md`.
+
+> **Un audit ou une validation est une preuve datée, pas un contrat.** En cas de conflit, le code, `architecture/API-HTTP.md`, `parity/DRIFT.md` et les mesures récentes priment.
+
+> **Attention au sens de `docs/`.** Dans les fiches de pipeline et dans le code, `docs/` sans nom de fichier désigne le dossier d'artefacts d'un projet analysé (`<projet>/docs/`, `<projet>/docs/post/`), pas ce répertoire.
 
 ## 1. Taxonomie
 
-| Dossier | Rôle | Statuts dominants |
-| --- | --- | --- |
-| [`architecture/`](architecture/) | Contrat normatif HTTP, artefacts et intégrations. | Référence |
-| [`lots/`](lots/) | Bilans d'implémentation par lot et par étape : périmètre, parité, performance, limites. | Référence, Preuve, Historique |
-| [`exploitation/`](exploitation/) | Runbooks d'exploitation (bascule publique, rétention) et archive de la synchronisation inter-backends. | Actif, Prêt, Historique |
-| [`decisions/`](decisions/) | Décisions d'architecture durables (ADR), une par sujet. | Référence |
-| [`etudes/`](etudes/) | Études d'opportunité et protocoles de spike, hors production. | Référence, Preuve |
-| [`validation/`](validation/) | Validations de bout en bout et audits datés. | Preuve |
-
-Un document est indexé une seule fois dans sa catégorie principale. Les renvois
-croisés signalent les usages secondaires, par exemple une validation de lot
-aussi utile à l'exploitation.
+| Dossier | Couche | Rôle | Statuts dominants |
+| --- | --- | --- | --- |
+| [`guide/`](guide/) | Vivante | Démarrage rapide, architecture du workspace, guide dev et référence `workflow-cli`. | Actif, Référence |
+| [`pipeline/`](pipeline/) | Vivante | Fiches ordonnées `00` → `10` (STEP1–STEP8, post-STEP8 A1–A7 / bypass, QA read-only). | Actif, Référence |
+| [`crates/`](crates/) | Vivante | Cartes techniques par crate Rust et frontend web Vuexy (`assets/web`). | Actif, Référence |
+| [`architecture/`](architecture/) | Vivante / Historique | API HTTP Axum actuelle (`API-HTTP.md`), contrat `email_proxy.php` et contrat historique de parité (`CONTRAT-ENVIRONNEMENT.md`). | Référence, Historique |
+| [`exploitation/`](exploitation/) | Vivante / Historique | Sécurité, monitoring, tests/parité, rétention, reverse proxy Nginx et archive `SYNC-BACKENDS.md`. | Actif, Prêt, Historique |
+| [`lots/`](lots/) | Preuves | Bilans d'implémentation par lot historique : périmètre, parité, performance, limites. | Référence, Preuve, Historique |
+| [`decisions/`](decisions/) | Preuves | Décisions d'architecture durables (ADR), une par sujet. | Référence |
+| [`etudes/`](etudes/) | Preuves | Études d'opportunité et protocoles de spike, hors production. | Référence, Preuve |
+| [`validation/`](validation/) | Preuves | Validations de bout en bout et audits datés. | Preuve |
 
 ### Statuts
 
@@ -45,7 +39,7 @@ aussi utile à l'exploitation.
 | --- | --- |
 | `Actif` | Fait foi et est appliqué en production ou dans l'exploitation courante. |
 | `Prêt` | Procédure validée, pas encore déployée. |
-| `Référence` | Spécification, contrat ou bilan de lot stable, consulté pour comprendre et faire évoluer. |
+| `Référence` | Spécification, contrat ou bilan stable, consulté pour comprendre et faire évoluer. |
 | `Preuve` | Résultat daté d'une validation, d'un audit ou d'un spike ; non normatif. |
 | `Historique` | Conservé pour traçabilité ; ne guide plus les décisions. |
 
@@ -53,26 +47,75 @@ aussi utile à l'exploitation.
 
 | Profil | Ordre de lecture |
 | --- | --- |
-| Reprise du projet | [`../README.md`](../README.md) → [`../memory-bank/activeContext.md`](../memory-bank/activeContext.md) → cet index. |
-| Développeur d'une étape | Fiche `lots/` de l'étape → [`architecture/CONTRAT-ENVIRONNEMENT.md`](architecture/CONTRAT-ENVIRONNEMENT.md) → [`../parity/DRIFT.md`](../parity/DRIFT.md). |
-| Opérateur | [`exploitation/SWITCH-PUBLIC.md`](exploitation/SWITCH-PUBLIC.md) → [`exploitation/RETENTION.md`](exploitation/RETENTION.md). (`SYNC-BACKENDS.md` est historique, D-086.) |
-| Recherche d'une décision | [`decisions/`](decisions/) → [`../memory-bank/decisionLog.md`](../memory-bank/decisionLog.md) → `parity/DRIFT.md` pour les écarts legacy. |
+| Nouveau développeur / reprise | [`guide/demarrage.md`](guide/demarrage.md) → [`guide/architecture.md`](guide/architecture.md) → [`guide/developpement.md`](guide/developpement.md) → [`../memory-bank/activeContext.md`](../memory-bank/activeContext.md). |
+| Comprendre ou modifier une étape | [`pipeline/00-vue-ensemble.md`](pipeline/00-vue-ensemble.md) → fiche `pipeline/NN-*.md` → fiche `lots/LOT-*.md` liée → [`../parity/DRIFT.md`](../parity/DRIFT.md). |
+| Modifier un crate ou le frontend | Fiche [`crates/`](crates/) correspondante → `cargo doc --workspace --no-deps`. |
+| Opérateur / exposition réseau | [`exploitation/MONITORING.md`](exploitation/MONITORING.md) → [`exploitation/SECURITE.md`](exploitation/SECURITE.md) → [`exploitation/SWITCH-PUBLIC.md`](exploitation/SWITCH-PUBLIC.md) → [`exploitation/RETENTION.md`](exploitation/RETENTION.md). |
+| Valider un changement | [`exploitation/TESTS-ET-PARITE.md`](exploitation/TESTS-ET-PARITE.md) → [`guide/cli.md`](guide/cli.md). |
+| Recherche d'une décision | [`decisions/`](decisions/) → [`../memory-bank/decisionLog.md`](../memory-bank/decisionLog.md) → `parity/DRIFT.md`. |
 | Préparation STEP9 | [`etudes/ETUDE-STEP9-AGENTIQUE.md`](etudes/ETUDE-STEP9-AGENTIQUE.md) → [`etudes/SPIKE-STEP9-PROTOCOLE.md`](etudes/SPIKE-STEP9-PROTOCOLE.md) → D-029 dans la memory-bank. |
-| Agent IA | `../AGENTS.md` → cet index → `.agents/rules/` → fiche `lots/` concernée. |
+| Agent IA | `../AGENTS.md` → cet index → `.agents/rules/` → fiche `pipeline/` ou `crates/` concernée. |
 
-## 3. Architecture et contrat
+## 3. Documentation vivante
+
+### 3.1 Guide (`guide/`)
 
 | Document | Rôle | Statut |
 | --- | --- | --- |
-| [`architecture/CONTRAT-ENVIRONNEMENT.md`](architecture/CONTRAT-ENVIRONNEMENT.md) | Référence normative : topologie, routes HTTP, états, schémas JSON/CSV, fichiers et intégrations. | Référence |
+| [`guide/demarrage.md`](guide/demarrage.md) | Prérequis, compilation release, secrets `launcher.env`, préflight `switch-rust.sh check` et erreurs courantes. | Actif |
+| [`guide/architecture.md`](guide/architecture.md) | Cartographie des 8 crates, isolation `paths.base`, verrou matériel, stockage SQLite et trade-offs. | Référence |
+| [`guide/developpement.md`](guide/developpement.md) | Conventions Rust, où placer un changement, boucle `fmt`/`clippy`/`test`, tests isolés et sync doc. | Actif |
+| [`guide/cli.md`](guide/cli.md) | Référence des 16 sous-commandes `workflow-cli` et exemples sûrs copiables. | Actif |
+
+### 3.2 Pipeline (`pipeline/`)
+
+| # | Document | Portée | Statut |
+| --- | --- | --- | --- |
+| 00 | [`pipeline/00-vue-ensemble.md`](pipeline/00-vue-ensemble.md) | Diagramme complet, carte des artefacts, bypass SDM/LPHDF et invariants transverses. | Référence |
+| 01 | [`pipeline/01-step1-extraction.md`](pipeline/01-step1-extraction.md) | Extraction sécurisée ZIP/RAR/TAR et normalisation 1920×1080 / 25 fps (D-088). | Actif |
+| 02 | [`pipeline/02-step2-scenes.md`](pipeline/02-step2-scenes.md) | TransNetV2 ONNX Runtime CUDA, fenêtres 100/50/25, CSV `\r\n`. | Actif |
+| 03 | [`pipeline/03-step3-audio.md`](pipeline/03-step3-audio.md) | YAMNet Split Coral, ECAPA-TDNN ONNX, AHC, progression temps réel et cas sans audio (D-002). | Actif |
+| 04 | [`pipeline/04-step4-tracking.md`](pipeline/04-step4-tracking.md) | BlazeFace, FaceMesh, blendshapes One-Euro, EfficientDet, parole (D-004). | Actif |
+| 05 | [`pipeline/05-step5-reduction.md`](pipeline/05-step5-reduction.md) | Réduction streaming audio/vidéo, ordre des clés (D-003) et arrondis Python. | Actif |
+| 06 | [`pipeline/06-step6-ae.md`](pipeline/06-step6-ae.md) | Index `_ae.json` (`dataByFrame`, `audioByFrame`, recommandations de segments). | Actif |
+| 07 | [`pipeline/07-step7-finalisation.md`](pipeline/07-step7-finalisation.md) | Archivage SHA-256, publication `/mnt/cache`, manifeste et bypass direct. | Actif |
+| 08 | [`pipeline/08-step8-effectcraft.md`](pipeline/08-step8-effectcraft.md) | Gate scripting `effectcraft-cli` headless, `MS_BATCH_*`, `URIError` (D-081), timeout/annulation. | Actif |
+| 09 | [`pipeline/09-post-step8.md`](pipeline/09-post-step8.md) | Synthèse actuelle A1–A7, OCR CUDA (D-087), bypass SDM/LPHDF, lots réutilisés (D-090). | Actif |
+| 10 | [`pipeline/10-qa.md`](pipeline/10-qa.md) | Contrôle QA read-only après export (`qa.json` schéma `1.5.0`, cache 12, DINOv2, masque MOV). | Actif |
+
+### 3.3 Composants (`crates/`)
+
+| Document | Périmètre | Statut |
+| --- | --- | --- |
+| [`crates/workflow-server.md`](crates/workflow-server.md) | Serveur Axum `:5019`, catalogue, état, runner, séquences, ordre de bind (D-089). | Actif |
+| [`crates/workflow-ingest.md`](crates/workflow-ingest.md) | Moniteur webhook, URL normalization, `download_history`, anti-SSRF et client `email_proxy`. | Actif |
+| [`crates/workflow-tpu.md`](crates/workflow-tpu.md) | FFI dynamique TFLite/Edge TPU, signature `edgetpu-custom-op`, `HardwareLock` et spike. | Actif |
+| [`crates/workflow-core-schema.md`](crates/workflow-core-schema.md) | Config TOML stricte, isolation `paths.base`, `write_atomic`, `mission` et arrondis `round.rs`. | Actif |
+| [`crates/workflow-bridge.md`](crates/workflow-bridge.md) | Pont After Effects (`cuts` et `analyze_manifest`) ; panneau CEP toujours sur Python (D-022). | Référence |
+| [`crates/frontend-web.md`](crates/frontend-web.md) | Tableau de bord Vuexy v10.11.1 (`assets/web`), Minijinja, CSP stricte, D-084/D-085. | Actif |
+
+### 3.4 Architecture et contrat (`architecture/`)
+
+| Document | Rôle | Statut |
+| --- | --- | --- |
+| [`architecture/API-HTTP.md`](architecture/API-HTTP.md) | Référence exacte des 16 routes Axum (`:5019`), auth `X-Worker-Token`, en-têtes CSP et formes JSON. | Référence |
 | [`architecture/CONTRAT-EMAIL-PROXY.md`](architecture/CONTRAT-EMAIL-PROXY.md) | Spécification de l'API webhook `email_proxy.php` : endpoints, schémas JSON (index, détail) et typage des missions A7 (D-064). | Référence |
+| [`architecture/CONTRAT-ENVIRONNEMENT.md`](architecture/CONTRAT-ENVIRONNEMENT.md) | Contrat **historique** de parité Python → Rust (Gunicorn `:5003`, routes héritées et notes de portage). | Historique |
 
-Le contrat est complété par [`../parity/DRIFT.md`](../parity/DRIFT.md) pour les
-écarts legacy assumés et par `../AGENTS.md` pour les règles d'ingénierie.
+### 3.5 Exploitation (`exploitation/`)
 
-## 4. Lots du pipeline
+| Document | Rôle | Statut |
+| --- | --- | --- |
+| [`exploitation/SECURITE.md`](exploitation/SECURITE.md) | Consolidation : tokens, `allow_remote`, CSP/XSS, anti-SSRF, sanitisation archives, symlinks et commandes destructives. | Actif |
+| [`exploitation/MONITORING.md`](exploitation/MONITORING.md) | Préflight `switch-rust.sh`, endpoints de télémétrie, accès aux logs et diagnostic du verrou matériel. | Actif |
+| [`exploitation/TESTS-ET-PARITE.md`](exploitation/TESTS-ET-PARITE.md) | Matrice de tests (unitaires inline, release, shadow, `parity/` gelé), isolation `/tmp` et contrats à préserver. | Actif |
+| [`exploitation/RETENTION.md`](exploitation/RETENTION.md) | Politique de rétention des données de travail du runtime Rust ; `/mnt/cache` hors-scope. | Actif |
+| [`exploitation/SWITCH-PUBLIC.md`](exploitation/SWITCH-PUBLIC.md) | Exploitation locale Rust et exposition publique par reverse proxy Nginx ; compatible backend unique (D-086). | Prêt |
+| [`exploitation/SYNC-BACKENDS.md`](exploitation/SYNC-BACKENDS.md) | Fusion historique de l'historique, de la liste STEP1 et des archives STEP7 avant une bascule Python ↔ Rust ; outil retiré par D-086. | Historique |
 
-### 4.1 Par étape
+## 4. Preuves, décisions et historique
+
+### 4.1 Bilans de lots (`lots/`) — par étape
 
 | Étape | Document | Lot | Statut |
 | --- | --- | --- | --- |
@@ -91,10 +134,9 @@ Le contrat est complété par [`../parity/DRIFT.md`](../parity/DRIFT.md) pour le
 | A7 — banque centrale de repli et provenance (D-066), reprise sur asset local corrompu (D-069) | [`lots/LOT-12.2-BANQUE-CENTRALE.md`](lots/LOT-12.2-BANQUE-CENTRALE.md) | Lot 12.2 | Référence |
 | A7 — benchmark stratifié, masque QA MOV et canari (D-067) | [`lots/LOT-12.3-BENCHMARK-QA-MOV.md`](lots/LOT-12.3-BENCHMARK-QA-MOV.md) | Lot 12.3 | Référence |
 
-La numérotation des lots ne suit pas celle des étapes : `LOT-3-STEP4` et
-`LOT-4-STEP3` sont volontairement dans cet ordre historique.
+La numérotation des lots ne suit pas celle des étapes : `LOT-3-STEP4` et `LOT-4-STEP3` sont volontairement dans cet ordre historique.
 
-### 4.2 Lots transverses
+### 4.2 Bilans de lots (`lots/`) — transverses
 
 | Document | Rôle | Statut |
 | --- | --- | --- |
@@ -106,18 +148,7 @@ La numérotation des lots ne suit pas celle des étapes : `LOT-3-STEP4` et
 | [`lots/STEP2-WINDOWS.md`](lots/STEP2-WINDOWS.md) | Protocole de validation STEP2 CUDA sous Windows, différé et non exécuté (D-022). | Historique |
 | [`lots/LOT-10-QA.md`](lots/LOT-10-QA.md) | Contrôle QA read-only après export humain : Stage 0, OCR PP-OCRv6, logos avec masque `.ecproj` (PNG et MOV alpha, D-067), vérificateur DINOv2 actif par défaut (opt-out), visage YuNet, sidecar de mission A7 (D-064), `qa.json` séparé et auto-approbation conditionnelle. | Référence |
 
-## 5. Exploitation
-
-| Document | Rôle | Statut |
-| --- | --- | --- |
-| [`exploitation/SYNC-BACKENDS.md`](exploitation/SYNC-BACKENDS.md) | Fusion historique de l'historique, de la liste STEP1 et des archives STEP7 avant une bascule Python ↔ Rust ; outil retiré par D-086. | Historique |
-| [`exploitation/SWITCH-PUBLIC.md`](exploitation/SWITCH-PUBLIC.md) | Exploitation locale Rust et exposition publique par reverse proxy Nginx ; compatible backend unique (D-086). | Prêt |
-| [`exploitation/RETENTION.md`](exploitation/RETENTION.md) | Politique de rétention des données de travail du runtime Rust ; archive legacy hors-scope. | Actif |
-
-Rust est le seul backend depuis D-086. Pour une exposition publique, lire
-`SWITCH-PUBLIC`, puis `RETENTION`.
-
-## 6. Décisions
+### 4.3 Décisions (`decisions/`)
 
 | Document | Rôle | Statut |
 | --- | --- | --- |
@@ -127,18 +158,9 @@ Rust est le seul backend depuis D-086. Pour une exposition publique, lire
 | [`decisions/DECISION-GROUNDING-DINO-A2.md`](decisions/DECISION-GROUNDING-DINO-A2.md) | D-060 : Grounding DINO hors production A2, laboratoire seulement, backend local 480 px, Replicate écarté, ONNX non prêt. | Acceptée |
 | [`decisions/DECISION-A2-LOGO-PRIOR.md`](decisions/DECISION-A2-LOGO-PRIOR.md) | D-062 : activation pilote de `a2_logo_prior`, détecteur YOLOX maintenu `false`. | Acceptée |
 
-Toute nouvelle décision durable suit la convention
-`decisions/DECISION-<SUJET>.md`, avec une entrée datée dans
-[`../memory-bank/decisionLog.md`](../memory-bank/decisionLog.md). Les décisions
-D-063 à D-090 (lots 11 à 12.3, audits backend/frontend, template mission D-080,
-STEP8 D-081, garde-fous Corpus 4 D-082/D-083, overlay D-084, refonte Vuexy
-D-085, décommissionnement legacy D-086, accélération post-STEP8 / OCR CUDA
-D-087, profil STEP1 1920×1080 D-088, port serveur 5019 D-089 et lots
-réutilisés A7/A6 D-090) sont consignées dans le journal des
-décisions et dans les fiches `lots/` ou `validation/audits/` correspondantes ;
-elles n'ont pas d'ADR séparé.
+Toute nouvelle décision durable suit la convention `decisions/DECISION-<SUJET>.md`, avec une entrée datée dans [`../memory-bank/decisionLog.md`](../memory-bank/decisionLog.md). Les décisions D-063 à D-090 sont consignées dans le journal des décisions et dans les fiches `lots/` ou `validation/audits/` correspondantes ; elles n'ont pas d'ADR séparé.
 
-## 7. Études
+### 4.4 Études (`etudes/`)
 
 | Document | Rôle | Statut |
 | --- | --- | --- |
@@ -146,46 +168,37 @@ elles n'ont pas d'ADR séparé.
 | [`etudes/SPIKE-STEP9-PROTOCOLE.md`](etudes/SPIKE-STEP9-PROTOCOLE.md) | Protocole de spike isolé, corpus, métriques, critères d'acceptation et d'arrêt. | Preuve |
 | [`etudes/ETUDE-LOGOS-BANDEAUX-POST-QA.md`](etudes/ETUDE-LOGOS-BANDEAUX-POST-QA.md) | Benchmark des sept dépôts logos/sous-titres, diagnostic A2/QA sur le corpus Camille et architecture cible du gate OCR (D-051). | Référence |
 | [`etudes/ETUDE-CORPUS-GOOD-POST-STEP8.md`](etudes/ETUDE-CORPUS-GOOD-POST-STEP8.md) | Étude comparative A1–A6 sur 75 triplets GOOD : matrices A3, validation export, règles de marge A1, seuil A2 et tri A3. | Référence |
-| [`etudes/ETUDE-CORPUS-248-POST-STEP8.md`](etudes/ETUDE-CORPUS-248-POST-STEP8.md) | Audit post-STEP8 sur 248 projets finalisés : précision/rappel A1–A5, 7 faux applies pillarbox, 35 revues A2 avec bandeau, et shadow evaluation des flags `a2_logo_prior`/`a2_logo_detector` (D-062 : prior en pilote, détecteur `false`). | Référence |
-| [`etudes/ETUDE-CORPUS4-POST-STEP8.md`](etudes/ETUDE-CORPUS4-POST-STEP8.md) | Audit post-STEP8 sur 1 200 projets 2026 : A1/A2 fiables mais 39 faux applies A1 dont 32 sur un projet de scènes sombres, 38 revues A7 manquées par un mauvais binding de lot (dont seulement 3 avec une mission de moins de 30 jours), triage A2 des revues et couverture logos. Spécification Rust : [`SPEC-RUST-CORPUS4-POST-STEP8.md`](etudes/SPEC-RUST-CORPUS4-POST-STEP8.md) ; shadow run full corpus : [`SHADOW-RUN-CORPUS4.md`](etudes/SHADOW-RUN-CORPUS4.md). Flags `a1_native_ambiguous_guard`, `a1_66m_prior`, `a2_review_triage`, `a2_emission_priors`, `a7_global_fallback` implémentés désactivés par défaut dans le code (D-082) et activés en production dans `config/config.toml` le 2026-11-22 (D-083). | Référence |
-| [`etudes/ETUDE-VSLETTERBOX-A1.md`](etudes/ETUDE-VSLETTERBOX-A1.md) | Étude d'opportunité du détecteur `vapoursynth-letterbox` pour A1 : EWMA 5σ, masque de contours, précision 1 px, limites et spike natif opt-in (D-057). | Référence |
-| [`etudes/ETUDE-GROUNDING-DINO-A2.md`](etudes/ETUDE-GROUNDING-DINO-A2.md) | Spike Grounding DINO pour A2 et les logos source : 242 frames, prompts, ROI, persistance temporelle, latence/VRAM, Replicate vs local, ONNX (D-060). | Preuve |
-| [`etudes/ETUDE-YOLO-ONNX-A2.md`](etudes/ETUDE-YOLO-ONNX-A2.md) | Approche B : détecteur local ONNX/YOLOX-Nano en Rust (`ort`) pour logos inconnus et lower-thirds. Lots B0 à B2.1 exécutés : exports FP32/FP16, benchmark CUDA, fine-tuning YOLOX-Nano 416, pilote `report_only` sur 13 projets, consolidation temporelle et cache de frames. Détecteur annotation-only, désactivé par défaut (`a2_logo_detector = false`). | Preuve |
+| [`etudes/ETUDE-CORPUS-248-POST-STEP8.md`](etudes/ETUDE-CORPUS-248-POST-STEP8.md) | Audit post-STEP8 sur 248 projets finalisés : précision/rappel A1–A5, 7 faux applies pillarbox, 35 revues A2 avec bandeau, et shadow evaluation des flags `a2_logo_prior`/`a2_logo_detector` (D-062). | Référence |
+| [`etudes/ETUDE-CORPUS4-POST-STEP8.md`](etudes/ETUDE-CORPUS4-POST-STEP8.md) | Audit post-STEP8 sur 1 200 projets 2026 ; spécification Rust : [`SPEC-RUST-CORPUS4-POST-STEP8.md`](etudes/SPEC-RUST-CORPUS4-POST-STEP8.md) ; shadow run : [`SHADOW-RUN-CORPUS4.md`](etudes/SHADOW-RUN-CORPUS4.md) ; flags activés en production (D-082, D-083). | Référence |
+| [`etudes/ETUDE-VSLETTERBOX-A1.md`](etudes/ETUDE-VSLETTERBOX-A1.md) | Étude d'opportunité du détecteur `vapoursynth-letterbox` pour A1 et spike natif opt-in (D-057). | Référence |
+| [`etudes/ETUDE-GROUNDING-DINO-A2.md`](etudes/ETUDE-GROUNDING-DINO-A2.md) | Spike Grounding DINO pour A2 et les logos source (D-060). | Preuve |
+| [`etudes/ETUDE-YOLO-ONNX-A2.md`](etudes/ETUDE-YOLO-ONNX-A2.md) | Détecteur local ONNX/YOLOX-Nano en Rust (`ort`), annotation-only (`a2_logo_detector = false`). | Preuve |
 | [`etudes/Architecture_QA_Vidéo_Locale.md`](etudes/Architecture_QA_Vidéo_Locale.md) | Note de décision du scénario B : cascade QA locale, `qa.json` séparé et commande `workflow-cli qa run`. | Référence |
 
-Ces documents ne décrivent pas la production courante : la décision D-029
-maintient la consolidation déterministe avant tout STEP9 agentique.
+Ces documents ne décrivent pas la production courante : la décision D-029 maintient la consolidation déterministe avant tout STEP9 agentique.
 
-## 8. Validation et audits
+### 4.5 Validation et audits (`validation/`)
 
 | Document | Rôle | Statut |
 | --- | --- | --- |
 | [`validation/VALIDATION-STEP1-8.md`](validation/VALIDATION-STEP1-8.md) | Chaîne complète STEP1 → STEP8 sur `1720 Camille.zip`, isolation et contrôles d'intégrité. | Preuve |
 | [`validation/audits/2026-10-24-audit-backend-rust.md`](validation/audits/2026-10-24-audit-backend-rust.md) | Audit backend : architecture, concurrence, sécurité, contrats, constats P0/P1/P2 et remédiation. | Preuve |
 | [`validation/audits/2026-11-16-audit-backend-rust.md`](validation/audits/2026-11-16-audit-backend-rust.md) | Audit backend : revue d'architecture, sécurité (SSRF), concurrence (SQLite), durabilité I/O et remédiations P1 (D-070) et P2/P3 (D-071). | Preuve |
-| [`validation/audits/2026-11-16-audit-frontend-rust.md`](validation/audits/2026-11-16-audit-frontend-rust.md) | Audit frontend : architecture zéro-build, gestion d'état, performance DOM, réseau, accessibilité et sécurité (XSS) ; les douze constats AUD-FE-01 → AUD-FE-12 sont clos par les Correctifs 1 à 6 (D-074 → D-079). | Preuve |
+| [`validation/audits/2026-11-16-audit-frontend-rust.md`](validation/audits/2026-11-16-audit-frontend-rust.md) | Audit frontend zéro-build ; les douze constats AUD-FE-01 → AUD-FE-12 sont clos (D-074 → D-079). | Preuve |
 
-Les audits futurs suivent la convention
-`validation/audits/AAAA-MM-JJ-<sujet>.md`. Un audit est une photographie datée :
-il ne remplace ni le contrat ni `parity/DRIFT.md`.
+Les audits futurs suivent la convention `validation/audits/AAAA-MM-JJ-<sujet>.md`.
 
-## 9. Conventions de rédaction
+## 5. Conventions de rédaction
 
-- Les renvois entre documents utilisent des chemins **repo-relatifs** en
-  backticks, par exemple `docs/lots/LOT-1-STEP8.md`. Ils restent valides quel
-  que soit le fichier courant et sont vérifiables mécaniquement.
-- Les liens Markdown relatifs sont réservés à cet index, où ils sont relatifs à
-  `docs/`.
-- `docs/` sans nom de fichier désigne toujours un dossier d'artefacts de projet,
-  jamais ce répertoire.
-- Un nouveau document va dans le dossier de sa catégorie, sans renommer les
-  fichiers existants, et gagne une ligne dans cet index.
+- Les renvois entre documents utilisent des chemins **repo-relatifs** en backticks, par exemple `docs/pipeline/08-step8-effectcraft.md` ou `docs/lots/LOT-1-STEP8.md`.
+- Les liens Markdown relatifs sont réservés à cet index, où ils sont relatifs à `docs/`.
+- `docs/` sans nom de fichier désigne toujours un dossier d'artefacts de projet, jamais ce répertoire.
+- Un nouveau document va dans le dossier de sa catégorie, sans renommer les fichiers existants, et gagne une ligne dans cet index.
 - Les documents sont en français ; les commits restent en anglais.
 
-## 10. Correspondance ancien → nouveau
+## 6. Correspondance ancien → nouveau
 
-Cette table facilite la transition depuis l'ancienne organisation à plat. Les
-chemins de la colonne « Avant » ne sont plus valides.
+Cette table facilite la transition depuis l'ancienne organisation à plat. Les chemins de la colonne « Avant » ne sont plus valides.
 
 | Avant | Après |
 | --- | --- |

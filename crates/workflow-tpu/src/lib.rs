@@ -1,3 +1,9 @@
+//! Pont FFI dynamique vers `libtensorflowlite_c.so` et `libedgetpu.so.1`
+//! pour l'inférence Coral Edge TPU (STEP3/STEP4), vérification de signature
+//! `edgetpu-custom-op` et binaire `workflow-tpu-spike`.
+//!
+//! Voir aussi `docs/crates/workflow-tpu.md`.
+
 #![deny(unsafe_op_in_unsafe_fn)]
 
 pub mod error;

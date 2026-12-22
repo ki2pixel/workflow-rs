@@ -1,5 +1,7 @@
 # Lot 1 — STEP6
 
+> **Bilan de lot figé.** Pour le fonctionnement courant, voir `docs/pipeline/06-step6-ae.md`.
+
 ## Périmètre livré
 
 - Construction de `<stem>_ae.json` à partir de `<stem>_tracking.json`, `<stem>_audio.json` et `<stem>.csv`.

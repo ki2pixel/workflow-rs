@@ -1,4 +1,7 @@
-//! Socle partagé de l'application Rust : configuration, chemins et verrous.
+//! Socle partagé de `workflow-rs` : configuration TOML typée, chemins résolus,
+//! isolation `paths.base`, écritures atomiques, verrou matériel et missions A7.
+//!
+//! Voir aussi `docs/crates/workflow-core-schema.md`.
 
 pub mod config;
 pub mod error;

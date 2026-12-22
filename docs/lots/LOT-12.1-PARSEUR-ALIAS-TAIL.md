@@ -1,5 +1,7 @@
 # Lot 12.1 — parseur de missions, alias et `tail_overlay`
 
+> **Bilan de lot figé.** Pour le fonctionnement courant, voir `docs/pipeline/09-post-step8.md`.
+
 > Statut : **implémenté et validé le 2026-11-12** (D-065).
 > Date : 2026-11-12.
 > Décisions liées : D-064 (A7 initial), D-041 (masque des overlays),

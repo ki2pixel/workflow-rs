@@ -1,3 +1,9 @@
+//! Point d'entrée opérationnel unique du pipeline `workflow-rs` (16
+//! sous-commandes : config, history, webhook, email, download, step1–step8,
+//! post, qa et retention). Aucun fallback Python.
+//!
+//! Voir aussi `docs/guide/cli.md`.
+
 use anyhow::{Context, Result};
 use clap::{Args, Parser, Subcommand};
 use serde_json::{json, Value};

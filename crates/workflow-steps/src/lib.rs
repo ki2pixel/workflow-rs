@@ -1,4 +1,9 @@
-//! Implémentations des étapes du pipeline.
+//! Implémentations des étapes STEP1 à STEP8 (`step1` … `step8`), du bypass
+//! direct SDM/LPHDF (`template`), du post-traitement A5/A6/A7 (`post`), du
+//! contrôle qualité read-only (`qa`), des helpers partagés (`vision`) et de la
+//! rétention (`retention`).
+//!
+//! Voir aussi `docs/pipeline/00-vue-ensemble.md`.
 
 pub mod error;
 pub mod media;

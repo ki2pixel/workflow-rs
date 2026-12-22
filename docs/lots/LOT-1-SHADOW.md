@@ -1,5 +1,7 @@
 # Lot 1 — shadow STEP5/STEP6
 
+> **Bilan de validation figé.** Pour la stratégie actuelle, voir `docs/exploitation/TESTS-ET-PARITE.md` (`docs/pipeline/05-step5-reduction.md`, `docs/pipeline/06-step6-ae.md`).
+
 ## Commande
 
 ```sh

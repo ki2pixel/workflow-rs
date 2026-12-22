@@ -1,5 +1,7 @@
 # Lot 9 — post-traitement A5/A6 après STEP8
 
+> **Bilan de lot figé.** Pour le fonctionnement courant, voir `docs/pipeline/09-post-step8.md`.
+
 > Statut : intégré à la production le 2026-10-27 ; bypass direct SDM ajouté
 > le 2026-10-28, bypass archive-only LPHDF le 2026-10-29, gate OCR A2
 > opt-in ajouté le 2026-11-07, déclenchement SDM par mission le 2026-11-16,

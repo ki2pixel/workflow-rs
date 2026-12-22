@@ -2,9 +2,20 @@
 
 ## Tâche en cours
 
-**Aucune tâche active** — Correctif D-090 : les lots réutilisés sont départagés par le titre de la vidéo dans A7 et `SdmTemplateIndex`, sans jamais choisir la mission la plus récente.
+**Aucune tâche active** — Réorganisation documentaire complète (Vagues 1, 2 et 3) livrée et vérifiée.
 
 ## Dernière session
+
+- [2026-12-22 21:13:00] - **Réorganisation de `docs/` — Vague 3** :
+  - Bandeau d'une ligne « bilan figé » ajouté sur les 21 fichiers `docs/lots/*.md` avec renvoi vers les fiches vivantes (`docs/pipeline/`, `docs/crates/`, `docs/architecture/API-HTTP.md`, `docs/exploitation/TESTS-ET-PARITE.md`).
+  - `AGENTS.md`, `.agents/skills/workflow-docs-updater-plus/SKILL.md` et `resources/docs_sync_checklist.md` alignés sur les deux couches (vivante vs preuves figées).
+  - Commentaires `//!` rustdoc enrichis sur les 8 crates (`workflow-core`, `workflow-schema`, `workflow-steps`, `workflow-tpu`, `workflow-ingest`, `workflow-server`, `workflow-bridge/src/main.rs`, `workflow-cli/src/main.rs`), sans changement de code.
+  - Validation : 21 bandeaux et 8 en-têtes `//!` à 0 référence cassée, `git diff --check`, `RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps`, `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings` et `cargo test --workspace` (730 listés : 728 passés, 0 échec, 2 ignorés) verts. `runtime/`, `config/config.toml` et `/mnt/cache` non modifiés.
+
+- [2026-12-22 21:10:00] - **Réorganisation de `docs/` (Vagues 1 et 2)** :
+  - Ajout d'une couche vivante 100 % Rust en français à côté de `docs/lots/` (figé en preuves datées, 136 refs préservées dans 35 fichiers) : `docs/guide/{demarrage,architecture,developpement,cli}.md`, `docs/pipeline/{00-vue-ensemble,01-step1-extraction..10-qa}.md` (11 fiches, dont synthèse `09-post-step8.md`), `docs/crates/{workflow-server,workflow-ingest,workflow-tpu,workflow-core-schema,workflow-bridge,frontend-web}.md`, `docs/architecture/API-HTTP.md` (16 routes Axum `:5019`), `docs/exploitation/{SECURITE,MONITORING,TESTS-ET-PARITE}.md`.
+  - `docs/README.md` réorganisé en deux couches (Vivante / Preuves & historique) avec règle anti-duplication ; bandeau d'orientation ajouté en tête de `docs/architecture/CONTRAT-ENVIRONNEMENT.md` (corps historique intact).
+  - Vérification : 0 lien Markdown cassé dans `docs/README.md`, 0 chemin repo-relatif cassé dans les 25 nouveaux fichiers, aucune mention legacy active, `git diff --check`, `./target/release/workflow-cli config check` et `cargo fmt --check` verts. `runtime/`, `config/config.toml`, `/mnt/cache`, `crates/` et `docs/lots/` non modifiés.
 
 - [2026-12-22 19:10:00] - **Missions A7/A6 sur numéro de lot réutilisé (D-090)** :
   - Cause du lot 287 : deux missions en base pour le lot 287 (26/10 et 22/12), A7 renvoyait `ambiguous_lot` avant `match_video` ; `qvema.png` restait importé dans le chutier sans calque de composition.

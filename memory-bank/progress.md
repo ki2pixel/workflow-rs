@@ -21,6 +21,10 @@
 - Verrou matériel : `/tmp/workflow-rs-hw.lock` ; runtime `runtime/`, sortie
   finalisée `/mnt/cache`.
 - Aucune tâche active.
+- [2026-12-22 21:13:00] - Réorganisation de `docs/` — Vague 3 :
+  bandeaux « bilan figé » sur les 21 `docs/lots/*.md`, alignement de `AGENTS.md` et `workflow-docs-updater-plus` (`SKILL.md` + `docs_sync_checklist.md`), commentaires `//!` sur les 8 crates. 0 ref cassée, `git diff --check`, `cargo doc --workspace --no-deps` (`-D warnings`), `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings` et `cargo test --workspace` (728 passés, 0 échec, 2 ignorés) verts.
+- [2026-12-22 21:10:00] - Réorganisation de `docs/` (Vagues 1 et 2) :
+  25 nouvelles fiches vivantes Rust créées (`docs/guide/`, `docs/pipeline/` `00`→`10`, `docs/crates/`, `docs/architecture/API-HTTP.md`, `docs/exploitation/{SECURITE,MONITORING,TESTS-ET-PARITE}.md`), `docs/README.md` structuré en deux couches (Vivante / Preuves & historique) et bandeau ajouté à `CONTRAT-ENVIRONNEMENT.md` ; `docs/lots/`, `crates/`, `config/config.toml`, `runtime/` et `/mnt/cache` intacts. 0 lien cassé, `git diff --check`, `config check` et `cargo fmt --check` verts.
 - [2026-12-22 19:10:00] - Missions A7/A6 sur numéro de lot réutilisé (D-090) :
   `a7::select_mission` retient la seule mission du lot qui mentionne la vidéo
   (fenêtre temporelle du projet en filtre secondaire, sinon `review

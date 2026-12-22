@@ -11,6 +11,8 @@ Ce document décrit le comportement observable, pas l'implémentation Python. Il
 
 Depuis D-086, le dépôt Python legacy est archivé dans `/home/kidpixel/workflow_mediapipe.zip` puis supprimé : Rust est le seul backend actif, sans synchronisation inter-backends. Les mentions de Gunicorn, du port 5003 et des routes non portées décrivent le contrat historique.
 
+> **Contrat historique de parité Python → Rust.** Pour l'état exact des 16 routes HTTP Axum exposées aujourd'hui par `workflow-server` sur `:5019`, consulter `docs/architecture/API-HTTP.md`.
+
 Voir aussi `../parity/DRIFT.md` pour les écarts mesurés pendant la baseline et les décisions de portage associées.
 
 ## 1. Topologie

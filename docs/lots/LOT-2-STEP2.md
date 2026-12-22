@@ -1,5 +1,7 @@
 # Lot 2 : STEP2 TransNetV2
 
+> **Bilan de lot figé.** Pour le fonctionnement courant, voir `docs/pipeline/02-step2-scenes.md`.
+
 > Mise à jour lot 5 : STEP2 est branché à l'orchestrateur Rust
 > (`workflow-server`, route `/run/STEP2`). Les mentions « pas encore branché »
 > ci-dessous décrivent l'état livré au lot 2.

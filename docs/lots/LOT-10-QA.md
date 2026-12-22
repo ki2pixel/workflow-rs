@@ -1,5 +1,7 @@
 # Lot 10 — contrôle qualité read-only après export humain
 
+> **Bilan de lot figé.** Pour le fonctionnement courant, voir `docs/pipeline/10-qa.md`.
+
 > Statut : module Rust v1 démarré le 2026-10-30. Stage 0 déterministe,
 > Stage 1 OCR PP-OCRv6 (sous-titres et logos), visage YuNet et vérificateur
 > visuel DINOv2 actif par défaut, agrégation intégrés. Le contrôle logos

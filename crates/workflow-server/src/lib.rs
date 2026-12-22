@@ -1,8 +1,10 @@
-//! Orchestrateur HTTP du pipeline Rust.
+//! Orchestrateur HTTP Axum du pipeline Rust (port `5019`, D-089).
 //!
 //! Le serveur ne contient aucune implémentation d'étape : il sérialise les
-//! exécutions, expose le contrat de polling et délègue chaque étape à
-//! `workflow-cli`.
+//! exécutions, expose le contrat de polling (`docs/architecture/API-HTTP.md`)
+//! et délègue chaque étape à `workflow-cli`.
+//!
+//! Voir aussi `docs/crates/workflow-server.md`.
 
 pub mod catalog;
 pub mod db;

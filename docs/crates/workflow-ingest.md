@@ -1,0 +1,52 @@
+# `workflow-ingest` — Webhook, téléchargements et emails
+
+**TL;DR** : `workflow-ingest` est l'unique implémentation du moniteur webhook, de la normalisation d'URL, de l'historique SQLite (`download_history.sqlite3`), des téléchargements reprenables R2/Dropbox et du client `email_proxy.php` (base séparée `email_missions.sqlite3`).
+
+## Organisation interne
+
+| Module (`crates/workflow-ingest/src/`) | Responsabilité |
+| --- | --- |
+| `service.rs` | `IngestionService`, `validate_monitor_startup`, cycle de vie du `MonitorHandle` et JSON exposés au serveur |
+| `monitor.rs` | Boucle périodique (`interval_s = 15`), planification (`plan_downloads`), concurrence bornée (`max_concurrent = 4`), repli R2 → Dropbox |
+| `webhook.rs` | `WebhookClient` (cache `cache_ttl_s = 60`, 3 tentatives, backoff), accepte les schémas `source_url`/`r2_url` et `url` |
+| `url.rs` | Normalisation d'URL (entités HTML, `amp%3B`, schéma/hôte en minuscules, tri des query params, déduplication Dropbox `dl=1`) |
+| `history.rs` | `HistoryRepository` (`WAL`, `busy_timeout`), tables `download_history` et `download_failures`, cooldown exponentiel (`cooldown_max_s = 3600`) |
+| `download.rs` | `Downloader` : sonde `HEAD`, `.part` + `Range`, validation ZIP/taille/HTML, anti-SSRF (`allow_private_hosts = false`), types `ErrorKind` |
+| `tracker.rs` | `DownloadTracker` en mémoire (actifs + 20 derniers terminés) |
+| `email.rs` | `EmailProxyClient`, `EmailMissionStore` (`email_missions.sqlite3`), sync incrémental, import `.eml`, `mission_for_video` |
+| `error.rs` | Erreurs typées `IngestError` |
+
+## Deux bases SQLite distinctes (jamais fusionnées)
+
+- **`runtime/download_history.sqlite3`** : historique des archives téléchargées et échecs/cooldown. `require_history = true` interdit de démarrer le moniteur sur une base vide (D-021).
+- **`runtime/email_missions.sqlite3`** : cache des missions client issues de `email_proxy.php` (`retention_days = 90`, `require_media_solution = true`). Indépendant du webhook vidéo.
+
+## Sécurité et robustesse
+
+- **Anti-SSRF** : `validate_request_url` et `redirect_policy` bloquent adresses privées, loopback, link-local et non spécifiées lorsque `allow_private_hosts = false` (validation sur chaque saut de redirection).
+- **Reprise `.part` + `Range`** : un `416` purge le partiel et recommence ; un `200` qui ignore `Range` tronque au lieu de concaténer.
+- **Validation des payloads** : rejette pages HTML/JSON/XML servies en `200`, impose `min_zip_bytes` (1 Mo) et teste la lisibilité ZIP (`validate_zip = true`).
+- **Échecs et repli** : écriture en historique uniquement après succès ; un échec R2 suivi d'un succès Dropbox remet l'erreur finale à `null` avec message de repli explicite (D-020).
+
+## Configuration TOML
+
+- `[webhook]` : `enabled`, `require_history`, `url`, `timeout_s`, `cache_ttl_s`, `interval_s`, `dry_run`.
+- `[download]` : `allow_private_hosts`, `connect_timeout_s`, `chunk_timeout_s`, `probe_timeout_s`, `max_attempts`, `backoff_s`, `progress_min_interval_s`, `min_zip_bytes`, `validate_zip`, `cooldown_max_s`, `max_concurrent`.
+- `[email_proxy]` : `enabled`, `url`, `timeout_s`, `cache_ttl_s`, `index_limit`, `db`, `retention_days`, `require_media_solution`.
+
+## Commandes de diagnostic
+
+```sh
+./target/release/workflow-cli webhook probe --plan
+./target/release/workflow-cli history stats
+./target/release/workflow-cli history audit
+./target/release/workflow-cli email sync --dry-run
+./target/release/workflow-cli download --url 'https://...' --output-dir /tmp/check
+```
+
+## Références
+
+- Bilan ingestion : `docs/lots/LOT-8-INGESTION.md`
+- Contrat API email : `docs/architecture/CONTRAT-EMAIL-PROXY.md`
+- Post-traitement A7 : `docs/pipeline/09-post-step8.md`
+- Écarts assumés : D-018, D-019, D-020, D-021 (`parity/DRIFT.md`)

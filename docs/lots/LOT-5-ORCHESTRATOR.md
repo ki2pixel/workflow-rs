@@ -1,5 +1,7 @@
 # Lot 5 — Orchestrateur Rust et bascule contrôlée
 
+> **Bilan de lot figé.** Pour le fonctionnement courant, voir `docs/crates/workflow-server.md` et `docs/architecture/API-HTTP.md`.
+
 > Mise à jour lot 6 / D-086 / D-089 : STEP1 est désormais porté en Rust, le
 > legacy Python est archivé dans `/home/kidpixel/workflow_mediapipe.zip`, et le
 > port serveur est passé de `:5004` à `:5019` (D-089, conflit Bitwarden

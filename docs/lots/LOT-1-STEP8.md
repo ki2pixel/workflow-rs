@@ -1,5 +1,7 @@
 # Lot 1 — STEP8 EffectCraft via `effectcraft-cli`
 
+> **Bilan de lot figé.** Pour le fonctionnement courant, voir `docs/pipeline/08-step8-effectcraft.md`.
+
 ## Périmètre livré
 
 STEP8 génère les projets `<video>_9x16.ecproj` en pilotant le panel

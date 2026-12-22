@@ -1,5 +1,7 @@
 # Lot 11 — veto latéral A1 (ticket de durcissement)
 
+> **Bilan de lot figé.** Pour le fonctionnement courant, voir `docs/pipeline/09-post-step8.md`.
+
 > Statut : **implémenté et validé le 2026-11-11** (D-063).
 > Date : 2026-11-11.
 > Source : `docs/etudes/ETUDE-CORPUS-248-POST-STEP8.md`, sections 3.5 et 5.6.

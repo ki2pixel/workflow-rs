@@ -4,9 +4,14 @@
 
 - [ ] `README.md` : état des lots, commandes, prérequis, liens.
 - [ ] `AGENTS.md` : layout, commandes, safety rails, conventions.
-- [ ] `docs/README.md` : index, taxonomie et table de correspondance.
-- [ ] `docs/architecture/CONTRAT-ENVIRONNEMENT.md` : routes, états, schémas, fichiers.
-- [ ] `docs/lots/LOT-*.md` : périmètre, parité, performance, limites.
+- [ ] `docs/README.md` : index (couches Vivante / Preuves), taxonomie et table de correspondance.
+- [ ] `docs/guide/{demarrage,architecture,developpement,cli}.md` : guide courant, CLI et architecture workspace.
+- [ ] `docs/pipeline/{00-vue-ensemble,01-step1-extraction..10-qa}.md` : fiches vivantes STEP1–STEP8, post-STEP8 et QA.
+- [ ] `docs/crates/*.md` : cartes par crate et frontend Vuexy (`assets/web`).
+- [ ] `docs/architecture/API-HTTP.md` : routes Axum actuelles (`:5019`).
+- [ ] `docs/architecture/CONTRAT-ENVIRONNEMENT.md` : contrat historique de parité (figé).
+- [ ] `docs/exploitation/{SECURITE,MONITORING,TESTS-ET-PARITE}.md` : exploitation consolidée.
+- [ ] `docs/lots/LOT-*.md` : bilans de lot figés (bandeau présent, ne pas réécrire comme doc vivante).
 - [ ] `docs/exploitation/SYNC-BACKENDS.md` : archive historique (D-086).
 - [ ] `docs/exploitation/SWITCH-PUBLIC.md` : bascule et rollback.
 - [ ] `docs/exploitation/RETENTION.md` : rétention.

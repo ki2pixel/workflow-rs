@@ -162,6 +162,9 @@ impl Config {
         if let Some(value) = env_first(&lookup, &["DOWNLOAD_MAX_CONCURRENT"]) {
             self.download.max_concurrent = parse_env(&value, "DOWNLOAD_MAX_CONCURRENT")?;
         }
+        if let Some(value) = env_first(&lookup, &["DOWNLOAD_MAX_DOWNLOAD_BYTES"]) {
+            self.download.max_download_bytes = parse_env(&value, "DOWNLOAD_MAX_DOWNLOAD_BYTES")?;
+        }
         Ok(())
     }
 
@@ -352,9 +355,10 @@ impl Config {
             || self.download.max_attempts == 0
             || self.download.max_concurrent == 0
             || self.download.min_zip_bytes == 0
+            || self.download.max_download_bytes == 0
         {
             return Err(ConfigError::Invalid(
-                "download: timeouts, tentatives, concurrence et taille ZIP doivent être > 0".into(),
+                "download: timeouts, tentatives, concurrence et tailles ZIP/téléchargement doivent être > 0".into(),
             ));
         }
         if self.download.backoff_s < 0.0 || self.download.progress_min_interval_s < 0.0 {
@@ -752,6 +756,8 @@ pub struct DownloadConfig {
     /// Téléchargements simultanés. Python lançait un thread par lien sans
     /// limite ; le port borne la pression disque/réseau (D-020).
     pub max_concurrent: usize,
+    /// Plafond d'octets d'un téléchargement, garde-fou anti-saturation disque.
+    pub max_download_bytes: u64,
 }
 
 impl Default for DownloadConfig {
@@ -768,6 +774,7 @@ impl Default for DownloadConfig {
             validate_zip: true,
             cooldown_max_s: 3_600,
             max_concurrent: 4,
+            max_download_bytes: 32 * 1024 * 1024 * 1024,
         }
     }
 }
@@ -1664,6 +1671,20 @@ mod tests {
         let mut config = Config::default();
         config.steps.step3.adaptive_threshold = 0;
         assert!(config.validate_common().is_err());
+    }
+
+    #[test]
+    fn download_max_bytes_is_validated_and_overridable() {
+        let mut config = Config::default();
+        config.download.max_download_bytes = 0;
+        assert!(config.validate_common().is_err());
+        let mut config =
+            Config::from_toml("[download]\nmax_download_bytes = 34359738368\n").unwrap();
+        assert_eq!(config.download.max_download_bytes, 34_359_738_368);
+        config
+            .apply_env_lookup(|name| (name == "DOWNLOAD_MAX_DOWNLOAD_BYTES").then(|| "1024".into()))
+            .unwrap();
+        assert_eq!(config.download.max_download_bytes, 1024);
     }
 
     #[test]

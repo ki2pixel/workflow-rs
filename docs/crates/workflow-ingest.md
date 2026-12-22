@@ -23,15 +23,16 @@
 
 ## Sécurité et robustesse
 
-- **Anti-SSRF** : `validate_request_url` et `redirect_policy` bloquent adresses privées, loopback, link-local et non spécifiées lorsque `allow_private_hosts = false` (validation sur chaque saut de redirection).
-- **Reprise `.part` + `Range`** : un `416` purge le partiel et recommence ; un `200` qui ignore `Range` tronque au lieu de concaténer.
+- **Anti-SSRF** : `validate_request_url` et `redirect_policy` bloquent adresses privées, loopback, link-local et non spécifiées lorsque `allow_private_hosts = false` (validation sur chaque saut de redirection, classée `Auth`).
+- **Reprise `.part` + `Range`** : un `416` purge le partiel et recommence ; un `200` qui ignore `Range` tronque au lieu de concaténer ; un `Content-Range` incohérent ou un `InvalidPayload` sur reprise purge le partiel et retente depuis zéro.
+- **Concurrence et plafond** : réservation atomique destination/`.part` par processus et plafond d'octets `max_download_bytes` (32 Gio par défaut) qui purge le partiel et renvoie `too_large`.
 - **Validation des payloads** : rejette pages HTML/JSON/XML servies en `200`, impose `min_zip_bytes` (1 Mo) et teste la lisibilité ZIP (`validate_zip = true`).
 - **Échecs et repli** : écriture en historique uniquement après succès ; un échec R2 suivi d'un succès Dropbox remet l'erreur finale à `null` avec message de repli explicite (D-020).
 
 ## Configuration TOML
 
 - `[webhook]` : `enabled`, `require_history`, `url`, `timeout_s`, `cache_ttl_s`, `interval_s`, `dry_run`.
-- `[download]` : `allow_private_hosts`, `connect_timeout_s`, `chunk_timeout_s`, `probe_timeout_s`, `max_attempts`, `backoff_s`, `progress_min_interval_s`, `min_zip_bytes`, `validate_zip`, `cooldown_max_s`, `max_concurrent`.
+- `[download]` : `allow_private_hosts`, `connect_timeout_s`, `chunk_timeout_s`, `probe_timeout_s`, `max_attempts`, `backoff_s`, `progress_min_interval_s`, `min_zip_bytes`, `validate_zip`, `cooldown_max_s`, `max_concurrent`, `max_download_bytes`.
 - `[email_proxy]` : `enabled`, `url`, `timeout_s`, `cache_ttl_s`, `index_limit`, `db`, `retention_days`, `require_media_solution`.
 
 ## Commandes de diagnostic

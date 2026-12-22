@@ -6,6 +6,7 @@
 use crate::error::IngestResult as Result;
 use crate::url::{normalize_url, rewrite_dropbox_to_dl_host};
 use futures_util::StreamExt;
+use parking_lot::Mutex;
 use regex::Regex;
 use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use reqwest::header::{
@@ -13,6 +14,7 @@ use reqwest::header::{
 };
 use reqwest::{Client, StatusCode};
 use serde::Serialize;
+use std::collections::HashSet;
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
@@ -35,6 +37,7 @@ pub enum ErrorKind {
     Stalled,
     Incomplete,
     InvalidPayload,
+    TooLarge,
     LocalIo,
     Internal,
 }
@@ -49,6 +52,7 @@ impl ErrorKind {
             Self::Stalled => "stalled",
             Self::Incomplete => "incomplete",
             Self::InvalidPayload => "invalid_payload",
+            Self::TooLarge => "too_large",
             Self::LocalIo => "local_io",
             Self::Internal => "internal",
         }
@@ -57,7 +61,12 @@ impl ErrorKind {
     fn retryable(self) -> bool {
         !matches!(
             self,
-            Self::NotFound | Self::Auth | Self::InvalidPayload | Self::LocalIo | Self::Internal
+            Self::NotFound
+                | Self::Auth
+                | Self::InvalidPayload
+                | Self::TooLarge
+                | Self::LocalIo
+                | Self::Internal
         )
     }
 }
@@ -282,7 +291,7 @@ impl Downloader {
         let mut last_message = "Download failed".to_string();
 
         let normalized = normalize_url(url);
-        let mut modified_url = normalized.replace("dl=0", "dl=1");
+        let mut modified_url = force_dl_query(&normalized);
         tracing::info!("DOWNLOAD [{job_label} ID: {download_id}]: départ depuis {modified_url}");
 
         if let Err(error) = validate_request_url(&modified_url, self.config.allow_private_hosts) {
@@ -339,8 +348,7 @@ impl Downloader {
             timestamp,
             &modified_url,
         );
-        let target_path = resolve_filepath_conflicts(output_dir, &filename);
-        let part_path = part_path_for(&target_path);
+        let (target_path, part_path, _reservation) = reserve_target_path(output_dir, &filename);
         let mut restart_required = false;
 
         for attempt in 1..=self.config.max_attempts.max(1) {
@@ -422,9 +430,16 @@ impl Downloader {
                 tracing::error!("DOWNLOAD [{job_label}]: {message}");
                 if error_kind == ErrorKind::InvalidPayload {
                     discard_partial(&part_path, &job_label).await;
-                    break;
+                    restart_required = false;
+                    if offset == 0 || attempt >= self.config.max_attempts.max(1) {
+                        break;
+                    }
+                    tracing::info!(
+                        "DOWNLOAD [{job_label}]: reprise invalide, nouvel essai depuis zéro"
+                    );
+                } else {
+                    restart_required = true;
                 }
-                restart_required = true;
             } else {
                 last_error_kind = outcome.error_kind;
                 last_message = outcome.error_message;
@@ -568,15 +583,42 @@ impl Downloader {
             };
         }
 
-        let content_range = header_string(&response, CONTENT_RANGE);
-        let effective_offset =
-            if offset > 0 && status != StatusCode::PARTIAL_CONTENT && content_range.is_empty() {
-                tracing::info!("DOWNLOAD [{job_label}]: le serveur ignore Range - reprise à zéro");
-                0
-            } else {
-                offset
+        let content_range_header = header_string(&response, CONTENT_RANGE);
+        let (effective_offset, expected_total) = if status == StatusCode::PARTIAL_CONTENT {
+            let Some(parsed) = parse_content_range(&content_range_header) else {
+                return content_range_failure(
+                    status_code,
+                    content_type,
+                    offset,
+                    format!("Content-Range invalide ou absente: '{content_range_header}'"),
+                );
             };
-        let expected_total = expected_total_size(status, &response, effective_offset);
+            if parsed.start != offset {
+                return content_range_failure(
+                    status_code,
+                    content_type,
+                    offset,
+                    format!(
+                        "Content-Range incohérent: début {} au lieu de {offset}",
+                        parsed.start
+                    ),
+                );
+            }
+            let expected = parsed.total.or_else(|| {
+                header_u64(&response, CONTENT_LENGTH).map(|len| offset.saturating_add(len))
+            });
+            (offset, expected)
+        } else {
+            if offset > 0 {
+                tracing::info!("DOWNLOAD [{job_label}]: le serveur ignore Range - reprise à zéro");
+            }
+            (0, header_u64(&response, CONTENT_LENGTH))
+        };
+        let max_bytes = self.config.max_download_bytes;
+        if expected_total.is_some_and(|total| total > max_bytes) || effective_offset > max_bytes {
+            discard_partial(part_path, job_label).await;
+            return too_large_failure(status_code, content_type, expected_total, max_bytes);
+        }
 
         let mut file = if effective_offset > 0 {
             match OpenOptions::new().append(true).open(part_path).await {
@@ -623,6 +665,14 @@ impl Downloader {
             };
             if bytes.is_empty() {
                 continue;
+            }
+            let projected = (bytes.len() as u64)
+                .checked_add(effective_offset)
+                .and_then(|value| value.checked_add(written));
+            if projected.is_none_or(|total| total > max_bytes) {
+                drop(file);
+                discard_partial(part_path, job_label).await;
+                return too_large_failure(status_code, content_type, None, max_bytes);
             }
             if let Err(error) = file.write_all(&bytes).await {
                 return local_io_failure(error, effective_offset + written);
@@ -798,8 +848,11 @@ fn transport_failure(
     total_on_disk: u64,
     chunk_timeout_s: u64,
 ) -> StreamOutcome {
+    let io_kind = error_io_kind(&error);
     let kind = if error.is_timeout() {
         ErrorKind::Stalled
+    } else if io_kind == Some(io::ErrorKind::PermissionDenied) {
+        ErrorKind::Auth
     } else if error.is_body() {
         ErrorKind::Incomplete
     } else {
@@ -809,6 +862,7 @@ fn transport_failure(
         ErrorKind::Stalled => format!(
             "Download stalled (timeout after {chunk_timeout_s}s with no data received): {error}"
         ),
+        ErrorKind::Auth => format!("URL refusée: {error}"),
         ErrorKind::Incomplete => format!("Incomplete download: {error}"),
         _ => format!("Network error: {error}"),
     };
@@ -820,6 +874,61 @@ fn transport_failure(
         total_on_disk,
         expected_total: None,
         content_type: String::new(),
+        restart_required: false,
+    }
+}
+
+fn error_io_kind(error: &reqwest::Error) -> Option<io::ErrorKind> {
+    let mut source = std::error::Error::source(error);
+    while let Some(current) = source {
+        if let Some(io_error) = current.downcast_ref::<io::Error>() {
+            return Some(io_error.kind());
+        }
+        source = current.source();
+    }
+    None
+}
+
+fn content_range_failure(
+    status_code: Option<u16>,
+    content_type: String,
+    offset: u64,
+    message: String,
+) -> StreamOutcome {
+    let restart_required = offset > 0;
+    StreamOutcome {
+        ok: false,
+        status_code,
+        error_kind: Some(if restart_required {
+            ErrorKind::Incomplete
+        } else {
+            ErrorKind::InvalidPayload
+        }),
+        error_message: message,
+        total_on_disk: offset,
+        expected_total: None,
+        content_type,
+        restart_required,
+    }
+}
+
+fn too_large_failure(
+    status_code: Option<u16>,
+    content_type: String,
+    expected_total: Option<u64>,
+    max_bytes: u64,
+) -> StreamOutcome {
+    let announced = expected_total
+        .map(|total| format!(" ({total} octets annoncés)"))
+        .unwrap_or_default();
+    StreamOutcome {
+        ok: false,
+        status_code,
+        error_kind: Some(ErrorKind::TooLarge),
+        error_message: format!("Download exceeds max_download_bytes ({max_bytes}){announced}"),
+        total_on_disk: 0,
+        expected_total,
+        content_type,
         restart_required: false,
     }
 }
@@ -862,25 +971,60 @@ fn header_u64(response: &reqwest::Response, name: reqwest::header::HeaderName) -
         .and_then(|value| value.trim().parse().ok())
 }
 
-fn expected_total_size(
-    status: StatusCode,
-    response: &reqwest::Response,
-    effective_offset: u64,
-) -> Option<u64> {
-    let content_range = header_string(response, CONTENT_RANGE);
-    if let Some(captured) = content_range_total_regex()
-        .captures(&content_range)
-        .and_then(|captures| captures.get(1))
-        .and_then(|value| value.as_str().parse::<u64>().ok())
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct ContentRange {
+    start: u64,
+    total: Option<u64>,
+}
+
+fn parse_content_range(value: &str) -> Option<ContentRange> {
+    let (unit, rest) = value.trim().split_once(' ')?;
+    if !unit.eq_ignore_ascii_case("bytes") {
+        return None;
+    }
+    let (range, total) = rest.split_once('/')?;
+    let (start, end) = range.split_once('-')?;
+    let start = start.trim().parse::<u64>().ok()?;
+    let end = end.trim().parse::<u64>().ok()?;
+    if end < start {
+        return None;
+    }
+    let total = match total.trim() {
+        "*" => None,
+        other => Some(other.parse::<u64>().ok()?),
+    };
+    if total.is_some_and(|total| end >= total) {
+        return None;
+    }
+    Some(ContentRange { start, total })
+}
+
+fn force_dl_query(raw: &str) -> String {
+    let Ok(mut url) = reqwest::Url::parse(raw) else {
+        return raw.to_string();
+    };
+    let pairs: Vec<(String, String)> = url
+        .query_pairs()
+        .map(|(key, value)| (key.into_owned(), value.into_owned()))
+        .collect();
+    if !pairs
+        .iter()
+        .any(|(key, value)| key.eq_ignore_ascii_case("dl") && value == "0")
     {
-        return Some(captured);
+        return raw.to_string();
     }
-    let content_length = header_u64(response, CONTENT_LENGTH)?;
-    if status == StatusCode::PARTIAL_CONTENT {
-        Some(effective_offset + content_length)
-    } else {
-        Some(content_length)
+    {
+        let mut query = url.query_pairs_mut();
+        query.clear();
+        for (key, value) in pairs {
+            if key.eq_ignore_ascii_case("dl") {
+                query.append_pair(&key, "1");
+            } else {
+                query.append_pair(&key, &value);
+            }
+        }
     }
+    url.to_string()
 }
 
 pub fn looks_like_zip(content_type: &str, content_disposition: &str) -> bool {
@@ -901,7 +1045,10 @@ pub fn sanitize_filename(value: &str, max_length: usize) -> String {
         .chars()
         .filter(|character| character.is_alphanumeric() || matches!(character, '_' | '-' | '.'))
         .collect();
-    if sanitized.is_empty() {
+    while sanitized.starts_with('.') {
+        sanitized.remove(0);
+    }
+    if sanitized.is_empty() || sanitized == "." || sanitized == ".." {
         sanitized = "fichier_sans_nom_valide".into();
     }
     if sanitized.chars().count() > max_length {
@@ -1000,28 +1147,56 @@ fn replace_extension_with_zip(filename: &str) -> String {
     format!("{stem}.zip")
 }
 
-pub fn resolve_filepath_conflicts(output_dir: &Path, filename: &str) -> PathBuf {
-    let mut path = output_dir.join(filename);
-    if !path.exists() {
-        return path;
+struct TargetReservation {
+    key: PathBuf,
+}
+
+impl Drop for TargetReservation {
+    fn drop(&mut self) {
+        active_targets().lock().remove(&self.key);
     }
+}
+
+fn active_targets() -> &'static Mutex<HashSet<PathBuf>> {
+    static ACTIVE: OnceLock<Mutex<HashSet<PathBuf>>> = OnceLock::new();
+    ACTIVE.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
+/// Réserve atomiquement un couple destination/`.part` libre, en tenant compte
+/// des téléchargements concurrents du même processus. Un `.part` existant non
+/// réservé est conservé pour permettre la reprise HTTP.
+fn reserve_target_path(output_dir: &Path, filename: &str) -> (PathBuf, PathBuf, TargetReservation) {
+    let canonical_dir =
+        std::fs::canonicalize(output_dir).unwrap_or_else(|_| output_dir.to_path_buf());
+    let path = Path::new(filename);
     let stem = path
         .file_stem()
         .and_then(|stem| stem.to_str())
-        .unwrap_or("archive")
-        .to_string();
+        .unwrap_or("archive");
     let suffix = path
         .extension()
         .and_then(|extension| extension.to_str())
         .map(|extension| format!(".{extension}"))
         .unwrap_or_default();
-    for counter in 1..=1000 {
-        path = output_dir.join(format!("{stem}_{counter}{suffix}"));
-        if !path.exists() {
-            return path;
+    let mut counter = 0_u64;
+    loop {
+        let candidate = if counter == 0 {
+            filename.to_string()
+        } else {
+            format!("{stem}_{counter}{suffix}")
+        };
+        let target = output_dir.join(&candidate);
+        let key = canonical_dir.join(&candidate);
+        let mut active = active_targets().lock();
+        if active.contains(&key) || target.exists() {
+            counter += 1;
+            continue;
         }
+        active.insert(key.clone());
+        drop(active);
+        let part = part_path_for(&target);
+        return (target, part, TargetReservation { key });
     }
-    path
 }
 
 pub fn format_bytes_human(bytes: u64) -> String {
@@ -1107,11 +1282,6 @@ fn new_download_id() -> String {
         .unwrap_or(0);
     let mixed = nanos ^ counter.wrapping_mul(0x9E37_79B9_7F4A_7C15);
     format!("csv_{:08x}", (mixed & 0xffff_ffff) as u32)
-}
-
-fn content_range_total_regex() -> &'static Regex {
-    static REGEX: OnceLock<Regex> = OnceLock::new();
-    REGEX.get_or_init(|| Regex::new(r"/(\d+)\s*$").expect("motif Content-Range"))
 }
 
 fn utf8_filename_regex() -> &'static Regex {
@@ -1329,7 +1499,7 @@ mod tests {
         let config = DownloadConfig {
             allow_private_hosts: false,
             backoff_s: 0.0,
-            max_attempts: 1,
+            max_attempts: 3,
             ..DownloadConfig::default()
         };
         // Le nom public est résolu vers le mock local : l'URL initiale passe
@@ -1356,10 +1526,11 @@ mod tests {
         assert!(!result.success);
         assert_eq!(
             result.error_kind,
-            Some(ErrorKind::Network),
+            Some(ErrorKind::Auth),
             "{}",
             result.message
         );
+        assert_eq!(result.attempts, 1);
         assert!(!dir.path().join("redirige.zip").exists());
         assert!(!dir.path().join("redirige.zip.part").exists());
     }
@@ -1367,6 +1538,13 @@ mod tests {
     #[test]
     fn sanitizes_and_extracts_filenames() {
         assert_eq!(sanitize_filename("61 Camille.zip", 230), "61_Camille.zip");
+        assert_eq!(sanitize_filename(".", 230), "fichier_sans_nom_valide");
+        assert_eq!(sanitize_filename("..", 230), "fichier_sans_nom_valide");
+        assert_eq!(sanitize_filename(".cache.zip", 230), "cache.zip");
+        assert_eq!(
+            resolve_target_filename(Some(".."), "", "2024-01-01", ""),
+            "fichier_sans_nom_valide"
+        );
         assert_eq!(
             extract_filename("attachment; filename=\"test_file.zip\"", "2024-01-01", ""),
             "test_file.zip"
@@ -1394,8 +1572,53 @@ mod tests {
     fn resolves_conflicts_with_a_counter() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("test.zip"), b"x").unwrap();
-        let path = resolve_filepath_conflicts(dir.path(), "test.zip");
+        let (path, part, _reservation) = reserve_target_path(dir.path(), "test.zip");
         assert_eq!(path.file_name().unwrap(), "test_1.zip");
+        assert_eq!(part.file_name().unwrap(), "test_1.zip.part");
+    }
+
+    #[test]
+    fn reservation_skips_more_than_one_thousand_existing_targets() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("test.zip"), b"x").unwrap();
+        for counter in 1..=1000 {
+            std::fs::write(dir.path().join(format!("test_{counter}.zip")), b"x").unwrap();
+        }
+        let (path, part, _reservation) = reserve_target_path(dir.path(), "test.zip");
+        assert_eq!(path.file_name().unwrap(), "test_1001.zip");
+        assert_eq!(part.file_name().unwrap(), "test_1001.zip.part");
+    }
+
+    #[test]
+    fn reservation_blocks_a_second_concurrent_target() {
+        let dir = tempfile::tempdir().unwrap();
+        let (first, _, first_guard) = reserve_target_path(dir.path(), "same.zip");
+        let (second, _, second_guard) = reserve_target_path(dir.path(), "same.zip");
+        assert_eq!(first.file_name().unwrap(), "same.zip");
+        assert_eq!(second.file_name().unwrap(), "same_1.zip");
+        drop(first_guard);
+        drop(second_guard);
+    }
+
+    #[test]
+    fn force_dl_query_only_rewrites_the_dl_parameter() {
+        let untouched = "https://example.com/file.zip?mdl=0&x=dl%3D0";
+        assert_eq!(force_dl_query(untouched), untouched);
+        assert_eq!(
+            force_dl_query("https://example.com/file.zip?dl=0&mdl=0"),
+            "https://example.com/file.zip?dl=1&mdl=0"
+        );
+    }
+
+    #[test]
+    fn parses_strict_content_ranges() {
+        let parsed = parse_content_range("bytes 500-4095/4096").unwrap();
+        assert_eq!(parsed.start, 500);
+        assert_eq!(parsed.total, Some(4096));
+        assert_eq!(parse_content_range("bytes */4096"), None);
+        assert_eq!(parse_content_range("bytes 4096-500/8192"), None);
+        assert_eq!(parse_content_range("bytes 0-4096/4096"), None);
+        assert_eq!(parse_content_range("bytes 0-99/*").unwrap().total, None);
     }
 
     #[tokio::test]
@@ -1429,6 +1652,278 @@ mod tests {
             payload
         );
         assert!(!dir.path().join("153_Camille.zip.part").exists());
+    }
+
+    #[tokio::test]
+    async fn concurrent_downloads_with_same_filename_reserve_distinct_targets() {
+        let payload = zip_bytes(2048);
+        let state = MockState {
+            payload: Arc::new(payload.clone()),
+            ignore_range: false,
+            status: 200,
+            content_type: "application/zip",
+            force_length: None,
+            reject_first_get: false,
+            requests: Arc::new(AtomicUsize::new(0)),
+        };
+        let (url, handle) = spawn_mock(state).await;
+        let dir = tempfile::tempdir().unwrap();
+        let downloader = downloader();
+        let (first, second) = tokio::join!(
+            downloader.download(
+                &url,
+                "2026-09-21 16:47:14",
+                dir.path(),
+                Some("same.zip"),
+                None,
+            ),
+            downloader.download(
+                &url,
+                "2026-09-21 16:47:14",
+                dir.path(),
+                Some("same.zip"),
+                None,
+            )
+        );
+        handle.abort();
+        assert!(first.success, "{}", first.message);
+        assert!(second.success, "{}", second.message);
+        let mut names = vec![first.filename.clone(), second.filename.clone()];
+        names.sort();
+        assert_eq!(
+            names,
+            vec!["same.zip".to_string(), "same_1.zip".to_string()]
+        );
+        assert_eq!(
+            std::fs::read(dir.path().join(&first.filename)).unwrap(),
+            payload
+        );
+        assert_eq!(
+            std::fs::read(dir.path().join(&second.filename)).unwrap(),
+            payload
+        );
+    }
+
+    #[tokio::test]
+    async fn rejects_download_above_max_download_bytes() {
+        let state = MockState {
+            payload: Arc::new(zip_bytes(2048)),
+            ignore_range: false,
+            status: 200,
+            content_type: "application/zip",
+            force_length: None,
+            reject_first_get: false,
+            requests: Arc::new(AtomicUsize::new(0)),
+        };
+        let (url, handle) = spawn_mock(state).await;
+        let dir = tempfile::tempdir().unwrap();
+        let config = DownloadConfig {
+            allow_private_hosts: true,
+            backoff_s: 0.0,
+            max_download_bytes: 1024,
+            ..DownloadConfig::default()
+        };
+        let downloader = Downloader::new(&config).unwrap();
+        let result = downloader
+            .download(
+                &url,
+                "2026-09-21 16:47:14",
+                dir.path(),
+                Some("too_big.zip"),
+                None,
+            )
+            .await;
+        handle.abort();
+        assert!(!result.success);
+        assert_eq!(result.error_kind, Some(ErrorKind::TooLarge));
+        assert_eq!(result.attempts, 1);
+        assert!(!dir.path().join("too_big.zip").exists());
+        assert!(!dir.path().join("too_big.zip.part").exists());
+    }
+
+    #[tokio::test]
+    async fn caps_chunked_body_without_content_length() {
+        use axum::body::Bytes;
+        use futures_util::stream;
+        let chunk = vec![b'x'; 2048];
+        let app = Router::new().route(
+            "/file",
+            get(move || {
+                let chunk = chunk.clone();
+                async move {
+                    let stream = stream::iter(vec![Ok::<_, std::io::Error>(Bytes::from(chunk))]);
+                    Response::builder()
+                        .status(200)
+                        .header("content-type", "application/zip")
+                        .body(Body::from_stream(stream))
+                        .unwrap()
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let handle = tokio::spawn(async move {
+            axum::serve(listener, app).await.unwrap();
+        });
+        let config = DownloadConfig {
+            allow_private_hosts: true,
+            backoff_s: 0.0,
+            max_download_bytes: 1024,
+            ..DownloadConfig::default()
+        };
+        let downloader = Downloader::new(&config).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let result = downloader
+            .download(
+                &format!("http://{address}/file"),
+                "2026-09-21 16:47:14",
+                dir.path(),
+                Some("chunked.zip"),
+                None,
+            )
+            .await;
+        handle.abort();
+        assert!(!result.success);
+        assert_eq!(result.error_kind, Some(ErrorKind::TooLarge));
+        assert!(!dir.path().join("chunked.zip").exists());
+        assert!(!dir.path().join("chunked.zip.part").exists());
+    }
+
+    #[tokio::test]
+    async fn retries_from_zero_when_a_resumed_payload_is_invalid() {
+        let payload = zip_bytes(4096);
+        let state = MockState {
+            payload: Arc::new(payload.clone()),
+            ignore_range: false,
+            status: 200,
+            content_type: "application/zip",
+            force_length: None,
+            reject_first_get: false,
+            requests: Arc::new(AtomicUsize::new(0)),
+        };
+        let (url, handle) = spawn_mock(state).await;
+        let dir = tempfile::tempdir().unwrap();
+        let mut corrupt_prefix = payload[..500].to_vec();
+        corrupt_prefix[..4].copy_from_slice(b"XXXX");
+        std::fs::write(dir.path().join("199_Camille.zip.part"), corrupt_prefix).unwrap();
+        let result = downloader()
+            .download(
+                &url,
+                "2026-09-21 16:47:14",
+                dir.path(),
+                Some("199 Camille.zip"),
+                None,
+            )
+            .await;
+        handle.abort();
+        assert!(result.success, "{}", result.message);
+        assert_eq!(result.attempts, 2);
+        assert_eq!(
+            std::fs::read(dir.path().join("199_Camille.zip")).unwrap(),
+            payload
+        );
+        assert!(!dir.path().join("199_Camille.zip.part").exists());
+    }
+
+    #[tokio::test]
+    async fn restarts_when_resumed_content_range_is_mismatched() {
+        let payload = zip_bytes(2048);
+        let shared = payload.clone();
+        let app = Router::new().route(
+            "/file",
+            get(move |headers: HeaderMap| {
+                let payload = shared.clone();
+                async move {
+                    if headers.contains_key("range") {
+                        Response::builder()
+                            .status(206)
+                            .header("content-type", "application/zip")
+                            .header(
+                                "content-range",
+                                format!("bytes 0-{}/{}", payload.len() - 1, payload.len()),
+                            )
+                            .body(Body::from(payload))
+                            .unwrap()
+                    } else {
+                        Response::builder()
+                            .status(200)
+                            .header("content-type", "application/zip")
+                            .header("content-length", payload.len().to_string())
+                            .body(Body::from(payload))
+                            .unwrap()
+                    }
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let handle = tokio::spawn(async move {
+            axum::serve(listener, app).await.unwrap();
+        });
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("200_Camille.zip.part"), &payload[..500]).unwrap();
+        let result = downloader()
+            .download(
+                &format!("http://{address}/file"),
+                "2026-09-21 16:47:14",
+                dir.path(),
+                Some("200 Camille.zip"),
+                None,
+            )
+            .await;
+        handle.abort();
+        assert!(result.success, "{}", result.message);
+        assert_eq!(result.attempts, 2);
+        assert_eq!(
+            std::fs::read(dir.path().join("200_Camille.zip")).unwrap(),
+            payload
+        );
+    }
+
+    #[tokio::test]
+    async fn ignores_content_range_header_on_full_200_response() {
+        let payload = zip_bytes(2048);
+        let shared = payload.clone();
+        let app = Router::new().route(
+            "/file",
+            get(move || {
+                let payload = shared.clone();
+                async move {
+                    Response::builder()
+                        .status(200)
+                        .header("content-type", "application/zip")
+                        .header(
+                            "content-range",
+                            format!("bytes 500-{}/{}", payload.len() - 1, payload.len()),
+                        )
+                        .header("content-length", payload.len().to_string())
+                        .body(Body::from(payload))
+                        .unwrap()
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let handle = tokio::spawn(async move {
+            axum::serve(listener, app).await.unwrap();
+        });
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("201_Camille.zip.part"), b"stale").unwrap();
+        let result = downloader()
+            .download(
+                &format!("http://{address}/file"),
+                "2026-09-21 16:47:14",
+                dir.path(),
+                Some("201 Camille.zip"),
+                None,
+            )
+            .await;
+        handle.abort();
+        assert!(result.success, "{}", result.message);
+        assert_eq!(
+            std::fs::read(dir.path().join("201_Camille.zip")).unwrap(),
+            payload
+        );
     }
 
     #[tokio::test]

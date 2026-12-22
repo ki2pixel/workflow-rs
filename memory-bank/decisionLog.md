@@ -4,7 +4,7 @@ Ce document enregistre les décisions architecturales et techniques durables de
 workflow-rs. Les écarts de comportement legacy sont détaillés dans
 `parity/DRIFT.md`.
 
-> **Politique de conservation** : les décisions actives D-041 → D-088 restent
+> **Politique de conservation** : les décisions actives D-041 → D-089 restent
 > en texte intégral. L'historique de bootstrap, les audits d'octobre 2026, les
 > décisions fondatrices D-028 → D-040 et les brouillons D-058 sont conservés
 > dans
@@ -17,13 +17,37 @@ workflow-rs. Les écarts de comportement legacy sont détaillés dans
 
 | Bloc | Décisions | Emplacement |
 | --- | --- | --- |
-| Journal actif récent | D-088 → D-060 | ci-dessous |
+| Journal actif récent | D-089 → D-060 | ci-dessous |
 | Journal actif consolidé | D-058 → D-041 | ci-dessous |
 | Numéro réservé | D-059 (option C A1, non ouverte) | voir D-058 |
 | Fondations, QA et bypass | D-040 → D-028 | [archive](file:///home/kidpixel/workflow-rs/memory-bank/archives/decisionLog-archive-2026-10.md) |
 | Écarts legacy | D-027 → D-001 | tableau ci-dessous ; détail `parity/DRIFT.md` |
 | Bootstrap, migration et audits | 2026-10-22 → 2026-10-24 | archive |
 | Brouillons D-058 | calibration v2, proposition | archive |
+
+## 2026-12-22 — D-089 : port serveur `5019` et correctifs de démarrage
+
+- **Contexte** : le service local Bitwarden `Icons` (`PID 48244`) occupe
+  `127.0.0.1:5004`, bloquant `workflow-server` (`Address already in use`).
+  Deux défauts mineurs ont aussi été observés au démarrage : le moniteur
+  webhook démarrait avant `TcpListener::bind`, et `scripts/switch-rust.sh`
+  signalait `source STEP1 absente` lorsque `steps.step1.source_dir` est omis
+  dans `config/config.toml` pour dériver de `paths.downloads`.
+- **Décision** :
+  1. Passer le port serveur de `5004` à `5019` dans `config/config.toml`,
+     `ServerConfig::default` (`crates/workflow-core/src/config.rs`),
+     `scripts/start-rust.sh` et `scripts/switch-rust.sh` (laisser Bitwarden
+     intact et les documents historiques inchangés).
+  2. Extraire `bind_listener` dans `crates/workflow-server/src/main.rs` et
+     l'appeler avant `state.ingestion.spawn_monitor()`, afin qu'un port déjà
+     occupé n'initie aucun sondage webhook.
+  3. Ajouter `source_step1` (`config.step1_source_dir()`) à la sortie de
+     `workflow-server --check` et l'exploiter dans `scripts/switch-rust.sh`.
+- **Validation** : `bash -n`, `cargo fmt --check`,
+  `cargo clippy --workspace --all-targets -- -D warnings`,
+  `cargo test --workspace` (724 passés, 0 échec, 2 ignorés ; nouveau test
+  `bind_listener_reports_occupied_port`), build release
+  `workflow-server`/`workflow-cli` et `./scripts/switch-rust.sh check` verts.
 
 ## 2026-12-21 — D-088 : profil STEP1 1920×1080 (détection et redimensionnement 4K/720p)
 

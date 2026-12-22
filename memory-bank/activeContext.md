@@ -2,9 +2,16 @@
 
 ## Tâche en cours
 
-**Aucune tâche active** — Profil STEP1 1920×1080 livré (D-088) : détection et redimensionnement 4K/720p dans la passe de normalisation, validés sur copies `/tmp`.
+**Aucune tâche active** — Port par défaut basculé de `5004` à `5019` pour éviter le conflit avec Bitwarden `Icons`, `bind_listener` déplacé avant le moniteur webhook, et faux positif `source STEP1` corrigé dans `scripts/switch-rust.sh` (D-089).
 
 ## Dernière session
+
+- [2026-12-22 12:43:30] - **Passage au port `5019` et correctifs de démarrage serveur (D-089)** :
+  - Cause initiale : `127.0.0.1:5004` occupé par Bitwarden `Icons` (`PID 48244`, `/home/kidpixel/Bitwarden/local-runtime/bin/Icons/Icons`) ; `workflow-server` échouait avec `Address already in use (os error 98)`.
+  - Port `5004` → `5019` dans `config/config.toml`, `crates/workflow-core/src/config.rs` (`ServerConfig::default`), `scripts/start-rust.sh` et `scripts/switch-rust.sh`.
+  - `crates/workflow-server/src/main.rs` : `bind_listener` exécuté avant `state.ingestion.spawn_monitor()` (avec test `bind_listener_reports_occupied_port`) et ajout de `source_step1` (via `config.step1_source_dir()`) dans la sortie `--check`.
+  - `scripts/switch-rust.sh` : `check` lit `source_step1` depuis la sortie de `workflow-server --check` au lieu de parser `[steps.step1]` dans le TOML brut (faux positif corrigé quand `source_dir` dérive de `paths.downloads`).
+  - Validation : `bash -n`, `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` (726 listés : 724 passés, 0 échec, 2 ignorés), `cargo build --release -p workflow-server -p workflow-cli` et `./scripts/switch-rust.sh check` verts (`port: 5019`, `source STEP1: /home/kidpixel/workflow-rs/runtime/downloads`). Serveur non démarré (webhook réel actif).
 
 - [2026-12-22 00:42:00] - **Synchronisation documentaire (`/docs-updater`)** :
   - Audit structurel et métrique vérifié : 8 crates, 69 324 lignes Rust, `TODO|FIXME|HACK` = 0, `unwrap\(|expect\(` = 1 381 (tests/invariants inclus), `cargo clippy --workspace --all-targets -- -D warnings` vert, `cargo test --workspace -- --list` = 725 tests (723 exécutés + 2 ignorés), `config/config.toml` = 188 clés terminales (8 sections racines), `effectcraft-cli 0.27.0` installé, 0 lien Markdown cassé.
@@ -374,14 +381,14 @@
 
 ## État du système
 
-- Backend de production : Rust `:5004` headless via
+- Backend de production : Rust `:5019` headless via
   `scripts/switch-rust.sh` ; legacy Python archivé dans
   `/home/kidpixel/workflow_mediapipe.zip` (D-086).
 - Interface : `assets/web` (Vuexy) servie par le serveur ; aucun client desktop
   natif (D-028, D-085).
 - Webhook Rust activé dans la configuration depuis le 2026-10-23
   (`enabled = true`) ; il ne tourne que si le serveur est démarré.
-- 725 tests unitaires listés (723 exécutés + 2 ignorés) ; pas de CI.
+- 726 tests unitaires listés (724 exécutés + 2 ignorés) ; pas de CI.
 - Audit backend du 2026-10-24 remédié : 33 corrigés, 3 documentés
   (C3 → D-025, C4 → D-015, C8 → D-024).
 - Audit backend du 2026-11-16 : actions P1 (AUD-01, AUD-02, AUD-03) remédiées

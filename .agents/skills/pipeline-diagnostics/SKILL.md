@@ -35,7 +35,7 @@ description: Préflight et diagnostic de workflow-rs : config TOML, binaires, mo
 ```sh
 set -a; source config/launcher.env; set +a
 ./scripts/switch-rust.sh check
-ss -ltnp | grep -E ':5004' || true
+ss -ltnp | grep -E ':5019' || true
 pgrep -af 'workflow-server' || true
 ```
 
@@ -160,7 +160,7 @@ lsof /tmp/workflow-rs-hw.lock 2>/dev/null || true
 | `libedgetpu` absente | Installer le paquet Coral ou pointer `--edgetpu` |
 | `TPU non détecté` | `ls -l /dev/apex_0`, `pcie_aspm=off`, driver gasket |
 | `CUDA provider absent` | Vérifier ONNX Runtime CUDA et `cuda_lib_dirs` |
-| `port 5004 occupé` | `ss -ltnp`, arrêter l'ancien serveur |
+| `port 5019 occupé` | `ss -ltnp`, arrêter l'ancien serveur |
 | `409` au lancement | Une étape ou une séquence tourne déjà |
 
 ## Références

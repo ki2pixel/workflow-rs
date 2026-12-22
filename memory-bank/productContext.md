@@ -17,7 +17,7 @@ dans `parity/DRIFT.md`, sans synchronisation inter-backends.
 - **8 étapes** : STEP1 extraction/normalisation, STEP2 transitions, STEP3 audio,
   STEP4 tracking, STEP5 réduction, STEP6 pré-traitement AE, STEP7 finalisation,
   STEP8 Media Solution.
-- **Serveur** : orchestrateur axum sur `:5004`, contrat de polling, séquences,
+- **Serveur** : orchestrateur axum sur `:5019`, contrat de polling, séquences,
   arrêt, logs, SQLite et verrou isolés.
 - **Ingestion** : moniteur webhook, normalisation d'URL, historique SQLite,
   cooldown, téléchargement R2/Dropbox reprenable.
@@ -44,7 +44,7 @@ dans `parity/DRIFT.md`, sans synchronisation inter-backends.
 | `workflow-schema` | Schémas JSON, arrondis Python. |
 | `workflow-steps` | STEP1–STEP8, `template`, post A5/A6/A7, QA read-only, vision, rétention. |
 | `workflow-cli` | Entrée opérationnelle des étapes, post, QA, ingestion, rétention, config. |
-| `workflow-server` | Orchestrateur axum `:5004`. |
+| `workflow-server` | Orchestrateur axum `:5019`. |
 | `workflow-ingest` | Webhook, URL, SQLite, téléchargements, cache des missions email. |
 | `workflow-bridge` | Pont JSON After Effects. |
 | `workflow-tpu` | FFI TFLite/Edge TPU et spike. |
@@ -94,7 +94,7 @@ et écrit `qa.json` (D-036 → D-049, D-067).
 
 ## Modèle de production
 
-- Rust est le seul backend, sur `:5004` ; le legacy Python est archivé dans
+- Rust est le seul backend, sur `:5019` (déplacé depuis `:5004`, D-089) ; le legacy Python est archivé dans
   `/home/kidpixel/workflow_mediapipe.zip` (D-086).
 - Le moniteur Rust est activé depuis le 2026-10-23
   (`webhook.enabled = true`) ; il ne tourne que si le serveur est démarré.
@@ -105,7 +105,7 @@ et écrit `qa.json` (D-036 → D-049, D-067).
 
 ## État de validation
 
-- 725 tests unitaires listés (723 exécutés + 2 ignorés), sans matériel.
+- 726 tests unitaires listés (724 exécutés + 2 ignorés), sans matériel.
 - QA read-only étape B : Stage 0 35/35, OCR 12/12 synthétiques, logos
   34/39 sur la galerie d'assets, DINOv2 actif par défaut (opt-out) 39/39 en
   union, 0 nouveau faux positif sur les exports GOOD ; validation réelle par

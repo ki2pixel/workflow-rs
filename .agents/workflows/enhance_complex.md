@@ -68,7 +68,7 @@ utilisant les outils disponibles.
   list_tasks, execute_task, verify_task, delete_task, clear_all_tasks,
   update_task, query_task, get_task_detail, process_thought,
   init_project_rules, research_mode.
-- Pipeline Rust : 8 étapes, 8 crates, serveur 5004, CLI `workflow-cli`.
+- Pipeline Rust : 8 étapes, 8 crates, serveur 5019, CLI `workflow-cli`.
 - Parité : `parity/DRIFT.md`, shadow STEP5/6, validate-lot5, validate-step1.
 
 # CONTRAINTES

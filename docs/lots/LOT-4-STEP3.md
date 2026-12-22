@@ -1,7 +1,7 @@
 # Lot 4 — STEP3 audio
 
 > Mise à jour lot 5 / D-086 : STEP3 est branché à l'orchestrateur Rust
-> (`workflow-server` `:5004`, route `/run/STEP3`) et le legacy Python est
+> (`workflow-server` `:5019`, déplacé depuis `:5004` par D-089, route `/run/STEP3`) et le legacy Python est
 > archivé dans `/home/kidpixel/workflow_mediapipe.zip`.
 
 ## Objectif

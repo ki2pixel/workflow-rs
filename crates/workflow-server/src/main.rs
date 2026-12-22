@@ -84,13 +84,14 @@ async fn run() -> Result<()> {
     if cli.check {
         let resolved = config.paths.resolve();
         println!(
-            "configuration server valide\n  port: {}\n  base: {}\n  db: {}\n  projets: {}\n  logs: {}\n  téléchargements: {}\n  historique: {} URL(s)\n  webhook: {}\n  dry-run: {}\n  verrou: {}\n  cli: {}",
+            "configuration server valide\n  port: {}\n  base: {}\n  db: {}\n  projets: {}\n  logs: {}\n  téléchargements: {}\n  source_step1: {}\n  historique: {} URL(s)\n  webhook: {}\n  dry-run: {}\n  verrou: {}\n  cli: {}",
             config.server.port,
             resolved.base.display(),
             resolved.history_db.display(),
             resolved.projects.display(),
             resolved.logs.display(),
             resolved.downloads.display(),
+            config.step1_source_dir().display(),
             history_count,
             if config.webhook.enabled {
                 "activé"
@@ -110,18 +111,25 @@ async fn run() -> Result<()> {
         "orchestrateur prêt"
     );
     let state = AppState::new(runner)?;
+    // Ouvrir le socket avant de démarrer le moniteur webhook afin de ne lancer
+    // aucun sondage réseau si le port est déjà occupé.
+    let (listener, address) = bind_listener(&config.server.host, config.server.port).await?;
     let monitor = state.ingestion.spawn_monitor();
     let app = workflow_server::router(state);
-    let address = listen_address(&config.server.host, config.server.port);
-    let listener = tokio::net::TcpListener::bind((config.server.host.as_str(), config.server.port))
-        .await
-        .with_context(|| format!("écoute impossible sur {address}"))?;
     tracing::info!("workflow-server à l'écoute sur http://{address}");
 
     axum::serve(listener, app)
         .with_graceful_shutdown(shutdown_signal(monitor, workflow_state))
         .await
         .context("serveur HTTP arrêté en erreur")
+}
+
+async fn bind_listener(host: &str, port: u16) -> Result<(tokio::net::TcpListener, String)> {
+    let address = listen_address(host, port);
+    let listener = tokio::net::TcpListener::bind((host, port))
+        .await
+        .with_context(|| format!("écoute impossible sur {address}"))?;
+    Ok((listener, address))
 }
 
 fn listen_address(host: &str, port: u16) -> String {
@@ -168,4 +176,33 @@ async fn stop_runs_and_monitor(state: Arc<WorkflowState>, monitor: workflow_inge
         }
     }
     monitor.stop().await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::bind_listener;
+
+    #[tokio::test]
+    async fn bind_listener_reports_occupied_port() {
+        // Given: un socket déjà en écoute sur loopback.
+        let (occupied, _) = bind_listener("127.0.0.1", 0)
+            .await
+            .expect("le port éphémère doit pouvoir être lié");
+        let port = occupied
+            .local_addr()
+            .expect("adresse locale attendue")
+            .port();
+
+        // When: une seconde écoute cible le même port.
+        let err = bind_listener("127.0.0.1", port)
+            .await
+            .expect_err("le port occupé doit échouer");
+
+        // Then: l'erreur mentionne explicitement l'adresse impossible à écouter.
+        let message = format!("{err:#}");
+        assert!(
+            message.contains(&format!("écoute impossible sur 127.0.0.1:{port}")),
+            "message inattendu: {message}"
+        );
+    }
 }

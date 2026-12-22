@@ -18,7 +18,8 @@ de parole, avec un JSON identique à la production sur `face_pan`, `real_244`
 et `real_245`. Le lot 4 porte STEP3
 sur Coral Edge TPU : VAD YAMNet Split, embeddings ECAPA-TDNN et AHC, avec un
 `_audio.json` identique à la production sur `vox`, `real_244` et `real_245`.
-Le lot 5 ajoute le serveur d'orchestration Rust sur le port 5004, avec état
+Le lot 5 ajoute le serveur d'orchestration Rust (initialement sur 5004,
+désormais sur le port 5019 depuis D-089), avec état
 thread-safe, contrat de polling, séquence, arrêt, SQLite et verrou isolés, et
 exécution des étapes par sous-processus `workflow-cli`. Le lot 6 porte STEP1 :
 extraction sécurisée des archives et normalisation MP4 / H.264 / 1920×1080 /
@@ -184,7 +185,7 @@ Linux et le panneau CEP continue d'appeler Python.
   mode de test explicite. Détail, performance et limites dans
   `docs/lots/LOT-4-STEP3.md`.
 - Lot 5 terminé : `workflow-server` (axum) expose le contrat de polling sur
-  le port 5004, avec base et racine Rust, verrou `/tmp/workflow-rs-hw.lock`,
+  le port 5019 (initialement 5004, déplacé par D-089), avec base et racine Rust, verrou `/tmp/workflow-rs-hw.lock`,
   séquence sérialisée, arrêt SIGTERM, timeout et logs. STEP5/STEP6 disposent
   d'un mode batch ; 12/12 artefacts identiques aux copies de production 244,
   245, 249 et 250. Détail dans `docs/lots/LOT-5-ORCHESTRATOR.md`.
@@ -273,7 +274,7 @@ Linux et le panneau CEP continue d'appeler Python.
 ## Lanceurs locaux
 
 Le raccourci Rust `~/Bureau/Rust_Workflow.desktop` appelle
-`scripts/start-rust.sh` : vérification, démarrage sur 5004, ouverture de
+`scripts/start-rust.sh` : vérification, démarrage sur 5019, ouverture de
 Firefox et suivi des logs. Ctrl+C ou fermeture du terminal arrête le serveur ;
 GNOME Terminal demande confirmation avant de fermer la fenêtre
 (`org.gnome.Terminal.Legacy.Settings confirm-close`). Le serveur tournant sous
@@ -293,7 +294,7 @@ set -a; source config/launcher.env; set +a
 
 Rust est le seul backend depuis l'archivage du legacy Python (D-086) :
 
-- `scripts/start-rust.sh` démarre directement le serveur sur 5004, sans
+- `scripts/start-rust.sh` démarre directement le serveur sur 5019, sans
   synchronisation d'état ni sonde sur un autre port ;
 - aucun backend secondaire ne tourne en parallèle ; le rollback éventuel passe
   par l'extraction de `/home/kidpixel/workflow_mediapipe.zip`, hors production ;

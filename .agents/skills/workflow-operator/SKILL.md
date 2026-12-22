@@ -1,6 +1,6 @@
 ---
 name: workflow-operator
-description: Exploiter le pipeline Rust workflow-rs (8 étapes, CLI, serveur 5004, verrous) sans toucher à l'archive legacy Python (D-086).
+description: Exploiter le pipeline Rust workflow-rs (8 étapes, CLI, serveur 5019, verrous) sans toucher à l'archive legacy Python (D-086).
 ---
 
 # Opérateur workflow-rs
@@ -23,7 +23,7 @@ Cette skill décrit l'exploitation du pipeline Rust. Elle s'appuie sur
 | STEP8 | `step8` | `step8 run` | `<video>_9x16.ecproj` brut |
 | A5/A6/A7 | `post` (hook après STEP8) | `post run` | `<video>_9x16_assist.ecproj` + `docs/post/<projet_assisté>/` ; sidecar `<docs>/<stem>_mission.json` si missions |
 
-- Le serveur `workflow-server` écoute sur **5004** et délègue à
+- Le serveur `workflow-server` écoute sur **5019** (déplacé depuis 5004, D-089) et délègue à
   `workflow-cli`. Il ne contient pas la logique métier.
 - `workflow-cli` est l'unique entrée opérationnelle. Aucun fallback Python.
 - La config est `config/config.toml` ; `--config` est global.
@@ -146,7 +146,7 @@ un usage agent, préférer `switch-rust.sh`.
 
 ## 7. Tests et docs
 
-- `cargo test --workspace` (725 tests listés, 723 exécutés + 2 ignorés, sans
+- `cargo test --workspace` (726 tests listés, 724 exécutés + 2 ignorés, sans
   matériel).
 - `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`.
 - Parité : `scripts/shadow-step56.py`, `scripts/validate-lot5.py`, ainsi que

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Lanceur interactif du serveur Rust, utilisé par le raccourci du Bureau.
 #
-# Port 5004, runtime Rust, verrou /tmp/workflow-rs-hw.lock et secrets locaux
+# Port 5019, runtime Rust, verrou /tmp/workflow-rs-hw.lock et secrets locaux
 # dans config/launcher.env. Le legacy Python est archivé (D-086) : aucun état
 # externe n'est synchronisé au démarrage.
 set -euo pipefail
@@ -10,7 +10,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CONFIG="${WORKFLOW_RUST_CONFIG:-$ROOT/config/config.toml}"
 ENV_FILE="${WORKFLOW_RUST_ENV_FILE:-$ROOT/config/launcher.env}"
 LOG_FILE="${WORKFLOW_RUST_LOG:-$ROOT/runtime/logs/workflow-server.log}"
-URL="${WORKFLOW_RUST_URL:-http://127.0.0.1:5004}"
+URL="${WORKFLOW_RUST_URL:-http://127.0.0.1:5019}"
 BROWSER_CMD="${BROWSER_CMD:-firefox}"
 
 pause_on_error() {
@@ -52,7 +52,7 @@ if [[ ! -x "$ROOT/target/release/workflow-server" ]]; then
 fi
 
 # Le serveur est lancé sous `setsid` par switch-rust.sh : il ne reçoit donc
-# pas le SIGHUP de la fermeture du terminal et continuerait d'écouter sur 5004.
+# pas le SIGHUP de la fermeture du terminal et continuerait d'écouter sur 5019.
 # Le trap est posé avant la vérification pour couvrir aussi une fermeture
 # pendant le démarrage.
 TAIL_PID=""

@@ -2,7 +2,7 @@
 
 | Champ | Valeur |
 | --- | --- |
-| Version | 1.13 |
+| Version | 1.14 |
 | Date | 2026-12-22 |
 | Source | `workflow_mediapipe` (archive `/home/kidpixel/workflow_mediapipe.zip`, D-086) |
 | Portée | Comportement observable que l'application Rust reproduit (sans régression) |
@@ -25,7 +25,7 @@ Trois boucles d'arrière-plan tournent dans le processus :
 | Snapshot système | 2 s (`SYSTEM_SNAPSHOT_INTERVAL_S`) | Échantillonne CPU, RAM, GPU, disque pour `/api/system_monitor` |
 | Nettoyage orphelins | 12 h, premier passage après 5 min | Supprime les projets orphelins de plus de 48 h et les logs anciens |
 
-La nouvelle application utilise le port 5004 et une racine de travail distincte. Elle ne partage ni la base SQLite, ni les répertoires, ni le verrou matériel.
+La nouvelle application utilise le port 5019 (initialement 5004, déplacé par D-089 pour éviter le conflit avec le service local Bitwarden `Icons`) et une racine de travail distincte. Elle ne partage ni la base SQLite, ni les répertoires, ni le verrou matériel.
 
 Le lot 5 implémente ce contrat pour les STEP2 à STEP8 et le lot 6 pour STEP1 : `POST /run/STEP1` extrait les archives puis normalise les projets, sans appel Python. Le lot 8 porte le moniteur webhook, l'historique SQLite, le téléchargement R2/Dropbox et les statuts CSV. Les routes cache, statistiques, diagnostics et `/api/audio/*` étaient laissées au serveur Python legacy et ont disparu avec son archivage (D-015, D-086). Voir `docs/lots/LOT-5-ORCHESTRATOR.md`, `docs/lots/LOT-6-STEP1.md` et `docs/lots/LOT-8-INGESTION.md` pour le détail et les écarts volontaires.
 

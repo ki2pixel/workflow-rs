@@ -19,7 +19,7 @@
 ## 2. Vérifications de cohérence
 
 - [ ] Les 8 étapes sont nommées STEP1…STEP8 partout.
-- [ ] Le port Rust est 5004 ; le legacy Python est archivé (D-086).
+- [ ] Le port Rust est 5019 (D-089) ; le legacy Python est archivé (D-086).
 - [ ] `workflow-cli` est l'unique entrée des étapes.
 - [ ] `runtime/` est la racine Rust ; `/mnt/cache` est la sortie finalisée.
 - [ ] Le verrou Rust est `/tmp/workflow-rs-hw.lock`.

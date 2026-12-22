@@ -612,7 +612,7 @@ impl Default for ServerConfig {
     fn default() -> Self {
         Self {
             host: "127.0.0.1".into(),
-            port: 5004,
+            port: 5019,
             allow_remote: false,
             secret_key: String::new(),
             worker_token: String::new(),

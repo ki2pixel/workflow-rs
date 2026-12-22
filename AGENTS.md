@@ -36,7 +36,7 @@ HTTP/artifact contract.
   inference, OCR, frame sampling and logo helpers).
 - `crates/workflow-cli`: operational entrypoint for all eight steps; the
   server and scripts invoke it. There is no Python fallback.
-- `crates/workflow-server`: axum server on `:5004`. It serializes runs and
+- `crates/workflow-server`: axum server on `:5019` (moved from `:5004`, D-089). It serializes runs and
   spawns `server.workflow_cli`; it does not link step logic itself. Cache,
   stats, diagnostics and `/api/audio/*` routes were never ported from the
   legacy backend (D-015) and disappeared with its archive (D-086); do not port
@@ -56,7 +56,7 @@ HTTP/artifact contract.
 ## Commands
 
 ```sh
-cargo test --workspace                                    # 725 listed (723 run + 2 ignored), no hardware
+cargo test --workspace                                    # 726 listed (724 run + 2 ignored), no hardware
 cargo test -p workflow-steps step6 --lib                  # filter one step/test
 cargo fmt --check
 cargo clippy --workspace --all-targets -- -D warnings

@@ -1,10 +1,13 @@
 # Lot 5 — Orchestrateur Rust et bascule contrôlée
 
-> Mise à jour lot 6 / D-086 : STEP1 est désormais porté en Rust et le legacy
-> Python est archivé dans `/home/kidpixel/workflow_mediapipe.zip`. Les mentions
-> d'indisponibilité de STEP1, du port `:5003`, du verrou `workflow-hw.lock` et
-> du dual-run ci-dessous décrivent l'état historique livré au lot 5 (STEP1 levé
-> par `docs/lots/LOT-6-STEP1.md` ; garde-fous legacy retirés par D-086).
+> Mise à jour lot 6 / D-086 / D-089 : STEP1 est désormais porté en Rust, le
+> legacy Python est archivé dans `/home/kidpixel/workflow_mediapipe.zip`, et le
+> port serveur est passé de `:5004` à `:5019` (D-089, conflit Bitwarden
+> `Icons`). Les mentions d'indisponibilité de STEP1, des ports `:5003`/`:5004`,
+> du verrou `workflow-hw.lock` et du dual-run ci-dessous décrivent l'état
+> historique livré au lot 5 (STEP1 levé par `docs/lots/LOT-6-STEP1.md` ;
+> garde-fous legacy retirés par D-086 ; port `:5019`, `bind` avant webhook et
+> `source_step1` dans `--check` par D-089).
 
 ## Objectif
 

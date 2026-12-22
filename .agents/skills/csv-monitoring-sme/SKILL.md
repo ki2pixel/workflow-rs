@@ -48,7 +48,7 @@ CREATE TABLE download_failures (
    `webhook.require_history`.
 3. Vérifier `paths.downloads` et `steps.step1.source_dir`.
 4. Vérifier la base `paths.history_db`.
-5. Vérifier que le serveur Rust écoute sur `:5004` (`:5003` n'existe plus).
+5. Vérifier que le serveur Rust écoute sur `:5019` (déplacé depuis `:5004`, D-089 ; `:5003` n'existe plus).
 
 ## Commandes
 

@@ -11,7 +11,7 @@ description: Standards obligatoires de workflow-rs (Rust) : stack, structure des
 ## 1. Stack et conventions Rust
 
 - **Langage** : Rust 1.86 minimum, edition 2021. Workspace de 8 crates.
-- **CLI & Serveur** : `workflow-cli` est l'unique point d'entrée opérationnel (`step1`…`step8`, `post`, `qa`, `retention`, `webhook`, `email`, `download`, `history`, `config`). `workflow-server` (axum :5004) sérialise et délègue au CLI sans fallback Python.
+- **CLI & Serveur** : `workflow-cli` est l'unique point d'entrée opérationnel (`step1`…`step8`, `post`, `qa`, `retention`, `webhook`, `email`, `download`, `history`, `config`). `workflow-server` (axum :5019) sérialise et délègue au CLI sans fallback Python.
 - **Configuration** : `config/config.toml`, `deny_unknown_fields`. Secrets par environnement (`WORKFLOW_SERVER_SECRET_KEY`, `WORKFLOW_SERVER_WORKER_TOKEN`), jamais dans le TOML.
 - **Erreurs** : `thiserror` pour les types publics de bibliothèque (`ConfigError`, `MissionError`, `StepError`, `ArchiveError`, `IngestError`, `WorkflowServerError`) ; `TpuError` en `Display` manuel. `anyhow` aux frontières CLI/serveur/scripts et en interne des étapes lourdes STEP2/3/4/7/8 (D-026).
 - **Zéro `unwrap()`** en production ; `expect()` réservé aux invariants locaux documentés.

@@ -10,7 +10,7 @@ globs:
 
 | Motifs | Skill | Priorité |
 | --- | --- | --- |
-| `lancer`, `étape`, `pipeline`, `séquence`, `serveur`, `5004`, `workflow-cli`, `switch`, `sync` | `workflow-operator` | 1 |
+| `lancer`, `étape`, `pipeline`, `séquence`, `serveur`, `5019`, `workflow-cli`, `switch`, `sync` | `workflow-operator` | 1 |
 | `bug`, `crash`, `erreur`, `lent`, `performance`, `profiler`, `régression` | `debugging-strategies` | 1 |
 | `doc`, `README`, `documentation`, `guide`, `TL;DR` | `documentation` | 1 |
 | `tâche`, `backlog`, `plan`, `roadmap`, `décomposer` | `shrimp-task-manager` | 1 |

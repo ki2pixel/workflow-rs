@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Démarrage contrôlé du serveur Rust sur le port 5004.
+# Démarrage contrôlé du serveur Rust sur le port 5019.
 #
 # Le legacy Python est archivé (D-086) : ce script ne sonde ni ne pilote
 # aucun autre backend.
@@ -10,7 +10,7 @@ CONFIG="${WORKFLOW_RUST_CONFIG:-$ROOT/config/config.toml}"
 BIN="${WORKFLOW_RUST_BIN:-$ROOT/target/release/workflow-server}"
 PID_FILE="${WORKFLOW_RUST_PID_FILE:-$ROOT/runtime/workflow-server.pid}"
 LOG_FILE="${WORKFLOW_RUST_LOG:-$ROOT/runtime/logs/workflow-server.log}"
-RUST_URL="${WORKFLOW_RUST_URL:-http://127.0.0.1:5004}"
+RUST_URL="${WORKFLOW_RUST_URL:-http://127.0.0.1:5019}"
 TOKEN="${WORKFLOW_SERVER_WORKER_TOKEN:-}"
 
 usage() {
@@ -23,7 +23,7 @@ Environment:
   WORKFLOW_RUST_CONFIG           défaut: $CONFIG
   WORKFLOW_RUST_URL              défaut: $RUST_URL
 
-Le serveur Rust utilise son propre runtime, sa propre base, le port 5004 et
+Le serveur Rust utilise son propre runtime, sa propre base, le port 5019 et
 /tmp/workflow-rs-hw.lock.
 EOF
 }
@@ -62,9 +62,10 @@ case "${1:-}" in
             echo "binaire absent: $BIN (cargo build --release -p workflow-server)" >&2
             exit 1
         fi
-        env WORKFLOW_SERVER_WORKER_TOKEN="$TOKEN" \
+        check_output="$(env WORKFLOW_SERVER_WORKER_TOKEN="$TOKEN" \
             WORKFLOW_SERVER_SECRET_KEY="${WORKFLOW_SERVER_SECRET_KEY:-}" \
-            "$BIN" --config "$CONFIG" --check
+            "$BIN" --config "$CONFIG" --check)"
+        printf '%s\n' "$check_output"
 
         cli_path="$(sed -n 's/^workflow_cli = "\(.*\)"/\1/p' "$CONFIG" | head -n 1)"
         if [[ -n "$cli_path" && -x "$cli_path" ]]; then
@@ -73,7 +74,7 @@ case "${1:-}" in
             echo "workflow-cli absent ou non exécutable: ${cli_path:-non configuré}" >&2
         fi
 
-        source_dir="$(sed -n '/^\[steps\.step1\]/,/^\[/ s/^source_dir = "\(.*\)"/\1/p' "$CONFIG" | head -n 1)"
+        source_dir="$(printf '%s\n' "$check_output" | sed -n 's/^  source_step1: //p' | head -n 1)"
         if [[ -n "$source_dir" && -d "$source_dir" ]]; then
             echo "source STEP1: $source_dir"
         else

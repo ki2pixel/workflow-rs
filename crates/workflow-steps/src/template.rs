@@ -91,8 +91,8 @@ pub enum BypassMode {
 
 /// Préfixes actifs du bypass direct, résolus vers leur mode.
 ///
-/// Le nom reste la source prioritaire. Depuis D-080, une mission unique peut
-/// aussi déclencher le template SDM quand elle demande exclusivement
+/// Le nom reste la source prioritaire. Depuis D-080, une mission non ambiguë
+/// peut aussi déclencher le template SDM quand elle demande exclusivement
 /// `sdm.png` ; le mode archive-only reste strictement basé sur le nom.
 #[derive(Debug, Clone, Default)]
 pub struct Bypass {

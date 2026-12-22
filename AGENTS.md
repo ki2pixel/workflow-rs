@@ -56,7 +56,7 @@ HTTP/artifact contract.
 ## Commands
 
 ```sh
-cargo test --workspace                                    # 726 listed (724 run + 2 ignored), no hardware
+cargo test --workspace                                    # 730 listed (728 run + 2 ignored), no hardware
 cargo test -p workflow-steps step6 --lib                  # filter one step/test
 cargo fmt --check
 cargo clippy --workspace --all-targets -- -D warnings

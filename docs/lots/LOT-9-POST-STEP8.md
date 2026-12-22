@@ -440,15 +440,18 @@ sert jamais à deviner le template ; le préfixe effectivement matché est
 enregistré dans `template.prefix` (`post.json`) et dans les détails de la
 décision A6.
 
-### Déclenchement par mission (D-080)
+### Déclenchement par mission (D-080, D-090)
 
 Depuis le lot 216, le client peut livrer un fichier sans préfixe tout en
 demandant `sdm.png` dans la mission email. Quand
 `steps.step8.post.mission_template = true`, A6 accepte un second déclencheur,
 strictement encadré :
 
-- une seule mission doit exister pour le lot (l'ambiguïté ne choisit jamais
-  « la plus récente ») ;
+- la mission doit mentionner la vidéo (même clé insensible aux accents et à
+  la casse que le nom du fichier ou le stem du projet) et être la seule à le
+  faire pour ce lot : un numéro de lot réutilisé par plusieurs missions est
+  départagé par le titre (D-090), et deux missions portant le même titre ne
+  choisissent jamais « la plus récente » ;
 - l'instruction doit résoudre la vidéo (même clé insensible aux accents et à
   la casse que le nom du fichier ou le stem du projet) ;
 - elle doit demander **exclusivement** `sdm.png`, sans `Pas de logo`, sans
@@ -477,7 +480,7 @@ en dur.
 | TC-SDM-02 | Nom sans préfixe, mission unique `sdm.png` | Équivalence — nouveau nominal | Bypass et A6 si `mission_template = true` ; A7 déduplique | Lot 216 |
 | TC-SDM-03 | Mission `sdm.png` + sponsor | Borne — logos multiples | Pas de template direct ; A7 standard | `sdm_template_instruction` |
 | TC-SDM-04 | Vidéo 4K ou 30 fps, préfixe ou mission SDM | Borne — profil hors norme | Repli pipeline lourd, aucune panique | `probe` + `matches_profile` |
-| TC-SDM-05 | Mission absente, base SQLite absente ou lot ambigu | Borne — repli | Déclenchement par nom uniquement | Aucune erreur bloquante |
+| TC-SDM-05 | Mission absente, base SQLite absente, titre ambigu ou lot réutilisé sans correspondance | Borne — repli | Déclenchement par nom uniquement ; un titre unique dans un lot réutilisé peut déclencher (D-090) | Aucune erreur bloquante |
 | TC-SDM-06 | Préfixe ET mission `sdm.png` | Équivalence — priorité | `template.trigger = "name"` | Pas de double décision |
 
 Contrôles structurels : un seul segment, aucune keyframe, composition

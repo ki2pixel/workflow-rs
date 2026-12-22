@@ -540,7 +540,10 @@ pub fn apply(doc: &Value, options: &A7Options<'_>) -> A7Outcome {
 ///
 /// Ordre : mission du lot (comportement historique), puis, si le titre n'y
 /// figure pas et que le fallback est actif, mission globale par titre exact ou
-/// par tokens identiques. Un lot porteur de plusieurs missions reste ambigu.
+/// par tokens identiques. Un lot porteur de plusieurs missions (numéro de lot
+/// réutilisé) est départagé par le titre : si une seule mission mentionne la
+/// vidéo, elle est retenue ; plusieurs missions candidates restent ambiguës,
+/// avec la fenêtre temporelle du projet comme seul filtre supplémentaire.
 fn select_mission<'a>(options: &A7Options<'a>) -> Selection<'a> {
     let Some(lot) = options.lot else {
         return if options.global_fallback {
@@ -573,7 +576,50 @@ fn select_mission<'a>(options: &A7Options<'a>) -> Selection<'a> {
                 VideoMatch::NotFound => Selection::NotFound,
             }
         }
-        count => Selection::AmbiguousLot { count },
+        count => select_in_reused_lot(options, &lot_missions, count),
+    }
+}
+
+/// Départage un lot réutilisé par le titre de la vidéo.
+///
+/// Seules les missions qui mentionnent réellement le titre sont candidates.
+/// Si plusieurs missions le mentionnent (titres réutilisés), la fenêtre
+/// temporelle du projet peut réduire les candidates à une seule. Dans tous
+/// les autres cas, aucune sélection n'est inventée : le lot reste ambigu.
+fn select_in_reused_lot<'a>(
+    options: &A7Options<'a>,
+    lot_missions: &[&'a ClientMission],
+    count: usize,
+) -> Selection<'a> {
+    let mut matches: Vec<(&'a ClientMission, &'a VideoInstruction)> = Vec::new();
+    let mut ambiguous_mission: Option<&'a ClientMission> = None;
+    for mission in lot_missions {
+        match mission.match_video(options.stem) {
+            VideoMatch::Matched(instruction) => matches.push((*mission, instruction)),
+            VideoMatch::Ambiguous => {
+                ambiguous_mission.get_or_insert(*mission);
+            }
+            VideoMatch::NotFound => {}
+        }
+    }
+    if let Some(mission) = ambiguous_mission {
+        return Selection::AmbiguousVideo(mission);
+    }
+    if matches.len() > 1 {
+        let windowed: Vec<(&ClientMission, &VideoInstruction)> = matches
+            .iter()
+            .copied()
+            .filter(|(mission, _)| {
+                within_window(mission, options.window_start_ts, options.cutoff_ts)
+            })
+            .collect();
+        if windowed.len() == 1 {
+            matches = windowed;
+        }
+    }
+    match matches.as_slice() {
+        [(mission, instruction)] => Selection::Mission(mission, instruction, "lot"),
+        _ => Selection::AmbiguousLot { count },
     }
 }
 
@@ -2188,6 +2234,118 @@ mod tests {
         let options = options(&project, &docs, &meta, &missions);
         let outcome = apply(&doc, &options);
         assert_eq!(outcome.doc, doc);
+        assert_eq!(outcome.decisions[0].details["reason"], "ambiguous_lot");
+        assert_eq!(
+            outcome.mission.as_ref().unwrap()["decision"],
+            json!("review")
+        );
+    }
+
+    #[test]
+    fn reused_lot_selects_the_mission_that_lists_the_video() {
+        // Given: deux missions pour le lot 1 (numéro réutilisé), une seule
+        // mentionne `clip.mp4`.
+        // When:  A7 sélectionne la mission du lot.
+        // Then:  la mission qui liste la vidéo est retenue et son logo inséré.
+        let doc = minimal_doc();
+        let meta = comp_meta(&doc).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let project = dir.path().join("projets/clip_assist.ecproj");
+        let docs = dir.path().join("docs");
+        std::fs::create_dir_all(&docs).unwrap();
+        write_test_png(&docs.join("qvema.png"));
+        let old = ClientMission::from_body(
+            "recadrage_lot_1_20261026",
+            1,
+            "Lot 1",
+            "Recadrage :\n- ancienne_video.mp4 (Logos requis: LFAUIT.png)",
+        );
+        let current = ClientMission::from_body(
+            "recadrage_lot_1_20261222",
+            1,
+            "Lot 1",
+            "Recadrage :\n- clip.mp4 (Logos requis: qvema.png)",
+        );
+        let missions = vec![old, current];
+        let options = options(&project, &docs, &meta, &missions);
+        let outcome = apply(&doc, &options);
+        let block = outcome.mission.as_ref().unwrap();
+        assert_eq!(outcome.match_source, Some("lot"));
+        assert_eq!(block["id"], "recadrage_lot_1_20261222");
+        assert_eq!(block["decision"], "apply");
+        assert_eq!(block["added"][0]["name"], "qvema.png");
+        assert_eq!(
+            outcome.doc["items"]["2"]["kind"]["layers"][0]["name"],
+            "qvema.png"
+        );
+    }
+
+    #[test]
+    fn reused_lot_window_disambiguates_identical_title() {
+        // Given: deux missions du même lot avec le même titre mais des logos
+        // différents, l'ancienne hors de la fenêtre temporelle du projet.
+        // When:  la fenêtre de projet encadre la mission récente.
+        // Then:  seule la mission dans la fenêtre est retenue.
+        let doc = minimal_doc();
+        let meta = comp_meta(&doc).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let project = dir.path().join("projets/clip_assist.ecproj");
+        let docs = dir.path().join("docs");
+        std::fs::create_dir_all(&docs).unwrap();
+        write_test_png(&docs.join("ancien.png"));
+        write_test_png(&docs.join("recent.png"));
+        let mut old = mission_with(&["ancien.png"]);
+        old.id = "recadrage_lot_1_20260101".into();
+        old.received_at = "2026-01-01T00:00:00+01:00".into();
+        let mut current = mission_with(&["recent.png"]);
+        current.id = "recadrage_lot_1_20261222".into();
+        current.received_at = "2026-12-22T17:14:30+01:00".into();
+        let missions = vec![old, current];
+        let mut options = options(&project, &docs, &meta, &missions);
+        options.window_start_ts = Some(
+            chrono::DateTime::parse_from_rfc3339("2026-11-22T00:00:00+00:00")
+                .unwrap()
+                .timestamp(),
+        );
+        options.cutoff_ts = Some(
+            chrono::DateTime::parse_from_rfc3339("2026-12-23T00:00:00+00:00")
+                .unwrap()
+                .timestamp(),
+        );
+        let outcome = apply(&doc, &options);
+        let block = outcome.mission.as_ref().unwrap();
+        assert_eq!(outcome.match_source, Some("lot"));
+        assert_eq!(block["id"], "recadrage_lot_1_20261222");
+        assert_eq!(block["decision"], "apply");
+        assert_eq!(block["added"][0]["name"], "recent.png");
+    }
+
+    #[test]
+    fn reused_lot_without_any_video_match_stays_ambiguous() {
+        // Given: deux missions du même lot, aucune ne mentionne `clip.mp4`.
+        // When:  A7 cherche la vidéo dans le lot.
+        // Then:  aucune mission n'est choisie à la place d'une autre.
+        let doc = minimal_doc();
+        let meta = comp_meta(&doc).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let project = dir.path().join("projets/clip_assist.ecproj");
+        let docs = dir.path().join("docs");
+        let missions = vec![
+            ClientMission::from_body(
+                "recadrage_lot_1_20261026",
+                1,
+                "Lot 1",
+                "Recadrage :\n- autre_video.mp4 (Logos requis: a.png)",
+            ),
+            ClientMission::from_body(
+                "recadrage_lot_1_20261222",
+                1,
+                "Lot 1",
+                "Recadrage :\n- encore_une_autre.mp4 (Logos requis: b.png)",
+            ),
+        ];
+        let options = options(&project, &docs, &meta, &missions);
+        let outcome = apply(&doc, &options);
         assert_eq!(outcome.decisions[0].details["reason"], "ambiguous_lot");
         assert_eq!(
             outcome.mission.as_ref().unwrap()["decision"],

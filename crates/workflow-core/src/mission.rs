@@ -11,7 +11,7 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use unicode_normalization::char::is_combining_mark;
 use unicode_normalization::UnicodeNormalization;
@@ -391,10 +391,10 @@ struct SdmTemplateEntry {
 
 /// Index des instructions `sdm.png` par lot.
 ///
-/// Un lot porteur de plusieurs missions est entièrement exclu : le pipeline ne
-/// choisit jamais « la mission la plus récente » (même règle que A7). L'index
-/// ne conserve que les couples lot/vidéo sans ambiguïté, ce qui rend le
-/// déclenchement déterministe et sans dépendance au corps complet des emails.
+/// L'index conserve toutes les instructions éligibles, y compris quand un
+/// numéro de lot a été réutilisé par plusieurs missions. La sélection exige
+/// un couple lot/vidéo unique : si plusieurs missions du lot portent la même
+/// vidéo, aucune n'est retenue (jamais « la mission la plus récente »).
 #[derive(Debug, Clone, Default)]
 pub struct SdmTemplateIndex {
     entries: Vec<SdmTemplateEntry>,
@@ -402,13 +402,9 @@ pub struct SdmTemplateIndex {
 
 impl SdmTemplateIndex {
     pub fn new(missions: &[ClientMission]) -> Self {
-        let mut counts: HashMap<u32, usize> = HashMap::new();
-        for mission in missions {
-            *counts.entry(mission.lot).or_default() += 1;
-        }
         let mut entries = Vec::new();
         for mission in missions {
-            if mission.lot == 0 || counts.get(&mission.lot).copied().unwrap_or(0) != 1 {
+            if mission.lot == 0 {
                 continue;
             }
             for instruction in &mission.videos {
@@ -2412,15 +2408,42 @@ mod tests {
     }
 
     #[test]
-    fn mission_template_index_rejects_ambiguous_lot() {
-        // Given: deux missions pour le même lot.
-        // When:  l'index est construit.
-        // Then:  aucune vidéo du lot ne déclenche le template.
+    fn mission_template_index_rejects_same_video_in_two_missions() {
+        // Given: deux missions du même lot qui portent toutes deux `Raymond`.
+        // When:  l'index est construit et le titre est recherché.
+        // Then:  l'ambiguïté reste refusée, jamais de choix par récence.
         let first = ClientMission::from_body("mission-a", 216, "Lot 216", LOT_131);
         let second = ClientMission::from_body("mission-b", 216, "Lot 216 bis", LOT_131);
         let index = SdmTemplateIndex::new(&[first, second]);
-        assert!(index.is_empty());
+        assert!(!index.is_empty());
         assert!(index.match_stem(Some(216), "Raymond").is_none());
+    }
+
+    #[test]
+    fn mission_template_index_matches_unique_video_in_reused_lot() {
+        // Given: deux missions pour le lot 216 (numéro réutilisé), une seule
+        // mentionne `Raymond` avec `sdm.png`.
+        // When:  l'index associe le stem de la vidéo.
+        // Then:  la mission qui liste la vidéo est retenue.
+        let old = ClientMission::from_body(
+            "recadrage_lot_216_20261026",
+            216,
+            "Lot 216",
+            "Recadrage :\n- Autre emission.mp4 (Logos requis: sdm.png)\n",
+        );
+        let current = ClientMission::from_body(
+            "recadrage_lot_216_20261222",
+            216,
+            "Lot 216",
+            "Recadrage :\n- Raymond.mp4 (Logos requis: sdm.png)\n",
+        );
+        let index = SdmTemplateIndex::new(&[old, current]);
+        let matched = index
+            .match_stem(Some(216), "Raymond")
+            .expect("la mission qui liste Raymond doit être reconnue");
+        assert_eq!(matched.mission_id, "recadrage_lot_216_20261222");
+        assert_eq!(matched.video, "Raymond.mp4");
+        assert!(index.match_stem(Some(216), "Autre emission").is_some());
     }
 
     #[test]

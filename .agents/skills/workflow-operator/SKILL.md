@@ -146,7 +146,7 @@ un usage agent, préférer `switch-rust.sh`.
 
 ## 7. Tests et docs
 
-- `cargo test --workspace` (726 tests listés, 724 exécutés + 2 ignorés, sans
+- `cargo test --workspace` (730 tests listés, 728 exécutés + 2 ignorés, sans
   matériel).
 - `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`.
 - Parité : `scripts/shadow-step56.py`, `scripts/validate-lot5.py`, ainsi que

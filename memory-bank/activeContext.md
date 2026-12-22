@@ -2,9 +2,16 @@
 
 ## Tâche en cours
 
-**Aucune tâche active** — Port par défaut basculé de `5004` à `5019` pour éviter le conflit avec Bitwarden `Icons`, `bind_listener` déplacé avant le moniteur webhook, et faux positif `source STEP1` corrigé dans `scripts/switch-rust.sh` (D-089).
+**Aucune tâche active** — Correctif D-090 : les lots réutilisés sont départagés par le titre de la vidéo dans A7 et `SdmTemplateIndex`, sans jamais choisir la mission la plus récente.
 
 ## Dernière session
+
+- [2026-12-22 19:10:00] - **Missions A7/A6 sur numéro de lot réutilisé (D-090)** :
+  - Cause du lot 287 : deux missions en base pour le lot 287 (26/10 et 22/12), A7 renvoyait `ambiguous_lot` avant `match_video` ; `qvema.png` restait importé dans le chutier sans calque de composition.
+  - `post/a7.rs` : `select_mission` départage les missions d'un lot réutilisé par le titre de la vidéo ; fenêtre temporelle du projet en filtre secondaire si plusieurs missions mentionnent le titre ; sinon `review ambiguous_lot`, jamais la plus récente.
+  - `workflow-core/src/mission.rs` : `SdmTemplateIndex` indexe toutes les missions et exige un match unique `(lot, titre)` ; deux missions portant la même vidéo restent refusées.
+  - Validation : nouveaux tests A7 (lot 287 reproduit, fenêtre, aucun match) et `SdmTemplateIndex` (titre unique vs doublon) ; reproduction sur copie `/tmp/opencode/repro287` avec base email copiée : `recadrage_lot_287_20261222` retenue, `qvema.png` static `0–106.44 s` (`local_docs`), 42 calques, audit `pass` ; `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` (730 listés : 728 passés + 2 ignorés), build release `workflow-server`/`workflow-cli` verts. `/mnt/cache` et `runtime/` non modifiés.
+  - Documentation : `LOT-12-A7-MISSIONS.md`, `LOT-9-POST-STEP8.md`, `CONTRAT-ENVIRONNEMENT.md`, `pipeline-standards.md`, D-090.
 
 - [2026-12-22 12:43:30] - **Passage au port `5019` et correctifs de démarrage serveur (D-089)** :
   - Cause initiale : `127.0.0.1:5004` occupé par Bitwarden `Icons` (`PID 48244`, `/home/kidpixel/Bitwarden/local-runtime/bin/Icons/Icons`) ; `workflow-server` échouait avec `Address already in use (os error 98)`.
@@ -388,7 +395,7 @@
   natif (D-028, D-085).
 - Webhook Rust activé dans la configuration depuis le 2026-10-23
   (`enabled = true`) ; il ne tourne que si le serveur est démarré.
-- 726 tests unitaires listés (724 exécutés + 2 ignorés) ; pas de CI.
+- 730 tests unitaires listés (728 exécutés + 2 ignorés) ; pas de CI.
 - Audit backend du 2026-10-24 remédié : 33 corrigés, 3 documentés
   (C3 → D-025, C4 → D-015, C8 → D-024).
 - Audit backend du 2026-11-16 : actions P1 (AUD-01, AUD-02, AUD-03) remédiées

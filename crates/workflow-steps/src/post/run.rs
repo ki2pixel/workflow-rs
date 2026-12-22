@@ -50,7 +50,7 @@ pub struct PostOptions {
     pub artifacts_subfolder: String,
     pub template_prefixes: Vec<String>,
     pub archive_only_prefixes: Vec<String>,
-    /// Déclenche le template SDM par mission unique demandant `sdm.png`
+    /// Déclenche le template SDM par mission sans ambiguïté demandant `sdm.png`
     /// (D-080), même sans préfixe de nommage.
     pub mission_template: bool,
     pub a1_margin: f64,
@@ -822,7 +822,8 @@ fn run_post_project_inner(
 
     let a6_start = Instant::now();
     // Le déclenchement mission est évalué sur le stem du projet, sans jamais
-    // consulter le contenu de la vidéo (D-080). Un lot ambigu ne matche pas.
+    // consulter le contenu de la vidéo (D-080). Un titre ambigu ne matche pas,
+    // y compris quand plusieurs missions partagent un numéro de lot réutilisé.
     let mission_template = if options.mission_template {
         template_index.match_stem(
             ClientMission::lot_from_folder(&project_folder(project)),

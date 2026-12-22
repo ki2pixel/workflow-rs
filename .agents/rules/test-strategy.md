@@ -81,7 +81,7 @@ cargo test -p workflow-server --lib
 cargo test -p workflow-ingest --lib
 ```
 
-- La suite compte 726 tests listés (724 exécutés + 2 ignorés).
+- La suite compte 730 tests listés (728 exécutés + 2 ignorés).
 - Pas de CI : exécuter la suite manuellement avant de terminer.
 - La couverture n'est pas instrumentée par défaut. Si `cargo-llvm-cov` est
   disponible, documenter la commande et le résultat ; sinon, l'indiquer.

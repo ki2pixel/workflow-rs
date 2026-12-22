@@ -451,9 +451,12 @@ chevauchements entre préfixes de template et avec `archive_only_prefixes` ;
 
 Depuis D-080, `steps.step8.post.mission_template` (défaut `false`, activé dans
 la configuration de production) ajoute un déclencheur de repli : une mission
-unique du lot qui demande **exclusivement** `sdm.png` rend la vidéo éligible
-au template direct et à A6, même sans préfixe. Le nom reste prioritaire, un
-lot ambigu ou un cache mission absent conserve le comportement historique, et
+non ambiguë qui demande **exclusivement** `sdm.png` rend la vidéo éligible
+au template direct et à A6, même sans préfixe. Depuis D-090, un numéro de lot
+réutilisé par plusieurs missions est départagé par le titre de la vidéo :
+seule une mission qui mentionne ce titre peut déclencher le template, et deux
+missions portant le même titre restent refusées. Le nom reste prioritaire, un
+titre ambigu ou un cache mission absent conserve le comportement historique, et
 `template.trigger` / `template.mission` sont ajoutés au `post.json` sans
 modifier `template.prefix` (vide pour un déclenchement mission).
 

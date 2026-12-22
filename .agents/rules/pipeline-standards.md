@@ -25,7 +25,7 @@ Complément technique à `.agents/rules/codingstandards.md` détaillant les inva
 
 - Profil strict : MP4 H.264 1920×1080, pixel aspect 1, 25 fps (±0,1). Requiert `ffprobe`.
 - `template_prefixes` (`M6 - SDM - `, `SDM - `) : saute STEP2–6, STEP7 synthétise un `_scenes.csv` mono-segment, STEP8 génère brut puis assist A6.
-- `mission_template = true` : second déclencheur, consulté seulement après échec des préfixes. Une mission unique du lot doit demander exclusivement `sdm.png` (ni `Pas de logo`, ni logo non résolu, ni second logo). Lot ambigu, cache absent ou vidéo hors profil : repli sur le nommage et pipeline normal.
+- `mission_template = true` : second déclencheur, consulté seulement après échec des préfixes. Une mission non ambiguë qui mentionne la vidéo doit demander exclusivement `sdm.png` (ni `Pas de logo`, ni logo non résolu, ni second logo). Un numéro de lot réutilisé est départagé par le titre (D-090) ; titre ambigu, cache absent ou vidéo hors profil : repli sur le nommage et pipeline normal.
 - `archive_only_prefixes` (`W9 - LPHDF`) : STEP7 archive le CSV, STEP8 ignore la vidéo sans `.ecproj`. Le mode archive-only reste strictement basé sur le nom. Préfixes vides ou chevauchants interdits.
 - A6 trace `template.trigger` (`name` / `mission` / `none`) et `template.mission` ; `template.prefix` reste vide pour un déclenchement mission.
 

@@ -4,7 +4,7 @@ Ce document enregistre les décisions architecturales et techniques durables de
 workflow-rs. Les écarts de comportement legacy sont détaillés dans
 `parity/DRIFT.md`.
 
-> **Politique de conservation** : les décisions actives D-041 → D-089 restent
+> **Politique de conservation** : les décisions actives D-041 → D-090 restent
 > en texte intégral. L'historique de bootstrap, les audits d'octobre 2026, les
 > décisions fondatrices D-028 → D-040 et les brouillons D-058 sont conservés
 > dans
@@ -17,13 +17,49 @@ workflow-rs. Les écarts de comportement legacy sont détaillés dans
 
 | Bloc | Décisions | Emplacement |
 | --- | --- | --- |
-| Journal actif récent | D-089 → D-060 | ci-dessous |
+| Journal actif récent | D-090 → D-060 | ci-dessous |
 | Journal actif consolidé | D-058 → D-041 | ci-dessous |
 | Numéro réservé | D-059 (option C A1, non ouverte) | voir D-058 |
 | Fondations, QA et bypass | D-040 → D-028 | [archive](file:///home/kidpixel/workflow-rs/memory-bank/archives/decisionLog-archive-2026-10.md) |
 | Écarts legacy | D-027 → D-001 | tableau ci-dessous ; détail `parity/DRIFT.md` |
 | Bootstrap, migration et audits | 2026-10-22 → 2026-10-24 | archive |
 | Brouillons D-058 | calibration v2, proposition | archive |
+
+## 2026-12-22 — D-090 : missions A7/A6 sur numéro de lot réutilisé
+
+- **Contexte** : le lot 287 portait deux missions dans le cache email
+  (`recadrage_lot_287_20261026` et `recadrage_lot_287_20261222`), le numéro de
+  lot étant réutilisé entre campagnes. A7 s'arrêtait sur `ambiguous_lot` dès
+  que `lot_missions.len() > 1`, avant de chercher le titre : le calque
+  `qvema.png` n'était pas inséré alors que l'asset était valide et présent.
+  Le même blocage par lot existait dans `SdmTemplateIndex` (A6, D-080).
+- **Décision** :
+  1. `post/a7.rs::select_mission` départage un lot réutilisé par le titre :
+     seules les missions du lot qui mentionnent la vidéo sont candidates ;
+     une seule candidate est retenue (`match_source = "lot"`), plusieurs
+     candidates peuvent être filtrées par la fenêtre temporelle du projet
+     (`[génération − 30 j, génération + 1 j]`), et tout reste ambigu sinon
+     (`review ambiguous_lot`, jamais « la plus récente »). Aucun match titre
+     dans un lot réutilisé reste `ambiguous_lot`.
+  2. `workflow-core/src/mission.rs::SdmTemplateIndex` conserve toutes les
+     missions éligibles et n'accepte qu'un match unique `(lot, titre)` ; deux
+     missions portant la même vidéo restent refusées.
+  3. Contrats et docs alignés : `LOT-12-A7-MISSIONS.md`,
+     `LOT-9-POST-STEP8.md` (D-080/D-090), `CONTRAT-ENVIRONNEMENT.md`,
+     `pipeline-standards.md`.
+- **Alternatives écartées** : choisir la mission la plus récente ; purger les
+  anciennes missions du cache (perte de traçabilité) ; ne corriger que A7
+  (même défaut pour le template SDM).
+- **Validation** : nouveaux tests A7 (lot réutilisé avec titre unique, fenêtre
+  temporelle, absence de match titre) et `SdmTemplateIndex` (titre unique vs
+  doublon) ; reproduction sur copie isolée
+  `/tmp/opencode/repro287/287 Camille` avec base email copiée : mission
+  `recadrage_lot_287_20261222` retenue, `qvema.png` inséré en mode `static`
+  `0–106.44 s` (`local_docs`), 42 calques, décision `apply`, audit `pass`.
+  `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`,
+  `cargo test --workspace` (730 listés : 728 passés + 2 ignorés) et
+  `cargo build --release -p workflow-server -p workflow-cli` verts.
+  `/mnt/cache` et `runtime/` non modifiés.
 
 ## 2026-12-22 — D-089 : port serveur `5019` et correctifs de démarrage
 

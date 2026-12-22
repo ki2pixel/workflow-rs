@@ -130,10 +130,11 @@ Rust est le seul backend depuis D-086. Pour une exposition publique, lire
 Toute nouvelle décision durable suit la convention
 `decisions/DECISION-<SUJET>.md`, avec une entrée datée dans
 [`../memory-bank/decisionLog.md`](../memory-bank/decisionLog.md). Les décisions
-D-063 à D-088 (lots 11 à 12.3, audits backend/frontend, template mission D-080,
+D-063 à D-090 (lots 11 à 12.3, audits backend/frontend, template mission D-080,
 STEP8 D-081, garde-fous Corpus 4 D-082/D-083, overlay D-084, refonte Vuexy
 D-085, décommissionnement legacy D-086, accélération post-STEP8 / OCR CUDA
-D-087 et profil STEP1 1920×1080 D-088) sont consignées dans le journal des
+D-087, profil STEP1 1920×1080 D-088, port serveur 5019 D-089 et lots
+réutilisés A7/A6 D-090) sont consignées dans le journal des
 décisions et dans les fiches `lots/` ou `validation/audits/` correspondantes ;
 elles n'ont pas d'ADR séparé.
 

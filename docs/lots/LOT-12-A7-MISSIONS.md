@@ -5,11 +5,11 @@
 > sous-lot 12.2 (banque centrale de repli) validé le 2026-11-12 (D-066) ;
 > sous-lot 12.3 (benchmark, masque QA MOV, canari) validé le 2026-11-12
 > (D-067) ; résilience des assets locaux corrompus validée le 2026-11-13
-> (D-069).
+> (D-069) ; lots réutilisés départagés par titre validé le 2026-12-22 (D-090).
 > Date : 2026-11-12.
 > Décisions liées : D-064, D-065, D-066, D-067, D-069, D-041 (masque des
 > overlays `.ecproj`), D-052 (registre des logos source), D-061 (template SDM
-> multi-préfixes).
+> multi-préfixes), D-090 (lots réutilisés).
 > Code visé : `crates/workflow-core/src/mission.rs`,
 > `crates/workflow-ingest/src/email.rs`,
 > `crates/workflow-steps/src/post/a7.rs`,
@@ -57,8 +57,12 @@ seulement l'écriture.
 - La résolution se fait à la demande au lancement de `step8`/`post run`, avec
   une synchronisation réseau non bloquante puis lecture du cache. Aucun poller
   serveur n'est ajouté.
-- Une mission est choisie par lot exact. Plusieurs missions pour le même lot
-  restent ambiguës : `review`, jamais « la plus récente ».
+- Une mission est choisie par lot exact. Lorsque plusieurs missions partagent
+  le même numéro de lot (numéro réutilisé entre campagnes), A7 retient celle
+  qui mentionne le titre de la vidéo ; si plusieurs missions le mentionnent,
+  la fenêtre temporelle du projet peut réduire les candidates à une seule,
+  sinon la décision reste `review` (`ambiguous_lot`), jamais « la plus
+  récente » (D-090).
 - L'expéditeur `@media-solution.fr` est exigé par défaut
   (`require_media_solution = true`).
 - Les commandes hors ligne sont `email list`, `email show --id|--lot`,
@@ -195,7 +199,7 @@ reste actif.
   `ffmpeg`/`ffprobe` configurés.
 - `workflow-cli/src/main.rs` : commandes `email`, flags `--no-email` et
   `--no-mission-overlay`, chargement des missions par lot (dont le chargement global borné pour `a7_global_fallback`), audit `format_cohorts`.
-- `workflow-steps/src/post/a7.rs` : depuis D-082/D-083 (`a7_global_fallback`), repli inter-lots dans `[génération − 30 j, génération + 1 j]` avec retrait des suffixes `_TAT_*` et des préfixes de régie (`M6 - `, `W9 - `, `TEVA - `, `Gulli - `, `6ter - `, `PP - `, `Paris Première - `) et matching flou (`≥ 5` tokens communs, `Jaccard ≥ 0,60` ou `Sørensen-Dice ≥ 0,75`).
+- `workflow-steps/src/post/a7.rs` : depuis D-082/D-083 (`a7_global_fallback`), repli inter-lots dans `[génération − 30 j, génération + 1 j]` avec retrait des suffixes `_TAT_*` et des préfixes de régie (`M6 - `, `W9 - `, `TEVA - `, `Gulli - `, `6ter - `, `PP - `, `Paris Première - `) et matching flou (`≥ 5` tokens communs, `Jaccard ≥ 0,60` ou `Sørensen-Dice ≥ 0,75`). Depuis D-090, un numéro de lot réutilisé par plusieurs missions est départagé par le titre de la vidéo ; la fenêtre temporelle du projet sert de filtre secondaire, sinon `ambiguous_lot`.
 - `config/config.toml` : dans le code, `[email_proxy].enabled`, `mission_overlay`, `a2_mission_mask` et `a7_global_fallback` valent `false` par défaut (`mission_end_card_max_s = 5.0`) ; en production, `[email_proxy].enabled = true`, `mission_overlay = true` et `a7_global_fallback = true` (D-083), tandis que `a2_mission_mask` reste `false`.
 
 ## Validation (2026-11-12)
@@ -333,6 +337,20 @@ médias de production n'ont pas été modifiés.
 - Tests sans réseau avec fixtures `.eml` ; aucun test n'écrit dans
   `runtime/` ou `/mnt/cache`.
 
+### Validation D-090 (2026-12-22)
+
+- Lot 287 rejoué sur copie isolée `/tmp/opencode/repro287/287 Camille` avec
+  base email copiée : `recadrage_lot_287_20261222` retenue face à l'ancienne
+  mission du 26/10, `qvema.png` inséré en mode `static` `0–106.44 s`
+  (`local_docs`), 42 calques, décision `apply`, audit `pass`.
+- Deux missions du même lot portant le même titre avec des logos différents
+  restent en `review ambiguous_lot` ; sans mention du titre, `ambiguous_lot`
+  également. `SdmTemplateIndex` exige un match unique `(lot, titre)`.
+- `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`,
+  `cargo test --workspace` (730 listés : 728 passés + 2 ignorés), build release
+  `workflow-server`/`workflow-cli` verts ; `/mnt/cache` et `runtime/` non
+  modifiés.
+
 ## Limites et risques
 
 - **Masque MOV depuis 12.3** : les calques `.mov` alpha sont masqués, mais
@@ -370,7 +388,8 @@ médias de production n'ont pas été modifiés.
 
 ## Références
 
-- D-064, D-065, D-066 et D-067 dans `memory-bank/decisionLog.md`.
+- D-064, D-065, D-066, D-067 et D-069 dans `memory-bank/decisionLog.md`, D-090
+  pour les lots réutilisés.
 - D-041, D-052, D-061.
 - `docs/lots/LOT-12.1-PARSEUR-ALIAS-TAIL.md`.
 - `docs/lots/LOT-12.2-BANQUE-CENTRALE.md`.

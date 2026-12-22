@@ -39,11 +39,11 @@ cargo build --release -p workflow-server -p workflow-cli
 
 Les secrets ne sont jamais stockés dans `config/config.toml` (versionné). Utilise `config/launcher.env` (`chmod 600`, ignoré par git) ou les variables d'environnement :
 
-- `WORKFLOW_SERVER_SECRET_KEY` (alias de transition : `FLASK_SECRET_KEY`) ;
+- `WORKFLOW_SERVER_SECRET_KEY` (alias de transition : `FLASK_SECRET_KEY`, conservé pour compatibilité mais sans rôle d'authentification) ;
 - `WORKFLOW_SERVER_WORKER_TOKEN` (alias de transition : `INTERNAL_WORKER_COMMS_TOKEN`) ;
-- surcharges optionnelles : `WORKFLOW_SERVER_PORT`, `WORKFLOW_PATHS_BASE`, `WORKFLOW_WEBHOOK_URL`, `WORKFLOW_WEBHOOK_ENABLED`, `WORKFLOW_PATHS_DOWNLOADS`, `WORKFLOW_STEP1_SOURCE_DIR`.
+- surcharges optionnelles : `WORKFLOW_SERVER_PORT`, `WORKFLOW_SERVER_ALLOW_REMOTE`, `WORKFLOW_SERVER_REVERSE_PROXY_AUTH`, `WORKFLOW_PATHS_BASE`, `WORKFLOW_WEBHOOK_URL`, `WORKFLOW_WEBHOOK_ENABLED`, `WORKFLOW_PATHS_DOWNLOADS`, `WORKFLOW_STEP1_SOURCE_DIR`.
 
-Le serveur refuse les jetons vides, par défaut ou préfixés par `dev-`.
+Le serveur refuse les jetons vides, par défaut ou préfixés par `dev-`. Hors loopback, `server.allow_remote = true` exige `server.reverse_proxy_auth = true` (reverse proxy authentifiant obligatoire).
 
 ## 3. Vérifier la configuration et le préflight
 

@@ -9,6 +9,7 @@ import { scrollToStepImmediate, isAutoScrollEnabled, setAutoScrollEnabled } from
 import { soundEvents } from './soundManager.js';
 import { appState } from './state/AppState.js';
 import { setAutoOpenLogOverlay, getAutoOpenLogOverlay } from './state.js';
+import { authenticatedFetch } from './utils/workerAuth.js';
 
 function getIsAnySequenceRunning() {
     return !!appState.getStateProperty('isAnySequenceRunning');
@@ -101,7 +102,7 @@ export function initializeEventHandlers() {
             if (!workflowWrapper || !workflowWrapper.classList.contains('logs-active') || appState.getStateProperty('activeStepKeyForLogsPanel') !== stepKey) {
                 ui.openLogPanelUI(stepKey, true);
                 try {
-                    const statusResponse = await fetch(`/status/${stepKey}?t=${Date.now()}`);
+                    const statusResponse = await authenticatedFetch(`/status/${stepKey}?t=${Date.now()}`);
                     if (!statusResponse.ok) throw new Error(`Erreur statut: ${statusResponse.status}`);
                     const statusData = await statusResponse.json();
                     ui.updateMainLogOutputUI(statusData.log ? statusData.log.join('') : '<i>Log principal non disponible.</i>');

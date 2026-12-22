@@ -3,7 +3,7 @@
 
 <head>
     <meta charset="UTF-8">
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; font-src 'self'; object-src 'none';">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; font-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'self';">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="referrer" content="strict-origin-when-cross-origin">
     <meta name="csrf-token" content="{{ csrf_token() if csrf_token else '' }}">
@@ -165,7 +165,7 @@
                                                                         </div>
                                                                     </div>
 
-                                                                    <div class="step-progress-container mt-3" id="progress-container-{{ step_key }}" style="display: none;">
+                                                                    <div class="step-progress-container mt-3 is-hidden" id="progress-container-{{ step_key }}">
                                                                         <div class="progress progress-bar-wrapper">
                                                                             <div class="progress-bar progress-bar-step" id="progress-bar-{{ step_key }}" role="progressbar" aria-valuenow="0" aria-valuemin="0" aria-valuemax="100">0%</div>
                                                                         </div>
@@ -221,7 +221,7 @@
                                             </button>
                                         </div>
                                         <div class="card-body pt-0">
-                                            <div id="monitor-compact-line" class="monitor-compact-line alert alert-secondary mb-0 py-2 px-3 font-monospace small" aria-hidden="true" style="display:none;">
+                                            <div id="monitor-compact-line" class="monitor-compact-line alert alert-secondary mb-0 py-2 px-3 font-monospace small is-hidden" aria-hidden="true">
                                                 C: <span id="compact-cpu">...</span> · R: <span id="compact-ram">...</span> · G: <span id="compact-gpu">...</span> · D: <span id="compact-disk">...</span>
                                             </div>
 
@@ -251,7 +251,7 @@
                                                     <div id="ram-monitor-details" class="monitor-details small text-body-secondary mt-1">... / ... GB</div>
                                                 </div>
 
-                                                <div id="gpu-monitor-section" style="display: none;">
+                                                <div id="gpu-monitor-section" class="is-hidden">
                                                     <div class="d-flex justify-content-between align-items-center mb-1">
                                                         <span class="monitor-label d-inline-flex align-items-center gap-1 small fw-medium">
                                                             <i class="icon-base ti tabler-activity icon-16px text-success"></i> GPU
@@ -263,7 +263,7 @@
                                                     </div>
                                                     <div id="gpu-monitor-details" class="monitor-details small text-body-secondary mt-1">... °C | ... / ... GB</div>
                                                 </div>
-                                                <div id="gpu-monitor-error" class="monitor-details alert alert-danger py-2 px-3 mb-0 small" style="display: none;"></div>
+                                                <div id="gpu-monitor-error" class="monitor-details alert alert-danger py-2 px-3 mb-0 small is-hidden"></div>
 
                                                 <div id="disk-monitor-section" class="monitor-metric">
                                                     <div class="d-flex justify-content-between align-items-center mb-1">
@@ -311,7 +311,7 @@
                                                     <span class="font-monospace"><span id="webhook-interval">--</span>s · <span id="webhook-failures-count">0</span> échec(s)</span>
                                                 </li>
                                             </ul>
-                                            <div id="webhook-error-box" class="alert alert-warning py-2 px-3 mt-3 mb-0 small" style="display: none;"></div>
+                                            <div id="webhook-error-box" class="alert alert-warning py-2 px-3 mt-3 mb-0 small is-hidden"></div>
                                         </div>
                                     </section>
 
@@ -468,7 +468,7 @@
                         </div>
                         <div class="log-output card-body p-3" id="main-log-output-panel" aria-live="polite" aria-atomic="false"></div>
                     </div>
-                    <div class="log-container card border" id="specific-log-container-panel" style="display:none;">
+                    <div class="log-container card border is-hidden" id="specific-log-container-panel">
                         <div class="log-header card-header py-2 px-3 small fw-semibold" id="specific-log-header-text-panel">Log Spécifique</div>
                         <div class="specific-log-path px-3 pt-2 small text-body-secondary font-monospace" id="specific-log-path-info-panel"></div>
                         <div class="specific-log-output card-body p-3" id="specific-log-output-content-panel" aria-live="polite" aria-atomic="false"></div>

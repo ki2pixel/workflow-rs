@@ -6,7 +6,7 @@
 
 | Module (`crates/workflow-core/src/`) | Responsabilité |
 | --- | --- |
-| `config.rs` | Structures TOML typées (`#[serde(default, deny_unknown_fields)]`), lecture des surcharges `WORKFLOW_*` et validation (`worker_token`, `allow_remote`, bornes numériques, `step1_source_dir`) |
+| `config.rs` | Structures TOML typées (`#[serde(default, deny_unknown_fields)]`), lecture des surcharges `WORKFLOW_*` et validation (`worker_token`, `allow_remote` + `reverse_proxy_auth`, bornes numériques, `step1_source_dir`) |
 | `paths.rs` | `ResolvedPaths` dérivant `projects`, `archives`, `logs`, `downloads` et `history_db` depuis `paths.base` quand omis |
 | `isolation.rs` | `validate_isolation` : canonicalise et exige que `history_db`, `projects`, `archives`, `logs` et `downloads` restent sous `paths.base` |
 | `fsutil.rs` | `write_atomic` (temporaire voisin + `sync_all` + `rename` + fsync parent) |

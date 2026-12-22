@@ -6,6 +6,7 @@
 import { performanceOptimizer } from './PerformanceOptimizer.js';
 import { domBatcher } from './DOMBatcher.js';
 import { pollingManager } from './PollingManager.js';
+import { getWorkerToken } from './workerAuth.js';
 import { errorHandler } from './ErrorHandler.js';
 
 class PerformanceMonitor {
@@ -388,8 +389,7 @@ class PerformanceMonitor {
             // transporte le jeton worker comme les autres appels API
             // (AUD-FE-05).
             const fetchFn = this.originalFetch || globalThis.fetch;
-            const tokenEl = document.querySelector('meta[name="worker-token"]');
-            const token = tokenEl ? tokenEl.getAttribute('content') : '';
+            const token = getWorkerToken();
             const headers = {
                 'Content-Type': 'application/json'
             };

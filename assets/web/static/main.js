@@ -9,6 +9,7 @@ import { initializeSoundManager } from './soundManager.js';
 import { pollingManager } from './utils/PollingManager.js';
 import { errorHandler } from './utils/ErrorHandler.js';
 import { domBatcher } from './utils/DOMBatcher.js';
+import { authenticatedFetch } from './utils/workerAuth.js';
 
 import { appState } from './state/AppState.js';
 import { initializeCSVDownloadMonitor } from './csvDownloadMonitor.js';
@@ -247,7 +248,7 @@ async function pollSystemMonitor() {
     if (!monitorWidget) return;
 
     try {
-        const response = await fetch('/api/system_monitor');
+        const response = await authenticatedFetch('/api/system_monitor');
         if (!response.ok) {
             monitorWidget.style.opacity = '0.55';
             return;

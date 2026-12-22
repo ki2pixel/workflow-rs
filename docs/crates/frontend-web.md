@@ -27,7 +27,7 @@ Côté Rust, `crates/workflow-server/src/http.rs` prétraite les expressions hé
 ## Règles de maintenance
 
 - Ne jamais introduire de CDN, police distante, `eval`, ni `innerHTML` non échappé (`escapeHtml`).
-- Tout nouvel appel HTTP mutant passe par `apiService.js` et envoie `X-Worker-Token`.
+- Tout appel HTTP (lecture, statut, logs, monitoring ou mutation) passe par `apiService.js`/`utils/workerAuth.js` et envoie `X-Worker-Token` ; la CSP n'autorise ni `'unsafe-inline'` ni style inline.
 - Les changements sur l'état de la popup conservent le focus trap et la restauration clavier (`Escape`).
 - Toute mise à jour de module ES est servie fraîche grâce à `no-store` côté serveur.
 

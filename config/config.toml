@@ -3,9 +3,11 @@
 # Les secrets ne sont pas écrits dans ce fichier. Ils sont lus depuis
 # l'environnement, avec priorité aux noms WORKFLOW_* :
 #
-# - WORKFLOW_SERVER_SECRET_KEY ;
+# - WORKFLOW_SERVER_SECRET_KEY (compatibilité, non utilisé pour l'auth) ;
 # - WORKFLOW_SERVER_WORKER_TOKEN ;
 # - WORKFLOW_SERVER_PORT (optionnel) ;
+# - WORKFLOW_SERVER_ALLOW_REMOTE (optionnel) ;
+# - WORKFLOW_SERVER_REVERSE_PROXY_AUTH (optionnel) ;
 # - WORKFLOW_PATHS_BASE (optionnel) ;
 # - WORKFLOW_WEBHOOK_URL (optionnel) ;
 # - WORKFLOW_WEBHOOK_ENABLED (optionnel) ;
@@ -23,7 +25,12 @@
 [server]
 host = "127.0.0.1"
 port = 5019
+# Hors loopback, allow_remote = true exige reverse_proxy_auth = true :
+# l'opérateur atteste qu'un reverse proxy authentifiant protège toutes les
+# routes (le serveur ne gère pas de session authentifiée).
 allow_remote = false
+reverse_proxy_auth = false
+# Conservé pour compatibilité launcher.env ; ignoré par la validation.
 secret_key = ""
 worker_token = ""
 workflow_cli = "/home/kidpixel/workflow-rs/target/release/workflow-cli"

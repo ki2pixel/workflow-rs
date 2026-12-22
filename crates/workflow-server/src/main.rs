@@ -68,7 +68,7 @@ async fn run() -> Result<()> {
     if config.server.allow_remote {
         tracing::warn!(
             host = config.server.host.as_str(),
-            "server.allow_remote = true : le jeton worker et les routes de statut sont accessibles hors loopback"
+            "server.allow_remote = true : exposition hors loopback autorisée derrière un reverse proxy authentifiant (server.reverse_proxy_auth = true)"
         );
     }
 

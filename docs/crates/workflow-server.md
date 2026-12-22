@@ -27,7 +27,8 @@ Le serveur doit répondre en continu au polling du tableau de bord tout en exéc
 ## Garde-fous au démarrage
 
 - Refus d'un `server.worker_token` vide, par défaut ou préfixé par `dev-`.
-- Refus d'un `server.host` non-loopback sans `server.allow_remote = true`.
+- Refus d'un `server.host` non-loopback sans `server.allow_remote = true` ; `allow_remote = true` exige aussi `server.reverse_proxy_auth = true` (reverse proxy authentifiant obligatoire).
+- Toutes les routes hors page `/` et assets statiques passent par `authorize()` (`X-Worker-Token`) ; CSP sans `'unsafe-inline'`.
 - Refus d'une base SQLite ou d'un répertoire de travail hors `paths.base` (`validate_isolation`).
 - Avec `webhook.enabled = true`, refus si `download_history` est vide (`require_history = true`) ou si `steps.step1.source_dir != paths.downloads`.
 

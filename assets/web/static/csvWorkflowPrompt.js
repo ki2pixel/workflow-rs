@@ -185,7 +185,7 @@ function createWorkflowPromptContent(download) {
                 </button>
             </div>
             <small class="text-body-secondary">Aucun traitement automatique ne sera lancé pour ce lien (${providerLabel}).</small>
-            <a id="${hiddenId}" href="${safeUrl || '#'}" target="_blank" rel="noopener noreferrer" style="display:none;">open</a>
+            <a id="${hiddenId}" href="${safeUrl || '#'}" target="_blank" rel="noopener noreferrer" class="is-hidden">open</a>
         </div>`;
     }
 

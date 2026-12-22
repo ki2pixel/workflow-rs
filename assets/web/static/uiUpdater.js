@@ -19,6 +19,7 @@ import { domBatcher, DOMUpdateUtils } from './utils/DOMBatcher.js';
 import { performanceOptimizer } from './utils/PerformanceOptimizer.js';
 import { openPopupUI, closePopupUI } from './popupManager.js';
 import { DOMDiff } from './utils/DOMDiff.js';
+import { authenticatedFetch } from './utils/workerAuth.js';
 import { workerManager } from './utils/WorkerManager.js';
 
 const STATUS_UI_MAP = {
@@ -353,7 +354,7 @@ async function fetchAndDisplayLogsForPanel(stepKeyToFocus) {
     if (specificLogContainer) specificLogContainer.style.display = 'none';
 
     try {
-        const response = await fetch(`/status/${stepKeyToFocus}?t=${Date.now()}`);
+        const response = await authenticatedFetch(`/status/${stepKeyToFocus}?t=${Date.now()}`);
         if (!response.ok) {
             throw new Error(`Erreur ${response.status} lors de la récupération des logs pour ${displayName}`);
         }

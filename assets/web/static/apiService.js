@@ -7,6 +7,7 @@ import { soundEvents } from './soundManager.js';
 import { pollingManager } from './utils/PollingManager.js';
 import { errorHandler } from './utils/ErrorHandler.js';
 import { DOMUpdateUtils } from './utils/DOMBatcher.js';
+import { authenticatedFetch, withWorkerAuth } from './utils/workerAuth.js';
 
 
 /**
@@ -25,15 +26,7 @@ export async function fetchWithLoadingState(url, options = {}, buttonElOrId = nu
         btn = buttonElOrId;
     }
 
-    // Extract the worker token from the meta tag if present
-    const tokenEl = document.querySelector('meta[name="worker-token"]');
-    const token = tokenEl ? tokenEl.getAttribute('content') : '';
-    if (token) {
-        options.headers = {
-            ...options.headers,
-            'X-Worker-Token': token
-        };
-    }
+    options = withWorkerAuth(options);
 
     // Inject CSRF token for mutative requests (POST, PUT, DELETE)
     const method = (options.method || 'GET').toUpperCase();
@@ -41,10 +34,7 @@ export async function fetchWithLoadingState(url, options = {}, buttonElOrId = nu
         const csrfEl = document.querySelector('meta[name="csrf-token"]');
         const csrfToken = csrfEl ? csrfEl.getAttribute('content') : '';
         if (csrfToken) {
-            options.headers = {
-                ...options.headers,
-                'X-CSRF-Token': csrfToken
-            };
+            options.headers.set('X-CSRF-Token', csrfToken);
         }
     }
 
@@ -203,7 +193,7 @@ export function startPollingAPI(stepKey, isAutoModeHighFrequency = false) {
             const pollStartTime = performance.now();
             console.log(`[API POLL] Fetching status for ${stepKey} at ${new Date().toISOString()}`);
 
-            const response = await fetch(`/status/${stepKey}?t=${Date.now()}`);
+            const response = await authenticatedFetch(`/status/${stepKey}?t=${Date.now()}`);
             if (!response.ok) {
                 console.warn(`[API performPoll] Erreur ${response.status} lors du polling pour ${stepKey}. Arrêt du polling.`);
                 stopPollingAPI(stepKey);
@@ -277,7 +267,7 @@ export async function fetchSpecificLogAPI(stepKey, logIndex, logName, buttonElOr
         if (buttonElOrId) {
             data = await fetchWithLoadingState(url, {}, buttonElOrId);
         } else {
-            const response = await fetch(url);
+            const response = await authenticatedFetch(url);
             data = await response.json();
             if (!response.ok) {
                 throw new Error(data.error || `Erreur HTTP ${response.status}`);
@@ -293,7 +283,7 @@ export async function fetchSpecificLogAPI(stepKey, logIndex, logName, buttonElOr
 
 export async function fetchInitialStatusAPI(stepKey) {
     try {
-        const response = await fetch(`/status/${stepKey}?t=${Date.now()}`);
+        const response = await authenticatedFetch(`/status/${stepKey}?t=${Date.now()}`);
         if (!response.ok) {
             console.warn(`Initial status fetch failed for ${stepKey}: ${response.status}. Using fallback.`);
             appState.setState({
@@ -345,7 +335,7 @@ export async function fetchInitialStatusAPI(stepKey) {
 
 export async function fetchLocalDownloadsStatusAPI() {
     try {
-        const response = await fetch('/api/csv_downloads_status');
+        const response = await authenticatedFetch('/api/csv_downloads_status');
         if (!response.ok) {
             console.warn(`Erreur lors de la récupération du statut des téléchargements CSV: ${response.status}`);
             return [];
@@ -361,7 +351,7 @@ export async function fetchLocalDownloadsStatusAPI() {
 
 export async function fetchCSVMonitorStatusAPI() {
     try {
-        const response = await fetch('/api/csv_monitor_status');
+        const response = await authenticatedFetch('/api/csv_monitor_status');
         if (!response.ok) {
             throw new Error(`Erreur HTTP ${response.status}`);
         }

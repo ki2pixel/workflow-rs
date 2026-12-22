@@ -103,8 +103,7 @@ un usage agent, préférer `switch-rust.sh`.
 - `GET /api/step_status/STEP4` : état sans logs.
 - `GET /status/STEP4` : état avec logs.
 - `GET /sequence/status` : état de la séquence.
-- `GET /api/ping` : authentifié avec `X-Worker-Token`.
-- Les routes mutantes exigent `X-Worker-Token`.
+- Toutes les routes hors page `/` et assets statiques (lecture, statut, logs, monitoring, mutations) exigent `X-Worker-Token`.
 - Les journaux serveur par étape sont `runtime/logs/step_STEPx.log` (rotation) ;
   les journaux de traitement restent sous `runtime/logs/stepN/`.
 - Le serveur sérialise les étapes : un deuxième lancement renvoie **409**.
@@ -114,7 +113,7 @@ un usage agent, préférer `switch-rust.sh`.
 ## 5. Sécurité et production
 
 - Le serveur exige une base sous `paths.base` et refuse les jetons par défaut.
-  Un hôte non-loopback exige `server.allow_remote = true`. Les garde-fous
+  Un hôte non-loopback exige `server.allow_remote = true` et `server.reverse_proxy_auth = true` (reverse proxy authentifiant). Les garde-fous
   legacy (port 5003, `workflow-hw.lock`) ont été retirés (D-086).
 - Le moniteur webhook refuse une base vide et exige
   `steps.step1.source_dir == paths.downloads`.

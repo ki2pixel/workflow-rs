@@ -83,6 +83,10 @@ impl Config {
         if let Some(value) = env_first(&lookup, &["WORKFLOW_SERVER_ALLOW_REMOTE"]) {
             self.server.allow_remote = parse_bool_env(&value, "WORKFLOW_SERVER_ALLOW_REMOTE")?;
         }
+        if let Some(value) = env_first(&lookup, &["WORKFLOW_SERVER_REVERSE_PROXY_AUTH"]) {
+            self.server.reverse_proxy_auth =
+                parse_bool_env(&value, "WORKFLOW_SERVER_REVERSE_PROXY_AUTH")?;
+        }
         if let Some(value) = env_first(&lookup, &["WORKFLOW_PATHS_BASE"]) {
             self.paths.base = PathBuf::from(value);
         }
@@ -495,16 +499,14 @@ impl Config {
                 self.server.host
             )));
         }
-        if self.server.allow_remote {
-            // Le jeton worker est injecté dans la page `GET /` : un accès
-            // distant sans secret exploitable exposerait les routes mutantes.
-            let secret = self.server.secret_key.trim();
-            if secret.is_empty() || secret.starts_with("dev-") {
-                return Err(ConfigError::Invalid(
-                    "server.allow_remote = true exige un server.secret_key non vide et non préfixé dev-"
-                        .into(),
-                ));
-            }
+        if self.server.allow_remote && !self.server.reverse_proxy_auth {
+            // Le serveur n'implémente pas de session authentifiée : une
+            // exposition hors loopback n'est acceptée que derrière un reverse
+            // proxy authentifiant, attesté explicitement par l'opérateur.
+            return Err(ConfigError::Invalid(
+                "server.allow_remote = true exige server.reverse_proxy_auth = true (reverse proxy authentifiant obligatoire)"
+                    .into(),
+            ));
         }
         let token = self.server.worker_token.trim();
         if token.is_empty() || token == "dev-internal-worker-token" || token.starts_with("dev-") {
@@ -591,8 +593,13 @@ pub struct ServerConfig {
     /// Autorise explicitement une écoute non-loopback. Sans ce flag, le
     /// serveur refuse de démarrer hors loopback.
     pub allow_remote: bool,
+    /// Atteste qu'un reverse proxy authentifiant protège toutes les routes.
+    /// Obligatoire avec `allow_remote = true` ; le serveur n'implémente pas
+    /// lui-même de session authentifiée.
+    pub reverse_proxy_auth: bool,
     /// Conservé pour compatibilité avec `launcher.env` ; aucune session
-    /// signée ne l'utilise encore côté Rust.
+    /// signée ne l'utilise encore côté Rust et la validation ne le contrôle
+    /// plus.
     pub secret_key: String,
     pub worker_token: String,
     /// Âge minimal des fichiers orphelins purgés au démarrage. 0 désactive.
@@ -618,6 +625,7 @@ impl Default for ServerConfig {
             host: "127.0.0.1".into(),
             port: 5019,
             allow_remote: false,
+            reverse_proxy_auth: false,
             secret_key: String::new(),
             worker_token: String::new(),
             orphan_max_age_hours: 24,
@@ -1729,34 +1737,52 @@ mod tests {
     }
 
     #[test]
-    fn non_loopback_host_requires_allow_remote() {
+    fn non_loopback_host_requires_allow_remote_and_reverse_proxy_auth() {
         let mut config = Config::default();
         config.server.worker_token = "token".into();
         config.server.host = "0.0.0.0".into();
         assert!(config.validate_server().is_err());
         config.server.allow_remote = true;
-        // L'accès distant exige aussi un secret exploitable.
-        assert!(config.validate_server().is_err());
-        config.server.secret_key = "runtime-secret".into();
+        let error = config.validate_server().unwrap_err().to_string();
+        assert!(error.contains("reverse_proxy_auth"));
+        assert!(error.contains("reverse proxy authentifiant"));
+        config.server.reverse_proxy_auth = true;
         assert!(config.validate_server().is_ok());
     }
 
     #[test]
-    fn allow_remote_rejects_missing_or_trivial_secret_key() {
-        // Given: un serveur distant avec un jeton worker valide.
-        // When:  secret_key est vide, blanc ou préfixé dev-.
-        // Then:  la validation refuse ; un secret réel est accepté.
+    fn secret_key_does_not_gate_remote_access() {
+        // Given: un serveur distant déclaré derrière un reverse proxy
+        // authentifiant, avec une secret_key vide ou préfixée dev-.
+        // Then:  la validation l'accepte : secret_key est ignorée.
         let mut config = Config::default();
         config.server.worker_token = "runtime-token".into();
         config.server.host = "0.0.0.0".into();
         config.server.allow_remote = true;
-        assert!(config.validate_server().is_err());
-        config.server.secret_key = "   ".into();
-        assert!(config.validate_server().is_err());
-        config.server.secret_key = "dev-secret-key".into();
-        assert!(config.validate_server().is_err());
-        config.server.secret_key = "runtime-secret-key".into();
+        config.server.reverse_proxy_auth = true;
+        config.server.secret_key = String::new();
         assert!(config.validate_server().is_ok());
+        config.server.secret_key = "dev-secret-key".into();
+        assert!(config.validate_server().is_ok());
+    }
+
+    #[test]
+    fn reverse_proxy_auth_has_an_env_override() {
+        let mut config = Config::default();
+        config
+            .apply_env_lookup(|name| {
+                (name == "WORKFLOW_SERVER_REVERSE_PROXY_AUTH").then(|| "true".into())
+            })
+            .unwrap();
+        assert!(config.server.reverse_proxy_auth);
+        let error = config
+            .apply_env_lookup(|name| {
+                (name == "WORKFLOW_SERVER_REVERSE_PROXY_AUTH").then(|| "peut-etre".into())
+            })
+            .unwrap_err();
+        assert!(error
+            .to_string()
+            .contains("WORKFLOW_SERVER_REVERSE_PROXY_AUTH"));
     }
 
     #[test]

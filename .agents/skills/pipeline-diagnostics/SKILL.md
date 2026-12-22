@@ -41,7 +41,7 @@ pgrep -af 'workflow-server' || true
 
 - Le jeton `WORKFLOW_SERVER_WORKER_TOKEN` ne doit pas être vide ni préfixé
   `dev-`.
-- Un hôte non-loopback exige `server.allow_remote = true`.
+- Un hôte non-loopback exige `server.allow_remote = true` et `server.reverse_proxy_auth = true` (reverse proxy authentifiant).
 - Rust est le seul backend (legacy Python archivé, D-086) : aucun serveur
   `:5003` ni second moniteur.
 

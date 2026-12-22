@@ -126,7 +126,7 @@ async fn security_headers(request: Request, next: Next) -> Response {
     headers.insert(
         header::CONTENT_SECURITY_POLICY,
         HeaderValue::from_static(
-            "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; font-src 'self' data:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
+            "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; font-src 'self' data:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
         ),
     );
     headers.insert(
@@ -297,7 +297,14 @@ async fn run_custom_sequence(
         .into_response()
 }
 
-async fn step_status(State(state): State<Arc<AppState>>, Path(step): Path<String>) -> Response {
+async fn step_status(
+    State(state): State<Arc<AppState>>,
+    Path(step): Path<String>,
+    headers: HeaderMap,
+) -> Response {
+    if let Some(response) = authorize(&state, &headers) {
+        return response;
+    }
     let Some(step) = StepKey::parse(&step) else {
         return status_error(StatusCode::NOT_FOUND, "Étape inconnue");
     };
@@ -307,7 +314,14 @@ async fn step_status(State(state): State<Arc<AppState>>, Path(step): Path<String
     }
 }
 
-async fn api_step_status(State(state): State<Arc<AppState>>, Path(step): Path<String>) -> Response {
+async fn api_step_status(
+    State(state): State<Arc<AppState>>,
+    Path(step): Path<String>,
+    headers: HeaderMap,
+) -> Response {
+    if let Some(response) = authorize(&state, &headers) {
+        return response;
+    }
     let Some(step) = StepKey::parse(&step) else {
         return raw_error(StatusCode::NOT_FOUND, "Étape inconnue");
     };
@@ -364,7 +378,10 @@ async fn cancel_step(
     }
 }
 
-async fn sequence_status(State(state): State<Arc<AppState>>) -> Response {
+async fn sequence_status(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
+    if let Some(response) = authorize(&state, &headers) {
+        return response;
+    }
     no_cache(Json(state.runner.state().sequence_status()).into_response())
 }
 
@@ -385,7 +402,11 @@ async fn stop_sequence(State(state): State<Arc<AppState>>, headers: HeaderMap) -
 async fn specific_log(
     State(state): State<Arc<AppState>>,
     Path((step, index)): Path<(String, usize)>,
+    headers: HeaderMap,
 ) -> Response {
+    if let Some(response) = authorize(&state, &headers) {
+        return response;
+    }
     let Some(step) = StepKey::parse(&step) else {
         return raw_error(StatusCode::NOT_FOUND, "Step not found");
     };
@@ -420,7 +441,10 @@ async fn specific_log(
     .into_response()
 }
 
-async fn system_monitor(State(state): State<Arc<AppState>>) -> Response {
+async fn system_monitor(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
+    if let Some(response) = authorize(&state, &headers) {
+        return response;
+    }
     let _ = state;
     match tokio::task::spawn_blocking(system_metrics).await {
         Ok(metrics) => Json(metrics).into_response(),
@@ -431,15 +455,24 @@ async fn system_monitor(State(state): State<Arc<AppState>>) -> Response {
     }
 }
 
-async fn csv_downloads_status(State(state): State<Arc<AppState>>) -> Response {
+async fn csv_downloads_status(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
+    if let Some(response) = authorize(&state, &headers) {
+        return response;
+    }
     no_cache(Json(state.ingestion.downloads_status()).into_response())
 }
 
-async fn csv_monitor_status(State(state): State<Arc<AppState>>) -> Response {
+async fn csv_monitor_status(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
+    if let Some(response) = authorize(&state, &headers) {
+        return response;
+    }
     no_cache(Json(state.ingestion.monitor_status_json()).into_response())
 }
 
-async fn performance_frontend() -> Response {
+async fn performance_frontend(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
+    if let Some(response) = authorize(&state, &headers) {
+        return response;
+    }
     Json(json!({"status": "ok"})).into_response()
 }
 
@@ -847,6 +880,7 @@ mod tests {
         assert!(!html.contains("fonts.googleapis.com"));
         assert!(!html.contains("url_for("));
         assert!(!html.contains("steps_config | tojson"));
+        assert!(!html.contains("unsafe-inline"));
     }
 
     #[tokio::test]
@@ -876,6 +910,7 @@ mod tests {
             .oneshot(
                 Request::builder()
                     .uri("/get_specific_log/STEP5/0")
+                    .header("x-worker-token", "test-token")
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -907,6 +942,7 @@ mod tests {
             .oneshot(
                 Request::builder()
                     .uri("/get_specific_log/STEP5/0")
+                    .header("x-worker-token", "test-token")
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -930,12 +966,64 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(response.status(), StatusCode::OK);
-        assert!(response.headers().contains_key("content-security-policy"));
+        let csp = response
+            .headers()
+            .get("content-security-policy")
+            .unwrap()
+            .to_str()
+            .unwrap();
+        assert!(csp.contains("script-src 'self';"));
+        assert!(csp.contains("style-src 'self';"));
+        assert!(!csp.contains("unsafe-inline"));
         assert_eq!(
             response.headers().get("x-content-type-options").unwrap(),
             "nosniff"
         );
         assert_eq!(response.headers().get("x-frame-options").unwrap(), "DENY");
+    }
+
+    #[tokio::test]
+    async fn read_routes_require_the_worker_token() {
+        let (_dir, app) = test_app();
+        for (method, uri) in [
+            ("GET", "/status/STEP5"),
+            ("GET", "/api/step_status/STEP5"),
+            ("GET", "/sequence/status"),
+            ("GET", "/get_specific_log/STEP5/0"),
+            ("GET", "/api/system_monitor"),
+            ("GET", "/api/csv_downloads_status"),
+            ("GET", "/api/csv_monitor_status"),
+            ("POST", "/api/performance/frontend"),
+        ] {
+            let response = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method(method)
+                        .uri(uri)
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(
+                response.status(),
+                StatusCode::UNAUTHORIZED,
+                "{method} {uri}"
+            );
+        }
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/performance/frontend")
+                    .header("x-worker-token", "test-token")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
     }
 
     #[tokio::test]
@@ -1003,6 +1091,7 @@ mod tests {
             .oneshot(
                 Request::builder()
                     .uri("/api/csv_downloads_status")
+                    .header("x-worker-token", "test-token")
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -1017,6 +1106,7 @@ mod tests {
             .oneshot(
                 Request::builder()
                     .uri("/api/csv_monitor_status")
+                    .header("x-worker-token", "test-token")
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -1053,6 +1143,7 @@ mod tests {
             .oneshot(
                 Request::builder()
                     .uri("/status/STEP5")
+                    .header("x-worker-token", "test-token")
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -1219,6 +1310,7 @@ mod tests {
                 .oneshot(
                     Request::builder()
                         .uri("/sequence/status")
+                        .header("x-worker-token", "test-token")
                         .body(Body::empty())
                         .unwrap(),
                 )
@@ -1260,6 +1352,7 @@ mod tests {
             .oneshot(
                 Request::builder()
                     .uri("/sequence/status")
+                    .header("x-worker-token", "test-token")
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -1328,6 +1421,7 @@ mod tests {
             .oneshot(
                 Request::builder()
                     .uri(format!("/status/{step}"))
+                    .header("x-worker-token", "test-token")
                     .body(Body::empty())
                     .unwrap(),
             )

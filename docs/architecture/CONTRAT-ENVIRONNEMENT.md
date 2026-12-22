@@ -653,9 +653,10 @@ Correspondance complète dans `config/env.map.toml`. Les règles de validation s
 
 - Refus de démarrer si `worker_token` est vide, égal à `dev-internal-worker-token`, ou commence par `dev-`.
 - Refus de démarrer si `server.host` n'est pas une adresse loopback, sauf avec `server.allow_remote = true`.
-- `server.secret_key` est optionnel en écoute locale ; avec
-  `server.allow_remote = true`, il doit être non vide et ne pas commencer par
-  `dev-` (le jeton worker est exposé dans `GET /`).
+- `server.secret_key` est conservé pour compatibilité mais n'authentifie
+  aucune route ; avec `server.allow_remote = true`,
+  `server.reverse_proxy_auth = true` est obligatoire (reverse proxy
+  authentifiant devant toutes les routes, y compris `GET /`).
 - Refus de démarrer si un chemin obligatoire n'existe pas ou n'est pas accessible en écriture.
 - `port` entre 1024 et 65535, `fps` entier positif, `threshold` dans `[0, 1]`.
 - `require_edgetpu = true` par défaut pour STEP3 et STEP4.

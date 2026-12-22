@@ -1,6 +1,6 @@
 # API HTTP Rust (`workflow-server`)
 
-**TL;DR** : `workflow-server` (Axum) écoute par défaut sur `127.0.0.1:5019` (D-089) et expose **16 routes** plus `/static` et `/sound-design`. Les routes mutantes et `/api/ping` exigent l'en-tête `X-Worker-Token`. Pour l'historique des routes Flask/Gunicorn (`:5003`) non portées, voir `docs/architecture/CONTRAT-ENVIRONNEMENT.md`.
+**TL;DR** : `workflow-server` (Axum) écoute par défaut sur `127.0.0.1:5019` (D-089) et expose **16 routes** plus `/static` et `/sound-design`. Toutes les routes sauf la page `/` et les assets statiques (`/static/*`, `/sound-design/*`, `/favicon.ico`) exigent l'en-tête `X-Worker-Token`. Pour l'historique des routes Flask/Gunicorn (`:5003`) non portées, voir `docs/architecture/CONTRAT-ENVIRONNEMENT.md`.
 
 ## Le problème adressé
 
@@ -10,7 +10,7 @@
 
 ### `X-Worker-Token`
 
-Comparaison en temps constant (`subtle::ConstantTimeEq`) sur `server.worker_token` (injecté dans `<meta name="worker-token">` de la page `/`).
+Comparaison en temps constant (`subtle::ConstantTimeEq`) sur `server.worker_token` (injecté dans `<meta name="worker-token">` de la page `/`). Toutes les routes hors page `/` et assets statiques l'exigent ; le frontend l'attache via `assets/web/static/utils/workerAuth.js`. En accès distant, la page `/` elle-même doit être protégée par un reverse proxy authentifiant (`server.reverse_proxy_auth = true` avec `server.allow_remote = true`).
 
 | Cas | Code HTTP | Corps JSON |
 | --- | --- | --- |
@@ -20,7 +20,7 @@ Comparaison en temps constant (`subtle::ConstantTimeEq`) sur `server.worker_toke
 
 ### En-têtes ajoutés à toutes les réponses
 
-- `Content-Security-Policy` : `default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; font-src 'self' data:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'`
+- `Content-Security-Policy` : `default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; font-src 'self' data:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'` (sans `'unsafe-inline'`)
 - `X-Content-Type-Options: nosniff`
 - `X-Frame-Options: DENY`
 - `Referrer-Policy: no-referrer`
@@ -44,13 +44,13 @@ Comparaison en temps constant (`subtle::ConstantTimeEq`) sur `server.worker_toke
 | --- | --- | --- | --- | --- |
 | `POST` | `/run/{step}` | oui | `202 {"status":"initiated","message":"Lancement de: ..."}` | `404` étape inconnue ; conflit si déjà active / séquence en cours |
 | `POST` | `/run_custom_sequence` | oui | `202 {"status":"initiated","message":"Séquence personnalisée lancée avec N étapes."}` | `400` corps ou étape invalide ; `409` conflit |
-| `GET` | `/status/{step}` | non | `200` statut détaillé **avec** `log` (`no-store`) | `404 {"status":"error","message":"Étape inconnue"}` |
-| `GET` | `/api/step_status/{step}` | non | `200` statut **sans** `log` (`no-store`) | `404 {"error":"Étape inconnue"}` |
+| `GET` | `/status/{step}` | oui | `200` statut détaillé **avec** `log` (`no-store`) | `404 {"status":"error","message":"Étape inconnue"}` |
+| `GET` | `/api/step_status/{step}` | oui | `200` statut **sans** `log` (`no-store`) | `404 {"error":"Étape inconnue"}` |
 | `POST` | `/stop/{step}` | oui | `200 {"status":"success","message":"Step '...' stopped successfully"}` | `200 {"status":"error","message":"Step '...' is not running"}` si inactive (parité legacy) ; `404` inconnue |
 | `POST` | `/cancel/{step}` | oui | `200 {"status":"success",...}` | `400` étape inconnue ; erreur serveur typée si non active |
-| `GET` | `/sequence/status` | non | `200` état de la séquence (`no-store`) | — |
+| `GET` | `/sequence/status` | oui | `200` état de la séquence (`no-store`) | — |
 | `POST` | `/sequence/stop` | oui | `200 {"status":"success","message":"Sequence stopped. Stopped steps: current"}` | erreur serveur si aucune séquence active |
-| `GET` | `/get_specific_log/{step}/{index}` | non | `200 {"content","error","path","type","lines_requested"}` | `404` étape ou index invalide ; chemins confinés sous `paths.logs` |
+| `GET` | `/get_specific_log/{step}/{index}` | oui | `200 {"content","error","path","type","lines_requested"}` | `404` étape ou index invalide ; chemins confinés sous `paths.logs` |
 
 `{step}` accepte `STEP1` à `STEP8` (insensible à la casse). Le corps attendu par `POST /run_custom_sequence` est `{"steps": ["STEP1", "STEP2", ...]}`.
 
@@ -59,10 +59,10 @@ Comparaison en temps constant (`subtle::ConstantTimeEq`) sur `server.worker_toke
 | Méthode | Chemin | Auth | Réponse |
 | --- | --- | --- | --- |
 | `GET` | `/api/ping` | oui | `200 {"status":"pong","worker_type":"ubuntu_new","runtime":"rust"}` |
-| `GET` | `/api/system_monitor` | non | Snapshot CPU, RAM, GPU, disque, `timestamp`, `snapshot_age_s` |
-| `GET` | `/api/csv_downloads_status` | non | Liste des téléchargements actifs et des 20 derniers terminés (`no-store`) |
-| `GET` | `/api/csv_monitor_status` | non | État du moniteur webhook, 20 derniers échecs, compteur, statut webhook (`no-store`) |
-| `POST` | `/api/performance/frontend` | non | `200 {"status":"ok"}` (accusé de réception léger) |
+| `GET` | `/api/system_monitor` | oui | Snapshot CPU, RAM, GPU, disque, `timestamp`, `snapshot_age_s` |
+| `GET` | `/api/csv_downloads_status` | oui | Liste des téléchargements actifs et des 20 derniers terminés (`no-store`) |
+| `GET` | `/api/csv_monitor_status` | oui | État du moniteur webhook, 20 derniers échecs, compteur, statut webhook (`no-store`) |
+| `POST` | `/api/performance/frontend` | oui | `200 {"status":"ok"}` (accusé de réception léger) |
 
 ## Formes de réponse clés
 

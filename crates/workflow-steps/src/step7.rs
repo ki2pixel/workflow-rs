@@ -269,26 +269,29 @@ fn finalize_project(
         tracing::warn!("Archivage des analyses ignoré pour {project_name}: {error:#}");
     }
 
-    let mut output_project_dir = output_root.join(project_name);
-    if output_project_dir.exists() {
-        let _ = fs::remove_dir_all(&output_project_dir);
-        if output_project_dir.exists() {
-            output_project_dir = alternative_output_dir(&output_project_dir);
-        }
-    }
-
-    copy_tree(project_dir, &output_project_dir)
-        .with_context(|| format!("copie de {project_name}"))?;
-    normalize_project_docs_structure(&output_project_dir)?;
+    let staging = tempfile::Builder::new()
+        .prefix("_temp_step7_")
+        .tempdir_in(output_root)
+        .with_context(|| {
+            format!(
+                "création du dossier temporaire dans {}",
+                output_root.display()
+            )
+        })?;
+    let staging_path = staging.path();
+    copy_tree(project_dir, staging_path).with_context(|| format!("copie de {project_name}"))?;
+    normalize_project_docs_structure(staging_path)?;
 
     if options.restore_archives {
         if let Err(error) =
-            restore_archived_analysis(project_name, &output_project_dir, &options.archives_dir)
+            restore_archived_analysis(project_name, staging_path, &options.archives_dir)
         {
             tracing::warn!("Restauration des archives ignorée pour {project_name}: {error:#}");
         }
     }
-    write_output_synthetic_scenes(&output_project_dir, &synthetic);
+    write_output_synthetic_scenes(staging_path, &synthetic);
+
+    let output_project_dir = publish_staged_directory(staging.keep(), output_root, project_name)?;
 
     if project_dir.starts_with(&options.archives_dir) {
         tracing::error!(
@@ -352,6 +355,77 @@ fn is_dir_writable(path: &Path) -> bool {
         return false;
     };
     temp.write_all(b"writable-check").is_ok() && temp.flush().is_ok()
+}
+
+fn publish_staged_directory(
+    staging: PathBuf,
+    output_root: &Path,
+    project_name: &str,
+) -> Result<PathBuf> {
+    let target = output_root.join(project_name);
+    if !target.exists() {
+        if let Err(error) = fs::rename(&staging, &target) {
+            let _ = fs::remove_dir_all(&staging);
+            return Err(error).with_context(|| format!("publication de {project_name}"));
+        }
+        return Ok(target);
+    }
+
+    let backup = backup_output_dir(&target);
+    if fs::rename(&target, &backup).is_err() {
+        let destination = alternative_output_dir(&target);
+        if let Err(error) = fs::rename(&staging, &destination) {
+            let _ = fs::remove_dir_all(&staging);
+            return Err(error).with_context(|| {
+                format!(
+                    "publication de {project_name} vers {}",
+                    destination.display()
+                )
+            });
+        }
+        tracing::warn!(
+            "STEP7: remplacement de {} impossible, nouvelle sortie publiée dans {}",
+            target.display(),
+            destination.display()
+        );
+        return Ok(destination);
+    }
+
+    if let Err(error) = fs::rename(&staging, &target) {
+        if let Err(rollback_error) = fs::rename(&backup, &target) {
+            tracing::error!(
+                "STEP7: restauration de {} impossible après échec de publication: {rollback_error}",
+                target.display()
+            );
+        }
+        let _ = fs::remove_dir_all(&staging);
+        return Err(error).with_context(|| format!("publication de {project_name}"));
+    }
+    if let Err(error) = fs::remove_dir_all(&backup) {
+        tracing::warn!(
+            "STEP7: ancienne sortie {} non supprimée: {error}",
+            backup.display()
+        );
+    }
+    Ok(target)
+}
+
+fn backup_output_dir(existing: &Path) -> PathBuf {
+    let parent = existing.parent().unwrap_or_else(|| Path::new("."));
+    let name = existing
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("projet");
+    let mut candidate = parent.join(format!("_temp_step7_backup_{name}_{}", std::process::id()));
+    let mut index = 1;
+    while candidate.exists() {
+        candidate = parent.join(format!(
+            "_temp_step7_backup_{name}_{}_{index}",
+            std::process::id()
+        ));
+        index += 1;
+    }
+    candidate
 }
 
 fn alternative_output_dir(existing: &Path) -> PathBuf {
@@ -1073,6 +1147,89 @@ mod tests {
         let report = finalize_work_dir(&options).unwrap();
         assert_eq!(report.projects.len(), 1);
         assert!(!project.exists());
+    }
+
+    #[test]
+    fn successful_finalization_replaces_existing_output_without_backup_leftovers() {
+        let dir = tempfile::tempdir().unwrap();
+        let work = dir.path().join("work");
+        let project = project(&work, "projet");
+        let output = dir.path().join("out");
+        write(&output.join("projet/stale.txt"), b"ancien");
+        let options = Step7Options {
+            work_dir: work,
+            output_dir: output.clone(),
+            archives_dir: dir.path().join("archives"),
+            logs_dir: dir.path().join("logs"),
+            fallback_output_dir: dir.path().join("fallback"),
+            mode: FinalizeMode::Lenient,
+            restore_archives: false,
+            delete_source: false,
+            project_filter: None,
+            bypass: template::Bypass::default(),
+            ffprobe: PathBuf::from("ffprobe"),
+        };
+        let report = finalize_work_dir(&options).unwrap();
+        assert_eq!(report.projects.len(), 1);
+        assert!(project.exists());
+        assert!(output.join("projet/docs/clip.mp4").exists());
+        assert!(!output.join("projet/stale.txt").exists());
+        let leftovers: Vec<_> = fs::read_dir(&output)
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|entry| {
+                entry
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with("_temp_step7_")
+            })
+            .collect();
+        assert!(leftovers.is_empty(), "résidus: {leftovers:?}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn failed_copy_preserves_existing_output() {
+        use std::os::unix::fs::symlink;
+        let dir = tempfile::tempdir().unwrap();
+        let work = dir.path().join("work");
+        let project = project(&work, "projet");
+        symlink(project.join("clip.mp4"), project.join("lien.mp4")).unwrap();
+        let output = dir.path().join("out");
+        write(&output.join("projet/sentinel.txt"), b"precieux");
+        let options = Step7Options {
+            work_dir: work,
+            output_dir: output.clone(),
+            archives_dir: dir.path().join("archives"),
+            logs_dir: dir.path().join("logs"),
+            fallback_output_dir: dir.path().join("fallback"),
+            mode: FinalizeMode::Lenient,
+            restore_archives: false,
+            delete_source: false,
+            project_filter: None,
+            bypass: template::Bypass::default(),
+            ffprobe: PathBuf::from("ffprobe"),
+        };
+        let report = finalize_work_dir(&options).unwrap();
+        assert!(report.projects.is_empty());
+        assert_eq!(report.failures, vec!["projet"]);
+        assert_eq!(
+            fs::read(output.join("projet/sentinel.txt")).unwrap(),
+            b"precieux"
+        );
+        assert!(!output.join("projet/docs").exists());
+        assert!(project.exists());
+        let leftovers: Vec<_> = fs::read_dir(&output)
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|entry| {
+                entry
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with("_temp_step7_")
+            })
+            .collect();
+        assert!(leftovers.is_empty(), "résidus: {leftovers:?}");
     }
 
     #[cfg(unix)]

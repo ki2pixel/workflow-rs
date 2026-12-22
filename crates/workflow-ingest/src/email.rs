@@ -760,9 +760,10 @@ fn decode_quoted_printable(input: &str) -> String {
                 continue;
             }
             if index + 2 < bytes.len() {
-                let hex = &input[index + 1..index + 3];
-                if let Ok(value) = u8::from_str_radix(hex, 16) {
-                    output.push(value);
+                if let (Some(high), Some(low)) =
+                    (hex_nibble(bytes[index + 1]), hex_nibble(bytes[index + 2]))
+                {
+                    output.push((high << 4) | low);
                     index += 3;
                     continue;
                 }
@@ -772,6 +773,15 @@ fn decode_quoted_printable(input: &str) -> String {
         index += 1;
     }
     String::from_utf8_lossy(&output).to_string()
+}
+
+fn hex_nibble(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
+    }
 }
 
 fn decode_base64(input: &str) -> Option<String> {
@@ -906,6 +916,14 @@ mod tests {
         second.received_at = "2026-11-11T09:00:00+01:00".into();
         store.upsert(&second, "2026-11-11T21:00:00+01:00").unwrap();
         assert_eq!(store.list_for_lot(136).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn quoted_printable_does_not_panic_on_multibyte_after_hex_byte() {
+        assert_eq!(decode_quoted_printable("=aé"), "=aé");
+        assert_eq!(decode_quoted_printable("=C3=A9"), "é");
+        assert_eq!(decode_quoted_printable("avant=\naprès"), "avantaprès");
+        assert_eq!(decode_quoted_printable("fin="), "fin=");
     }
 
     #[test]

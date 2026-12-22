@@ -409,6 +409,35 @@ mod tests {
         assert_eq!(processed.trim(), archive.display().to_string());
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn failed_member_keeps_archive_unmarked_and_undeleted() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut options = base_options(&temp);
+        options.normalize = false;
+        options.delete_archive = true;
+        fs::create_dir_all(&options.projects_dir).unwrap();
+        fs::create_dir_all(&options.source_dir).unwrap();
+        let archive = options.source_dir.join("15_Camille.rar");
+        fs::write(&archive, b"fake rar").unwrap();
+        let unrar = temp.path().join("unrar");
+        crate::test_support::write_executable(
+            &unrar,
+            "#!/bin/sh\nif [ \"$1\" = \"lb\" ]; then printf 'root/good.bin\\nroot/bad.bin\\n'; exit 0; fi\nif [ \"$1\" = \"p\" ]; then\n  case \"$*\" in *bad.bin*) echo boom >&2; exit 1;; *) printf good; exit 0;; esac\nfi\nexit 2\n",
+        );
+        options.unrar = unrar;
+
+        let report = run_step1(&options).unwrap();
+        assert_eq!(report.archives_found, 1);
+        assert_eq!(report.extracted, 0);
+        assert_eq!(report.failed, 1);
+        assert!(!report.success());
+        assert!(archive.exists());
+        let processed =
+            fs::read_to_string(options.logs_dir.join("processed_archives.txt")).unwrap_or_default();
+        assert!(!processed.contains("15_Camille.rar"));
+    }
+
     #[test]
     fn second_run_skips_processed_archives() {
         let temp = tempfile::tempdir().unwrap();

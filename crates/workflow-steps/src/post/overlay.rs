@@ -502,7 +502,21 @@ fn sample_mov_bounds(
         .stderr(Stdio::piped())
         .spawn()
         .with_context(|| format!("ffmpeg MOV {}", path.display()))?;
-    let stdout = child.stdout.take().context("stdout ffmpeg indisponible")?;
+    let _guard = crate::process::ChildGuard::register(child.id());
+    let (stdout, stderr) = match (child.stdout.take(), child.stderr.take()) {
+        (Some(stdout), Some(stderr)) => (stdout, stderr),
+        _ => {
+            let _ = child.kill();
+            let _ = child.wait();
+            bail!("tubes ffmpeg MOV indisponibles pour {}", path.display());
+        }
+    };
+    let stderr_handle = std::thread::spawn(move || {
+        let mut buffer = Vec::new();
+        let mut reader = stderr;
+        let _ = reader.read_to_end(&mut buffer);
+        buffer
+    });
     let mut reader = BufReader::new(stdout);
     let width = info.width as usize;
     let height = info.height as usize;
@@ -516,19 +530,25 @@ fn sample_mov_bounds(
                 }
             }
             Err(error) if error.kind() == std::io::ErrorKind::UnexpectedEof => break,
-            Err(error) => bail!("lecture frame MOV: {error}"),
+            Err(error) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = stderr_handle.join();
+                bail!("lecture frame MOV: {error}");
+            }
         }
     }
     drop(reader);
-    let status = child
+    let wait_result = child
         .wait()
-        .with_context(|| format!("attente ffmpeg {}", path.display()))?;
-    let mut stderr = String::new();
-    if let Some(mut pipe) = child.stderr.take() {
-        let _ = pipe.read_to_string(&mut stderr);
-    }
+        .with_context(|| format!("attente ffmpeg {}", path.display()));
+    let stderr = stderr_handle.join().unwrap_or_default();
+    let status = wait_result?;
     if !status.success() {
-        bail!("ffmpeg a échoué ({status}): {}", stderr.trim());
+        bail!(
+            "ffmpeg a échoué ({status}): {}",
+            String::from_utf8_lossy(&stderr).trim()
+        );
     }
     if samples.is_empty() {
         return Ok(None);
@@ -1172,6 +1192,25 @@ mod tests {
             (100, 300, 200, 100)
         );
         assert_eq!(merged.opaque, 20_000);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn sample_mov_bounds_drains_noisy_stderr_without_deadlocking() {
+        let dir = tempdir().unwrap();
+        let ffmpeg = dir.path().join("ffmpeg-noisy");
+        crate::test_support::write_executable(
+            &ffmpeg,
+            "#!/bin/sh\nhead -c 262144 /dev/zero | tr '\\0' 'x' >&2\nexit 1\n",
+        );
+        let info = MovInfo {
+            width: 10,
+            height: 10,
+            duration: 2.0,
+        };
+        let error =
+            sample_mov_bounds(&ffmpeg, Path::new("overlay.mov"), info, 0.0, 2.0).unwrap_err();
+        assert!(error.to_string().contains("ffmpeg a échoué"), "{error:#}");
     }
 
     #[test]

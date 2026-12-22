@@ -40,6 +40,7 @@ impl Default for ExtractionLimits {
 enum MemberWrite {
     Written,
     Skipped,
+    Failed,
     QuotaExceeded,
 }
 
@@ -358,7 +359,7 @@ pub fn extract_archive(
 
     let mut sanitizer = FilenameSanitizer::new();
     let mut budget = ExtractionBudget::new(limits);
-    let (security_issues, extraction_ok) = match archive_extension(archive).as_str() {
+    let security_issues = match archive_extension(archive).as_str() {
         ".zip" | ".zipx" => {
             logger.line(format!("Extraction ZIP sécurisée de {archive_name}"));
             extract_zip(
@@ -395,13 +396,6 @@ pub fn extract_archive(
             return Err(ArchiveError::Unsupported(other.to_string()));
         }
     };
-
-    if !extraction_ok {
-        return Err(ArchiveError::Invalid(format!(
-            "échec de l'extraction sécurisée de {}",
-            archive.display()
-        )));
-    }
 
     if !contains_files(&temp_extract_dir)? {
         return Err(ArchiveError::Invalid(format!(
@@ -536,22 +530,18 @@ fn extract_zip(
     sanitizer: &mut FilenameSanitizer,
     logger: &RunLogger,
     budget: &mut ExtractionBudget,
-) -> Result<(usize, bool), ArchiveError> {
+) -> Result<usize, ArchiveError> {
     let file = File::open(archive)?;
     let mut zip = zip::ZipArchive::new(file)
         .map_err(|error| ArchiveError::Invalid(format!("{}: {error}", archive.display())))?;
     let mut security_issues = 0;
     for index in 0..zip.len() {
-        let mut entry = match zip.by_index(index) {
-            Ok(entry) => entry,
-            Err(error) => {
-                logger.line(format!(
-                    "Échec de lecture d'un membre ZIP de {}: {error}",
-                    archive.display()
-                ));
-                continue;
-            }
-        };
+        let mut entry = zip.by_index(index).map_err(|error| {
+            ArchiveError::Invalid(format!(
+                "échec de lecture d'un membre ZIP de {}: {error}",
+                archive.display()
+            ))
+        })?;
         let name = entry.name().to_string();
         if name.ends_with('/') || entry.is_dir() {
             continue;
@@ -581,6 +571,12 @@ fn extract_zip(
         ) {
             MemberWrite::Written => {}
             MemberWrite::Skipped => security_issues += 1,
+            MemberWrite::Failed => {
+                return Err(ArchiveError::Invalid(format!(
+                    "échec d'extraction d'un membre ZIP de {}",
+                    archive.display()
+                )))
+            }
             MemberWrite::QuotaExceeded => {
                 return Err(ArchiveError::Invalid(format!(
                     "budget de décompression dépassé dans {}",
@@ -589,7 +585,7 @@ fn extract_zip(
             }
         }
     }
-    Ok((security_issues, true))
+    Ok(security_issues)
 }
 
 fn extract_tar(
@@ -598,7 +594,7 @@ fn extract_tar(
     sanitizer: &mut FilenameSanitizer,
     logger: &RunLogger,
     budget: &mut ExtractionBudget,
-) -> Result<(usize, bool), ArchiveError> {
+) -> Result<usize, ArchiveError> {
     let reader = open_tar_reader(archive)?;
     let mut tar = tar::Archive::new(reader);
     let mut security_issues = 0;
@@ -606,16 +602,12 @@ fn extract_tar(
         .entries()
         .map_err(|error| ArchiveError::Invalid(format!("{}: {error}", archive.display())))?;
     for entry in entries {
-        let mut entry = match entry {
-            Ok(entry) => entry,
-            Err(error) => {
-                logger.line(format!(
-                    "Échec de lecture d'un membre TAR de {}: {error}",
-                    archive.display()
-                ));
-                continue;
-            }
-        };
+        let mut entry = entry.map_err(|error| {
+            ArchiveError::Invalid(format!(
+                "échec de lecture d'un membre TAR de {}: {error}",
+                archive.display()
+            ))
+        })?;
         if !entry.header().entry_type().is_file() {
             let name = entry
                 .path()
@@ -655,6 +647,12 @@ fn extract_tar(
         ) {
             MemberWrite::Written => {}
             MemberWrite::Skipped => security_issues += 1,
+            MemberWrite::Failed => {
+                return Err(ArchiveError::Invalid(format!(
+                    "échec d'extraction d'un membre TAR de {}",
+                    archive.display()
+                )))
+            }
             MemberWrite::QuotaExceeded => {
                 return Err(ArchiveError::Invalid(format!(
                     "budget de décompression dépassé dans {}",
@@ -663,7 +661,7 @@ fn extract_tar(
             }
         }
     }
-    Ok((security_issues, true))
+    Ok(security_issues)
 }
 
 fn extract_rar(
@@ -673,7 +671,7 @@ fn extract_rar(
     sanitizer: &mut FilenameSanitizer,
     logger: &RunLogger,
     budget: &mut ExtractionBudget,
-) -> Result<(usize, bool), ArchiveError> {
+) -> Result<usize, ArchiveError> {
     let listing = Command::new(unrar)
         .args(["lb", "-p-", "--"])
         .arg(archive)
@@ -736,22 +734,21 @@ fn extract_rar(
                 archive.display()
             )));
         }
-        if !output.status.success() {
+        if member_write == MemberWrite::Failed || !output.status.success() {
             if member_write == MemberWrite::Written {
                 let _ = fs::remove_file(&target);
             }
-            logger.line(format!(
-                "Échec de lecture du membre RAR '{member}' de {}: {}",
+            return Err(ArchiveError::Invalid(format!(
+                "échec de lecture du membre RAR '{member}' de {}: {}",
                 archive.display(),
                 String::from_utf8_lossy(&output.stderr).trim()
-            ));
-            continue;
+            )));
         }
         if member_write == MemberWrite::Skipped {
             security_issues += 1;
         }
     }
-    Ok((security_issues, true))
+    Ok(security_issues)
 }
 
 fn write_member(
@@ -772,7 +769,7 @@ fn write_member(
     if let Some(parent) = target.parent() {
         if let Err(error) = fs::create_dir_all(parent) {
             logger.line(format!("Impossible de créer {}: {error}", parent.display()));
-            return MemberWrite::Skipped;
+            return MemberWrite::Failed;
         }
     }
     let mut file = match File::create(&target) {
@@ -781,7 +778,7 @@ fn write_member(
             logger.line(format!(
                 "Échec d'extraction du membre '{original_name}': {error}"
             ));
-            return MemberWrite::Skipped;
+            return MemberWrite::Failed;
         }
     };
     let mut buffer = vec![0_u8; 64 * 1024];
@@ -794,7 +791,7 @@ fn write_member(
                     "Échec d'extraction du membre '{original_name}': {error}"
                 ));
                 let _ = fs::remove_file(&target);
-                return MemberWrite::Skipped;
+                return MemberWrite::Failed;
             }
         };
         if !budget.consume(read as u64) {
@@ -811,7 +808,7 @@ fn write_member(
             ));
             drop(file);
             let _ = fs::remove_file(&target);
-            return MemberWrite::Skipped;
+            return MemberWrite::Failed;
         }
     }
     MemberWrite::Written
@@ -1170,6 +1167,29 @@ mod tests {
             .unwrap();
             assert!(outcome.docs_dir.join("clip.txt").exists());
         }
+    }
+
+    #[test]
+    fn member_write_failure_fails_the_archive() {
+        let temp = tempfile::tempdir().unwrap();
+        let archive = temp.path().join("23_Camille.zip");
+        {
+            let file = File::create(&archive).unwrap();
+            let mut writer = zip::ZipWriter::new(file);
+            writer
+                .start_file("root/clip.txt", zip::write::SimpleFileOptions::default())
+                .unwrap();
+            writer.write_all(b"ok").unwrap();
+            writer.finish().unwrap();
+        }
+        let destination = temp.path().join("destination");
+        fs::create_dir_all(destination.join("root/clip.txt")).unwrap();
+        let mut sanitizer = FilenameSanitizer::new();
+        let mut budget = ExtractionBudget::new(ExtractionLimits::default());
+        let logger = RunLogger::new(None);
+        let error =
+            extract_zip(&archive, &destination, &mut sanitizer, &logger, &mut budget).unwrap_err();
+        assert!(error.to_string().contains("membre"), "{error}");
     }
 
     #[test]

@@ -560,12 +560,10 @@ pub fn normalize_video(
         remove_if_exists(&temp_output_path);
         return false;
     }
-    if final_destination != *video_path {
-        remove_if_exists(video_path);
-    }
-    if let Err(error) = move_file(&temp_output_path, &final_destination) {
+    if let Err(error) = commit_normalized_output(video_path, &temp_output_path, &final_destination)
+    {
         logger.line(format!(
-            "Déplacement impossible de {} vers {}: {error}",
+            "Publication impossible de {} vers {}: {error}",
             temp_output_path.display(),
             final_destination.display()
         ));
@@ -740,6 +738,22 @@ fn remove_if_exists(path: &Path) {
     if path.exists() {
         let _ = fs::remove_file(path);
     }
+}
+
+fn commit_normalized_output(
+    source: &Path,
+    temp_output_path: &Path,
+    final_destination: &Path,
+) -> io::Result<()> {
+    move_file(temp_output_path, final_destination)?;
+    if final_destination != source {
+        match fs::remove_file(source) {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(())
 }
 
 fn move_file(source: &Path, destination: &Path) -> io::Result<()> {
@@ -942,6 +956,26 @@ mod tests {
             with_suffix(Path::new("/tmp/clip.avi"), TEMP_SUFFIX),
             PathBuf::from("/tmp/clip.temp_normalize.mp4")
         );
+    }
+
+    #[test]
+    fn commit_keeps_source_when_move_fails_and_deletes_it_after_success() {
+        let temp = tempfile::tempdir().unwrap();
+        let source = temp.path().join("clip.avi");
+        let temp_output = temp.path().join("clip.temp_normalize.mp4");
+        let destination = temp.path().join("clip.mp4");
+        fs::write(&source, b"source").unwrap();
+        fs::write(&temp_output, b"converted").unwrap();
+        fs::create_dir(&destination).unwrap();
+        assert!(commit_normalized_output(&source, &temp_output, &destination).is_err());
+        assert_eq!(fs::read(&source).unwrap(), b"source");
+        assert!(temp_output.exists());
+
+        fs::remove_dir(&destination).unwrap();
+        commit_normalized_output(&source, &temp_output, &destination).unwrap();
+        assert_eq!(fs::read(&destination).unwrap(), b"converted");
+        assert!(!source.exists());
+        assert!(!temp_output.exists());
     }
 
     #[cfg(unix)]

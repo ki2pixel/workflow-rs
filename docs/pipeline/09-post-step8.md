@@ -17,6 +17,7 @@
 - **Résilience du lot** : une panique dans un worker projet est convertie en échec local (`audit_verdict: "fail"`), le reste du lot continue et `POST_DONE` est toujours émis.
 - **Lecture `.ecproj`** : `keys()` et `vec3()` acceptent les vecteurs/keyframes 2D (`[x, y]` complété par `z = 0`), la projection et les offsets parents utilisent `Scale` X et Y, et `null_parent` reflète le type réel du parent même sans groupe `Transform`.
 - **Analyse média bornée et robuste** : `cropdetect` vérifie le code de sortie de `ffmpeg` (un échec devient une revue motivée, jamais `Ok(vec![])`) ; les scans de bandes et le détecteur natif vérifient les dimensions non nulles, drainent `stderr` et enregistrent `ffmpeg` dans `ChildGuard` (groupe de processus dédié). Pour A1, la fenêtre `cropdetect`/`native_letterbox` reste dans `[segment.start, segment.end]` : un segment plus court que 0,2 s passe directement en revue.
+- **Réglages validés** : `validate_common` exige `a1_margin` et `a2_margin` finis et ≥ 1, `a2_ocr_threads > 0`, `steps.default_timeout_s > 0` et `steps.step6.confidence_weight` fini dans `[0, 1]`.
 
 ## Les modules A1 à A7
 

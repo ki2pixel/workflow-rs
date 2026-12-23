@@ -79,7 +79,7 @@ set -a; source config/launcher.env; set +a
 ./scripts/switch-rust.sh stop
 ```
 
-Pour un usage poste de travail, `./scripts/start-rust.sh` (lancé par `~/Bureau/Rust_Workflow.desktop`) génère les secrets au premier lancement, démarre le serveur sur `:5019`, ouvre Firefox et suit les journaux.
+Pour un usage poste de travail, `./scripts/start-rust.sh` (lancé par `~/Bureau/Rust_Workflow.desktop`) génère les secrets au premier lancement, démarre le serveur sur `:5019` (ou sur `WORKFLOW_SERVER_PORT` s'il est défini dans `config/launcher.env`), ouvre Firefox et suit les journaux.
 
 > **Attention** : le `config/config.toml` versionné active le vrai webhook (`enabled = true`, `dry_run = false`) et pointe vers `runtime/` et `/mnt/cache`. Pour tout essai isolé, utilise un TOML copié avec `webhook.enabled = false` et `paths.base` dans `/tmp`.
 

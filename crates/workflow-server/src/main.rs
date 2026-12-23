@@ -84,23 +84,8 @@ async fn run() -> Result<()> {
     if cli.check {
         let resolved = config.resolved_paths();
         println!(
-            "configuration server valide\n  port: {}\n  base: {}\n  db: {}\n  projets: {}\n  logs: {}\n  téléchargements: {}\n  source_step1: {}\n  historique: {} URL(s)\n  webhook: {}\n  dry-run: {}\n  verrou: {}\n  cli: {}",
-            config.server.port,
-            resolved.base.display(),
-            resolved.history_db.display(),
-            resolved.projects.display(),
-            resolved.logs.display(),
-            resolved.downloads.display(),
-            config.step1_source_dir().display(),
-            history_count,
-            if config.webhook.enabled {
-                "activé"
-            } else {
-                "désactivé"
-            },
-            if config.webhook.dry_run { "oui" } else { "non" },
-            config.hardware.lock_path.display(),
-            runner.cli_path().display()
+            "{}",
+            format_check_report(&config, &resolved, history_count, runner.cli_path())
         );
         return Ok(());
     }
@@ -138,6 +123,37 @@ fn listen_address(host: &str, port: u16) -> String {
     } else {
         format!("{host}:{port}")
     }
+}
+
+fn format_check_report(
+    config: &Config,
+    resolved: &workflow_core::ResolvedPaths,
+    history_count: u64,
+    cli_path: &std::path::Path,
+) -> String {
+    format!(
+        "configuration server valide\n  port: {}\n  base: {}\n  db: {}\n  projets: {}\n  logs: {}\n  téléchargements: {}\n  source_step1: {}\n  historique: {} URL(s)\n  webhook: {}\n  dry-run: {}\n  verrou: {}\n  cli: {}\n  step3_tflite: {}\n  step3_edgetpu: {}\n  step4_tflite: {}\n  step4_edgetpu: {}",
+        config.server.port,
+        resolved.base.display(),
+        resolved.history_db.display(),
+        resolved.projects.display(),
+        resolved.logs.display(),
+        resolved.downloads.display(),
+        config.step1_source_dir().display(),
+        history_count,
+        if config.webhook.enabled {
+            "activé"
+        } else {
+            "désactivé"
+        },
+        if config.webhook.dry_run { "oui" } else { "non" },
+        config.hardware.lock_path.display(),
+        cli_path.display(),
+        config.steps.step3.tflite.display(),
+        config.steps.step3.edgetpu.display(),
+        config.steps.step4.tflite.display(),
+        config.steps.step4.edgetpu.display()
+    )
 }
 
 #[cfg(unix)]
@@ -180,7 +196,32 @@ async fn stop_runs_and_monitor(state: Arc<WorkflowState>, monitor: workflow_inge
 
 #[cfg(test)]
 mod tests {
-    use super::bind_listener;
+    use super::{bind_listener, format_check_report};
+    use workflow_core::Config;
+
+    #[test]
+    fn check_report_exposes_resolved_paths_for_switch() {
+        // Given: la configuration par défaut et des chemins résolus.
+        // When:  le rapport texte de --check est formaté.
+        // Then:  le script switch-rust lit les chemins sans parser le TOML.
+        let config = Config::default();
+        let resolved = config.resolved_paths();
+        let report = format_check_report(&config, &resolved, 0, std::path::Path::new("cli"));
+        for expected in [
+            "  port: ",
+            "  source_step1: ",
+            "  cli: cli",
+            "  step3_tflite: ",
+            "  step3_edgetpu: ",
+            "  step4_tflite: ",
+            "  step4_edgetpu: ",
+        ] {
+            assert!(
+                report.contains(expected),
+                "ligne attendue absente: {expected}"
+            );
+        }
+    }
 
     #[tokio::test]
     async fn bind_listener_reports_occupied_port() {

@@ -225,8 +225,9 @@ python3 scripts/audit-a7-benchmark.py <audit.json> [--split 2026-10] # Markdown
 - Project docs, code comments, logs and user-facing messages are in French;
   keep that convention when editing them.
 - Add step behavior in the relevant `crates/workflow-steps/src/stepN` module
-  (directory or `stepN.rs`), CLI wiring in `crates/workflow-cli/src/main.rs`,
-  and server command mapping in `crates/workflow-server/src/catalog.rs`.
+  (directory or `stepN.rs`), CLI wiring in `crates/workflow-cli/src/cli.rs`
+  and `crates/workflow-cli/src/commands/*` (dispatched by `main.rs`), and
+  server command mapping in `crates/workflow-server/src/catalog.rs`.
 - Read the relevant `docs/pipeline/` or `docs/crates/` sheet for current
   behavior, and `docs/lots/LOT-*.md` before changing a step for the validated
   historical scope, limits and parity evidence.

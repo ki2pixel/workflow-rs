@@ -23,7 +23,7 @@ Sans garde-fous locaux, une modification peut casser un contrat JSON silencieux 
 | Règle post-STEP8 (A1–A7) ou bypass | `crates/workflow-steps/src/post/` ou `template.rs` |
 | Contrôle QA read-only | `crates/workflow-steps/src/qa/` (incrémenter la version de cache/schéma si la sémantique change) |
 | Helper vision / OCR / logo partagé | `crates/workflow-steps/src/vision/` |
-| Nouvelle commande ou option CLI | `crates/workflow-cli/src/main.rs` |
+| Nouvelle commande ou option CLI | `crates/workflow-cli/src/cli.rs` et le module `crates/workflow-cli/src/commands/*` concerné (+ tests de garde-fou) |
 | Exposition serveur d'une étape / route | `crates/workflow-server/src/catalog.rs` et/ou `http.rs` |
 | Frontend Vuexy | `assets/web/templates/index_new.html`, `assets/web/static/` |
 

@@ -6,7 +6,7 @@
 
 | Module (`crates/workflow-core/src/`) | Responsabilité |
 | --- | --- |
-| `config.rs` | Structures TOML typées (`#[serde(default, deny_unknown_fields)]`), lecture des surcharges `WORKFLOW_*`, validation (`worker_token`, `allow_remote` + `reverse_proxy_auth`, bornes numériques, `step1_source_dir`) et `resolved_paths()` : les chemins relatifs sont résolus par rapport à `server.workdir` et `email_proxy.db` est intégré aux chemins résolus |
+| `config.rs` | Structures TOML typées (`#[serde(default, deny_unknown_fields)]`), lecture des surcharges `WORKFLOW_*`, validation (`worker_token`, `allow_remote` + `reverse_proxy_auth`, bornes numériques dont `steps.default_timeout_s > 0`, `a1_margin`/`a2_margin` finis ≥ 1, `a2_ocr_threads > 0` et `confidence_weight` dans `[0, 1]`, `step1_source_dir`) et `resolved_paths()` : les chemins relatifs sont résolus par rapport à `server.workdir` et `email_proxy.db` est intégré aux chemins résolus |
 | `csv.rs` | `split_csv_line` partagé (RFC 4180 : guillemets, virgules et guillemets doublés) avec retrait du BOM UTF-8 |
 | `paths.rs` | `ResolvedPaths` dérivant `projects`, `archives`, `logs`, `downloads`, `history_db` et `email_db` depuis `paths.base` quand omis, avec résolution relative optionnelle depuis `server.workdir` |
 | `isolation.rs` | `validate_isolation` : canonicalise sans créer de répertoire et exige que `history_db`, `email_db`, `projects`, `archives`, `logs` et `downloads` restent sous `paths.base` |

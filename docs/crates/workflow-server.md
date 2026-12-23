@@ -10,7 +10,7 @@ Le serveur doit répondre en continu au polling du tableau de bord tout en exéc
 
 | Module (`crates/workflow-server/src/`) | Responsabilité |
 | --- | --- |
-| `main.rs` | Chargement TOML, garde-fous (`validate_isolation`, token, `allow_remote`), `--check` (inclut `source_step1`), `bind_listener` **avant** le spawn du moniteur webhook (D-089) |
+| `main.rs` | Chargement TOML, garde-fous (`validate_isolation`, token, `allow_remote`), `--check` (inclut `source_step1`, `cli` et les bibliothèques `step3`/`step4` tflite/edgetpu lues par `switch-rust.sh`), `bind_listener` **avant** le spawn du moniteur webhook (D-089) |
 | `http.rs` | Routeur Axum (16 routes + `/static` + `/sound-design`), middleware `security_headers`, rendu Minijinja, `authorize()`, validation stricte de `/run_custom_sequence` (liste non vide, sans doublon), `/api/system_monitor` (GPU `nvidia-smi` timeout 2 s + cache TTL 5 s, statut moniteur en `spawn_blocking`), lecture confinée des logs |
 | `catalog.rs` | Catalogue unique `StepKey` (`STEP1`–`STEP8`), noms affichés, timeouts (`timeout_s`), journaux spécifiques et construction explicite des commandes `workflow-cli` |
 | `state.rs` | État thread-safe (`StepPhase`, réservation atomique d'étape, séquences avec comptage de chaque fin d'étape, anneau de logs borné par `max_step_log_bytes`) |

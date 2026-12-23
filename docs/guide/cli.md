@@ -10,6 +10,7 @@ workflow-cli [--config <CONFIG>] <COMMANDE>
 
 - `--config <CONFIG>` : défaut `config/config.toml`. Passer un chemin absolu si tu lances le binaire depuis `/tmp` ou un autre répertoire.
 - En production, le serveur exécute `target/release/workflow-cli` (clé `server.workflow_cli`).
+- Le code est découpé en `src/cli.rs` (définitions Clap) et `src/commands/*.rs` (un module par sous-commande, avec ses tests) ; `main.rs` charge la configuration, valide l'isolation et retourne un `ExitCode` borné dans `1..=255`. Aucun `std::process::exit` ne court-circuite les destructeurs.
 
 ## Table des 16 sous-commandes
 

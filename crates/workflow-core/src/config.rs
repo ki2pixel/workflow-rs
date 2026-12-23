@@ -224,6 +224,11 @@ impl Config {
                 "server.port doit être supérieur ou égal à 1024".into(),
             ));
         }
+        if self.steps.default_timeout_s == 0 {
+            return Err(ConfigError::Invalid(
+                "steps.default_timeout_s doit être strictement positif".into(),
+            ));
+        }
         if self.email_proxy.enabled && self.email_proxy.url.trim().is_empty() {
             return Err(ConfigError::Invalid(
                 "email_proxy.url ne peut pas être vide lorsque email_proxy.enabled = true".into(),
@@ -387,6 +392,13 @@ impl Config {
                 "steps.step4.decode_width et decode_height doivent être tous deux 0 ou > 0".into(),
             ));
         }
+        if !self.steps.step6.confidence_weight.is_finite()
+            || !(0.0..=1.0).contains(&self.steps.step6.confidence_weight)
+        {
+            return Err(ConfigError::Invalid(
+                "steps.step6.confidence_weight doit être fini et dans [0, 1]".into(),
+            ));
+        }
         if self.webhook.enabled && self.webhook.url.trim().is_empty() {
             return Err(ConfigError::Invalid(
                 "webhook.url est vide alors que webhook.enabled = true".into(),
@@ -503,6 +515,21 @@ impl Config {
         ) {
             return Err(ConfigError::Invalid(
                 "steps.step8.post.a2_ocr_device doit être cpu ou cuda".into(),
+            ));
+        }
+        if !post.a1_margin.is_finite() || post.a1_margin < 1.0 {
+            return Err(ConfigError::Invalid(
+                "steps.step8.post.a1_margin doit être fini et supérieur ou égal à 1".into(),
+            ));
+        }
+        if !post.a2_margin.is_finite() || post.a2_margin < 1.0 {
+            return Err(ConfigError::Invalid(
+                "steps.step8.post.a2_margin doit être fini et supérieur ou égal à 1".into(),
+            ));
+        }
+        if post.a2_ocr_threads == 0 {
+            return Err(ConfigError::Invalid(
+                "steps.step8.post.a2_ocr_threads doit être strictement positif".into(),
             ));
         }
         if post.workers == 0 {
@@ -1789,6 +1816,29 @@ mod tests {
         let mut config = Config::default();
         config.steps.step3.adaptive_threshold = 0;
         assert!(config.validate_common().is_err());
+    }
+
+    #[test]
+    fn numeric_post_and_step_limits_are_validated() {
+        fn assert_invalid(mutate: impl Fn(&mut Config)) {
+            let mut config = Config::default();
+            mutate(&mut config);
+            assert!(config.validate_common().is_err());
+        }
+        for margin in [f64::NAN, f64::INFINITY, 0.0, -1.0, 0.9] {
+            assert_invalid(|config| config.steps.step8.post.a1_margin = margin);
+            assert_invalid(|config| config.steps.step8.post.a2_margin = margin);
+        }
+        assert_invalid(|config| config.steps.default_timeout_s = 0);
+        assert_invalid(|config| config.steps.step8.post.a2_ocr_threads = 0);
+        for weight in [f64::NAN, f64::INFINITY, -0.1, 1.1] {
+            assert_invalid(|config| config.steps.step6.confidence_weight = weight);
+        }
+        let mut config = Config::default();
+        config.steps.default_timeout_s = 1;
+        config.steps.step8.post.a2_ocr_threads = 1;
+        config.steps.step6.confidence_weight = 1.0;
+        assert!(config.validate_common().is_ok());
     }
 
     #[test]

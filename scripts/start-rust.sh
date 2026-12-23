@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
 # Lanceur interactif du serveur Rust, utilisé par le raccourci du Bureau.
 #
-# Port 5019, runtime Rust, verrou /tmp/workflow-rs-hw.lock et secrets locaux
-# dans config/launcher.env. Le legacy Python est archivé (D-086) : aucun état
-# externe n'est synchronisé au démarrage.
+# Runtime Rust, verrou matériel XDG (`hardware.lock_path`) et secrets locaux
+# dans config/launcher.env. Le port par défaut est 5019 et suit
+# WORKFLOW_SERVER_PORT s'il est défini dans l'environnement. Le legacy Python
+# est archivé (D-086) : aucun état externe n'est synchronisé au démarrage.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CONFIG="${WORKFLOW_RUST_CONFIG:-$ROOT/config/config.toml}"
 ENV_FILE="${WORKFLOW_RUST_ENV_FILE:-$ROOT/config/launcher.env}"
 LOG_FILE="${WORKFLOW_RUST_LOG:-$ROOT/runtime/logs/workflow-server.log}"
-URL="${WORKFLOW_RUST_URL:-http://127.0.0.1:5019}"
 BROWSER_CMD="${BROWSER_CMD:-firefox}"
 
 pause_on_error() {
@@ -36,6 +36,8 @@ set -a
 # shellcheck disable=SC1090
 source "$ENV_FILE"
 set +a
+
+URL="${WORKFLOW_RUST_URL:-http://127.0.0.1:${WORKFLOW_SERVER_PORT:-5019}}"
 
 if [[ -z "${WORKFLOW_SERVER_WORKER_TOKEN:-}" ]]; then
     echo "WORKFLOW_SERVER_WORKER_TOKEN absent de $ENV_FILE" >&2

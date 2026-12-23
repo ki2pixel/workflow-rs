@@ -29,6 +29,7 @@ use serde_json::{json, Map, Value};
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::Mutex;
 use std::time::Instant;
 use workflow_core::HardwareLock;
@@ -136,36 +137,43 @@ impl A2OcrRuntime {
         if self.det.is_none() || self.rec.is_none() {
             self.det = None;
             self.rec = None;
-            let mut device = self.options.device;
-            if device == ExecutionDevice::Cuda {
+            // Un verrou résiduel ne doit jamais survivre à un chargement
+            // partiel : on le libère avant toute nouvelle tentative.
+            self.lock = None;
+            let mut cuda_loaded = false;
+            if self.options.device == ExecutionDevice::Cuda {
                 match HardwareLock::acquire(&self.options.hardware_lock, false) {
-                    Ok(lock) => self.lock = Some(lock),
+                    Ok(lock) => match self.load_engines(ExecutionDevice::Cuda) {
+                        Ok((det, rec)) => {
+                            self.det = Some(det);
+                            self.rec = Some(rec);
+                            // Le verrou n'est conservé qu'une fois les deux
+                            // moteurs CUDA chargés.
+                            self.lock = Some(lock);
+                            cuda_loaded = true;
+                        }
+                        Err(error) => {
+                            drop(lock);
+                            tracing::warn!(
+                                error = %error,
+                                "OCR A2: provider CUDA indisponible, repli des sessions sur le CPU"
+                            );
+                        }
+                    },
                     Err(error) => {
-                        self.lock = None;
                         tracing::warn!(
                             error = %error,
                             "OCR A2: verrou matériel indisponible, repli de la session sur le CPU"
                         );
-                        device = ExecutionDevice::Cpu;
                     }
                 }
             }
-            let loaded = match self.load_engines(device) {
-                Ok(loaded) => loaded,
-                Err(error) if device == ExecutionDevice::Cuda => {
-                    tracing::warn!(
-                        error = %error,
-                        "OCR A2: provider CUDA indisponible, repli des sessions sur le CPU"
-                    );
-                    // Les sessions CUDA ont déjà été détruites par l'échec :
-                    // libérer le verrou matériel avant le repli CPU.
-                    self.lock = None;
-                    self.load_engines(ExecutionDevice::Cpu)?
-                }
-                Err(error) => return Err(error),
-            };
-            self.det = Some(loaded.0);
-            self.rec = Some(loaded.1);
+            if !cuda_loaded {
+                let (det, rec) = self.load_engines(ExecutionDevice::Cpu)?;
+                self.det = Some(det);
+                self.rec = Some(rec);
+                self.lock = None;
+            }
         }
         match (self.det.as_mut(), self.rec.as_mut()) {
             (Some(det), Some(rec)) => Ok((det, rec)),
@@ -463,6 +471,72 @@ pub(crate) fn prepare_band_candidates(
     )
 }
 
+/// Ajoute un code de raison stable dans `details` sans modifier le texte
+/// français destiné aux humains. Le triage et les priors d'émission ne
+/// doivent jamais dépendre du libellé.
+fn tagged_decision(mut decision: Decision, reason_code: &str) -> Decision {
+    if let Value::Object(object) = &mut decision.details {
+        object.insert("reason_code".into(), json!(reason_code));
+    }
+    decision
+}
+
+/// Garde-fous de géométrie globale évalués avant tout scan coûteux des
+/// bandes : un segment keyframé ou des échelles hétérogènes interdisent un
+/// recadrage A2 global.
+pub(crate) fn segment_geometry_blocked(segments: &[Segment]) -> bool {
+    if segments.iter().any(|segment| segment.keyframed()) {
+        return true;
+    }
+    let mut scales: Vec<f64> = segments.iter().map(|segment| segment.scale).collect();
+    scales.sort_by(f64::total_cmp);
+    scales.dedup_by(|left, right| left.total_cmp(right) == std::cmp::Ordering::Equal);
+    scales.len() > 1
+}
+
+fn segment_guard_decision(segments: &[Segment]) -> Option<Decision> {
+    let keyframed: Vec<&Segment> = segments
+        .iter()
+        .filter(|segment| segment.keyframed())
+        .collect();
+    if !keyframed.is_empty() {
+        return Some(tagged_decision(
+            Decision::review(
+                "A2",
+                "comp",
+                format!(
+                    "{} segment(s) keyframé(s), A2 ne modifie pas les clés de Position",
+                    keyframed.len()
+                ),
+                0.4,
+                json!({
+                    "keyframed_segments": keyframed
+                        .iter()
+                        .map(|segment| segment.name.clone())
+                        .collect::<Vec<_>>()
+                }),
+            ),
+            "keyframed_segments",
+        ));
+    }
+    let mut scales: Vec<f64> = segments.iter().map(|segment| segment.scale).collect();
+    scales.sort_by(f64::total_cmp);
+    scales.dedup_by(|left, right| left.total_cmp(right) == std::cmp::Ordering::Equal);
+    if scales.len() > 1 {
+        return Some(tagged_decision(
+            Decision::review(
+                "A2",
+                "comp",
+                format!("échelles hétérogènes ({scales:?}), A2 n'applique pas un scale global"),
+                0.4,
+                json!({"scales": scales}),
+            ),
+            "heterogeneous_scales",
+        ));
+    }
+    None
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn decide_a2(
     segments: &[Segment],
@@ -481,25 +555,34 @@ pub(crate) fn decide_a2(
     let margin = options.margin;
     let ocr = options.ocr.as_ref();
     let Some(video) = video else {
-        return vec![Decision::review(
-            "A2",
-            "comp",
-            "vidéo source introuvable, A2 non calculé",
-            0.2,
-            json!({"reason": "video_missing"}),
+        return vec![tagged_decision(
+            Decision::review(
+                "A2",
+                "comp",
+                "vidéo source introuvable, A2 non calculé",
+                0.2,
+                json!({"reason": "video_missing"}),
+            ),
+            "video_missing",
         )];
     };
     if meta.width != 1080 || meta.height != 1920 {
-        return vec![Decision::review(
-            "A2",
-            "comp",
-            format!(
-                "composition {}x{}, A2 exige 1080x1920",
-                meta.width, meta.height
+        return vec![tagged_decision(
+            Decision::review(
+                "A2",
+                "comp",
+                format!(
+                    "composition {}x{}, A2 exige 1080x1920",
+                    meta.width, meta.height
+                ),
+                0.2,
+                json!({"width": meta.width, "height": meta.height}),
             ),
-            0.2,
-            json!({"width": meta.width, "height": meta.height}),
+            "composition_size_unsupported",
         )];
+    }
+    if let Some(decision) = segment_guard_decision(segments) {
+        return vec![decision];
     }
     let owned_specs = if specs.is_none() {
         probe_video(ffprobe, video).ok()
@@ -518,12 +601,15 @@ pub(crate) fn decide_a2(
     let candidates = match candidates {
         Ok(candidates) => candidates,
         Err(error) => {
-            return vec![Decision::review(
-                "A2",
-                "comp",
-                format!("détection des bandes en échec: {error}"),
-                0.2,
-                json!({"reason": "band_detection_failed"}),
+            return vec![tagged_decision(
+                Decision::review(
+                    "A2",
+                    "comp",
+                    format!("détection des bandes en échec: {error}"),
+                    0.2,
+                    json!({"reason": "band_detection_failed"}),
+                ),
+                "band_detection_failed",
             )];
         }
     };
@@ -617,9 +703,13 @@ fn triage_reviews(decisions: &mut [Decision], source_height: u32, comp_height: f
         {
             continue;
         }
-        let reason = decision.reason.as_str();
+        let reason_code = decision
+            .details
+            .get("reason_code")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
         let has_ocr = decision.details.get("ocr").is_some();
-        if reason.starts_with("zone basse haute (") && !has_ocr {
+        if reason_code == "band_too_tall" && !has_ocr {
             let height = decision
                 .details
                 .get("height")
@@ -643,9 +733,7 @@ fn triage_reviews(decisions: &mut [Decision], source_height: u32, comp_height: f
                 }
             }
         }
-        if reason.starts_with("zone basse étroite")
-            && reason.contains("texte du logo source uniquement")
-        {
+        if reason_code == "narrow_logo_only" {
             if let Value::Object(object) = &mut decision.details {
                 object.insert("triage".into(), json!("logo_etroit_logo_only"));
             }
@@ -655,9 +743,7 @@ fn triage_reviews(decisions: &mut [Decision], source_height: u32, comp_height: f
             decision.confidence = 0.6;
             continue;
         }
-        if reason.starts_with("bande basse sombre (")
-            && reason.contains("texte persistant confirmé")
-        {
+        if reason_code == "dark_banner_ocr_confirmed" {
             // Le motif textuel ne suffit pas : on revérifie la preuve OCR
             // structurée avant de promouvoir une revue en apply.
             let Some(ocr) = decision.details.get("ocr") else {
@@ -758,8 +844,15 @@ fn apply_emission_prior(decisions: &mut [Decision], prior: A2EmissionPrior, name
                 .get("scale_target")
                 .and_then(Value::as_f64)
                 .unwrap_or(f64::INFINITY);
-            let banner = decision.reason.starts_with("bande basse sombre (")
-                || decision.reason.starts_with("bannière ");
+            let reason_code = decision
+                .details
+                .get("reason_code")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            let banner = matches!(
+                reason_code,
+                "dark_banner_ocr_confirmed" | "banner_ocr_confirmed"
+            );
             if confirmed && banner && (192.0..=208.0).contains(&scale) {
                 if let Value::Object(object) = &mut decision.details {
                     object.insert("emission_prior".into(), json!(name));
@@ -1004,51 +1097,17 @@ fn decide_impl(
     ocr: Option<&dyn OcrEvidenceSource>,
 ) -> Vec<Decision> {
     if candidates.is_empty() {
-        return vec![Decision::noop(
-            "A2",
-            "comp",
-            "aucune bande persistante",
-            0.7,
-            json!({}),
+        return vec![tagged_decision(
+            Decision::noop("A2", "comp", "aucune bande persistante", 0.7, json!({})),
+            "no_persistent_band",
         )];
     }
     let scale_ratio = source_height as f64 / 1080.0;
     let min_height = round_to(BANNER_MIN_HEIGHT as f64 * scale_ratio, 0) as i64;
     let max_height = round_to(BANNER_MAX_HEIGHT as f64 * scale_ratio, 0) as i64;
     let geom_std = GEOM_STD * scale_ratio;
-    let keyframed: Vec<&Segment> = segments
-        .iter()
-        .filter(|segment| segment.keyframed())
-        .collect();
-    if !keyframed.is_empty() {
-        return vec![Decision::review(
-            "A2",
-            "comp",
-            format!(
-                "{} segment(s) keyframé(s), A2 ne modifie pas les clés de Position",
-                keyframed.len()
-            ),
-            0.4,
-            json!({
-                "keyframed_segments": keyframed
-                    .iter()
-                    .map(|segment| segment.name.clone())
-                    .collect::<Vec<_>>()
-            }),
-        )];
-    }
-
-    let mut scales: Vec<f64> = segments.iter().map(|segment| segment.scale).collect();
-    scales.sort_by(f64::total_cmp);
-    scales.dedup_by(|left, right| left.total_cmp(right) == std::cmp::Ordering::Equal);
-    if scales.len() > 1 {
-        return vec![Decision::review(
-            "A2",
-            "comp",
-            format!("échelles hétérogènes ({scales:?}), A2 n'applique pas un scale global"),
-            0.4,
-            json!({"scales": scales}),
-        )];
+    if let Some(decision) = segment_guard_decision(segments) {
+        return vec![decision];
     }
 
     let top: Vec<&BandCandidate> = candidates
@@ -1062,16 +1121,19 @@ fn decide_impl(
             .map(|candidate| {
                 let mut details = base(candidate);
                 details["candidates"] = Value::Array(all.clone());
-                Decision::review(
-                    "A2",
-                    "comp",
-                    format!(
-                        "bande haute {} px, largeur {:.0}%, position à valider",
-                        candidate.height_src,
-                        candidate.width_frac * 100.0
+                tagged_decision(
+                    Decision::review(
+                        "A2",
+                        "comp",
+                        format!(
+                            "bande haute {} px, largeur {:.0}%, position à valider",
+                            candidate.height_src,
+                            candidate.width_frac * 100.0
+                        ),
+                        0.45,
+                        details,
                     ),
-                    0.45,
-                    details,
+                    "top_band",
                 )
             })
             .collect();
@@ -1082,12 +1144,15 @@ fn decide_impl(
         .filter(|candidate| candidate.zone == "bottom")
         .collect();
     if bottom.is_empty() {
-        return vec![Decision::noop(
-            "A2",
-            "comp",
-            "aucune bande basse persistante",
-            0.7,
-            json!({}),
+        return vec![tagged_decision(
+            Decision::noop(
+                "A2",
+                "comp",
+                "aucune bande basse persistante",
+                0.7,
+                json!({}),
+            ),
+            "no_bottom_band",
         )];
     }
     let mut selected = bottom[0];
@@ -1116,79 +1181,100 @@ fn decide_impl(
             details["ocr"] = evidence.to_json();
         }
         if matches!(verdict, Some(OcrVerdict::LogoOnly)) {
-            return vec![Decision::review(
-                "A2",
-                "comp",
-                "zone basse étroite, texte du logo source uniquement : jamais recadré",
-                0.55,
-                details,
+            return vec![tagged_decision(
+                Decision::review(
+                    "A2",
+                    "comp",
+                    "zone basse étroite, texte du logo source uniquement : jamais recadré",
+                    0.55,
+                    details,
+                ),
+                "narrow_logo_only",
             )];
         }
         if matches!(verdict, Some(OcrVerdict::Changing)) {
-            return vec![Decision::noop(
-                "A2",
-                "comp",
-                "zone basse étroite, texte changeant : sous-titre probable, pas une bannière",
-                0.55,
-                details,
+            return vec![tagged_decision(
+                Decision::noop(
+                    "A2",
+                    "comp",
+                    "zone basse étroite, texte changeant : sous-titre probable, pas une bannière",
+                    0.55,
+                    details,
+                ),
+                "narrow_changing_text",
             )];
         }
         if matches!(verdict, Some(OcrVerdict::Confirmed)) {
-            return vec![Decision::review(
-                "A2",
-                "comp",
-                "zone basse étroite, texte persistant : logo ou watermark fixe, jamais recadré",
-                0.55,
-                details,
+            return vec![tagged_decision(
+                Decision::review(
+                    "A2",
+                    "comp",
+                    "zone basse étroite, texte persistant : logo ou watermark fixe, jamais recadré",
+                    0.55,
+                    details,
+                ),
+                "narrow_persistent_text",
             )];
         }
-        return vec![Decision::review(
-            "A2",
-            "comp",
-            format!(
-                "zone basse étroite ({:.0}% de largeur), logo probable",
-                selected.width_frac * 100.0
+        return vec![tagged_decision(
+            Decision::review(
+                "A2",
+                "comp",
+                format!(
+                    "zone basse étroite ({:.0}% de largeur), logo probable",
+                    selected.width_frac * 100.0
+                ),
+                0.5,
+                details,
             ),
-            0.5,
-            details,
+            "narrow_band",
         )];
     }
     // Garde-fous durs : l'OCR ne peut pas les contourner, donc on l'évite
     // quand la décision est déjà prise.
     if selected.height_src > max_height {
-        return vec![Decision::review(
-            "A2",
-            "comp",
-            format!(
-                "zone basse haute ({} px), décor statique probable",
-                selected.height_src
+        return vec![tagged_decision(
+            Decision::review(
+                "A2",
+                "comp",
+                format!(
+                    "zone basse haute ({} px), décor statique probable",
+                    selected.height_src
+                ),
+                0.4,
+                details,
             ),
-            0.4,
-            details,
+            "band_too_tall",
         )];
     }
     if selected.height_src < min_height {
-        return vec![Decision::noop(
-            "A2",
-            "comp",
-            format!(
-                "zone basse trop fine ({} px), pas une bannière",
-                selected.height_src
+        return vec![tagged_decision(
+            Decision::noop(
+                "A2",
+                "comp",
+                format!(
+                    "zone basse trop fine ({} px), pas une bannière",
+                    selected.height_src
+                ),
+                0.6,
+                details,
             ),
-            0.6,
-            details,
+            "band_too_thin",
         )];
     }
     if selected.persistence < BANNER_MIN_PERSISTENCE {
-        return vec![Decision::review(
-            "A2",
-            "comp",
-            format!(
-                "bande basse non persistante ({:.0}%)",
-                selected.persistence * 100.0
+        return vec![tagged_decision(
+            Decision::review(
+                "A2",
+                "comp",
+                format!(
+                    "bande basse non persistante ({:.0}%)",
+                    selected.persistence * 100.0
+                ),
+                0.4,
+                details,
             ),
-            0.4,
-            details,
+            "band_not_persistent",
         )];
     }
 
@@ -1201,12 +1287,15 @@ fn decide_impl(
     }
     let ocr_confirmed = matches!(verdict, Some(OcrVerdict::Confirmed));
     if matches!(verdict, Some(OcrVerdict::LogoOnly)) {
-        return vec![Decision::review(
-            "A2",
-            "comp",
-            "texte du logo source uniquement, pas une bannière ; pas de recadrage",
-            0.55,
-            details,
+        return vec![tagged_decision(
+            Decision::review(
+                "A2",
+                "comp",
+                "texte du logo source uniquement, pas une bannière ; pas de recadrage",
+                0.55,
+                details,
+            ),
+            "logo_only",
         )];
     }
     if matches!(verdict, Some(OcrVerdict::Changing)) {
@@ -1214,15 +1303,18 @@ fn decide_impl(
             .as_ref()
             .map(|evidence| evidence.dominant_ratio * 100.0)
             .unwrap_or(0.0);
-        return vec![Decision::review(
-            "A2",
-            "comp",
-            format!(
-                "texte changeant (dominance {dominance:.0}%), sous-titres probables ; \
-                 pas de recadrage destructif"
+        return vec![tagged_decision(
+            Decision::review(
+                "A2",
+                "comp",
+                format!(
+                    "texte changeant (dominance {dominance:.0}%), sous-titres probables ; \
+                     pas de recadrage destructif"
+                ),
+                0.5,
+                details,
             ),
-            0.5,
-            details,
+            "changing_text",
         )];
     }
     let partial_width = selected.width_frac < BANNER_MIN_WIDTH;
@@ -1233,16 +1325,19 @@ fn decide_impl(
             Some(OcrVerdict::Changing) | Some(OcrVerdict::LogoOnly) => "veto OCR",
             Some(OcrVerdict::Sparse) | None => "OCR non confirmé",
         };
-        return vec![Decision::review(
-            "A2",
-            "comp",
-            format!(
-                "largeur {:.0}% < {:.0}%, bannière partielle ({ocr_note})",
-                selected.width_frac * 100.0,
-                BANNER_MIN_WIDTH * 100.0
+        return vec![tagged_decision(
+            Decision::review(
+                "A2",
+                "comp",
+                format!(
+                    "largeur {:.0}% < {:.0}%, bannière partielle ({ocr_note})",
+                    selected.width_frac * 100.0,
+                    BANNER_MIN_WIDTH * 100.0
+                ),
+                0.5,
+                details,
             ),
-            0.5,
-            details,
+            "partial_width",
         )];
     }
     let geometry_unstable = selected.center_y_std > geom_std || selected.height_std > geom_std;
@@ -1250,16 +1345,19 @@ fn decide_impl(
     let geometry_capped =
         selected.center_y_std > geometry_cap || selected.height_std > geometry_cap;
     if partial_width && geometry_unstable {
-        return vec![Decision::review(
-            "A2",
-            "comp",
-            format!(
-                "bande basse partielle animée (centre ±{:.0} px, hauteur ±{:.0} px), \
-                 géométrie non fiable",
-                selected.center_y_std, selected.height_std
+        return vec![tagged_decision(
+            Decision::review(
+                "A2",
+                "comp",
+                format!(
+                    "bande basse partielle animée (centre ±{:.0} px, hauteur ±{:.0} px), \
+                     géométrie non fiable",
+                    selected.center_y_std, selected.height_std
+                ),
+                0.4,
+                details,
             ),
-            0.4,
-            details,
+            "partial_width_unstable_geometry",
         )];
     }
     if geometry_unstable && !(ocr_confirmed && !geometry_capped) {
@@ -1275,76 +1373,97 @@ fn decide_impl(
                 selected.center_y_std, selected.height_std
             )
         };
-        return vec![Decision::review("A2", "comp", reason, 0.4, details)];
+        return vec![tagged_decision(
+            Decision::review("A2", "comp", reason, 0.4, details),
+            "geometry_unstable",
+        )];
     }
     if selected.median_brightness < DARK_MEDIAN {
         if ocr_confirmed {
             if let Some(scale) = scale_target(selected, source_height, comp_height, margin) {
                 details["scale_target"] = json!(scale);
                 if scale > 300.0 {
-                    return vec![Decision::review(
-                        "A2",
-                        "comp",
-                        format!("scale {scale}% > 300%, zoom excessif"),
-                        0.4,
-                        details,
+                    return vec![tagged_decision(
+                        Decision::review(
+                            "A2",
+                            "comp",
+                            format!("scale {scale}% > 300%, zoom excessif"),
+                            0.4,
+                            details,
+                        ),
+                        "scale_excessive",
                     )];
                 }
             }
-            return vec![Decision::review(
+            return vec![tagged_decision(
+                Decision::review(
+                    "A2",
+                    "comp",
+                    format!(
+                        "bande basse sombre (médiane {:.0}), texte persistant confirmé par OCR ; \
+                         revue avec scale proposé",
+                        selected.median_brightness
+                    ),
+                    0.55,
+                    details,
+                ),
+                "dark_banner_ocr_confirmed",
+            )];
+        }
+        return vec![tagged_decision(
+            Decision::review(
                 "A2",
                 "comp",
                 format!(
-                    "bande basse sombre (médiane {:.0}), texte persistant confirmé par OCR ; \
-                     revue avec scale proposé",
+                    "bande basse sombre (médiane {:.0}), contraste insuffisant",
                     selected.median_brightness
                 ),
-                0.55,
+                0.4,
                 details,
-            )];
-        }
-        return vec![Decision::review(
-            "A2",
-            "comp",
-            format!(
-                "bande basse sombre (médiane {:.0}), contraste insuffisant",
-                selected.median_brightness
             ),
-            0.4,
-            details,
+            "dark_banner",
         )];
     }
     if selected.temporal_std > ANIM_STD {
-        return vec![Decision::review(
-            "A2",
-            "comp",
-            format!(
-                "bande basse animée (écart temporel {:.0}), géométrie non fiable",
-                selected.temporal_std
+        return vec![tagged_decision(
+            Decision::review(
+                "A2",
+                "comp",
+                format!(
+                    "bande basse animée (écart temporel {:.0}), géométrie non fiable",
+                    selected.temporal_std
+                ),
+                0.4,
+                details,
             ),
-            0.4,
-            details,
+            "temporal_animation",
         )];
     }
     let active_src = source_height as f64 - selected.height_src as f64;
     if active_src <= 0.0 {
-        return vec![Decision::review(
-            "A2",
-            "comp",
-            "bande basse plus haute que la source",
-            0.4,
-            details,
+        return vec![tagged_decision(
+            Decision::review(
+                "A2",
+                "comp",
+                "bande basse plus haute que la source",
+                0.4,
+                details,
+            ),
+            "band_taller_than_source",
         )];
     }
     let scale = round_to(comp_height / active_src * 100.0 * margin, 1);
     if scale > 300.0 {
         details["scale_target"] = json!(scale);
-        return vec![Decision::review(
-            "A2",
-            "comp",
-            format!("scale {scale}% > 300%, zoom excessif"),
-            0.4,
-            details,
+        return vec![tagged_decision(
+            Decision::review(
+                "A2",
+                "comp",
+                format!("scale {scale}% > 300%, zoom excessif"),
+                0.4,
+                details,
+            ),
+            "scale_excessive",
         )];
     }
     details["scale_target"] = json!(scale);
@@ -1355,15 +1474,18 @@ fn decide_impl(
         details["scale_basis"] = json!("band_height");
     }
     if matches!(verdict, Some(OcrVerdict::Ambiguous)) {
-        return vec![Decision::review(
-            "A2",
-            "comp",
-            "preuve OCR ambiguë sur bande claire, recadrage refusé",
-            0.5,
-            details,
+        return vec![tagged_decision(
+            Decision::review(
+                "A2",
+                "comp",
+                "preuve OCR ambiguë sur bande claire, recadrage refusé",
+                0.5,
+                details,
+            ),
+            "ocr_ambiguous",
         )];
     }
-    let (reason, confidence) = if ocr_confirmed {
+    let (reason, confidence, reason_code) = if ocr_confirmed {
         (
             format!(
                 "bannière {} px, largeur {:.0}% -> {scale}%, texte persistant confirmé par OCR",
@@ -1371,6 +1493,7 @@ fn decide_impl(
                 selected.width_frac * 100.0
             ),
             0.95,
+            "banner_ocr_confirmed",
         )
     } else {
         (
@@ -1380,9 +1503,13 @@ fn decide_impl(
                 selected.width_frac * 100.0
             ),
             0.9,
+            "banner",
         )
     };
-    vec![Decision::apply("A2", "comp", reason, confidence, details)]
+    vec![tagged_decision(
+        Decision::apply("A2", "comp", reason, confidence, details),
+        reason_code,
+    )]
 }
 
 fn scale_target(
@@ -1646,6 +1773,22 @@ fn detect_ocr_sample(
     Ok((count, merge_lines(detections)))
 }
 
+enum ExtractedOcrFrame<'a> {
+    Shared(Rc<BgrFrame>),
+    Borrowed(&'a BgrFrame),
+    Owned(BgrFrame),
+}
+
+impl ExtractedOcrFrame<'_> {
+    fn frame(&self) -> &BgrFrame {
+        match self {
+            Self::Shared(frame) => frame,
+            Self::Borrowed(frame) => frame,
+            Self::Owned(frame) => frame,
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn collect_ocr_evidence(
     video: &Path,
@@ -1671,77 +1814,65 @@ fn collect_ocr_evidence(
             (y1 - y0).max(0)
         );
     }
-    let mut runtime_guard = runtime
-        .lock()
-        .map_err(|_| anyhow::anyhow!("verrou OCR A2 empoisonné"))?;
-    let (det, rec) = runtime_guard.engines().with_context(|| {
-        format!(
-            "ouverture des modèles A2 OCR {} / {}",
-            options.det_model.display(),
-            options.rec_model.display()
-        )
-    })?;
 
-    let mut samples: Vec<Vec<SampleDetection>> = Vec::new();
+    // Le décodage ffmpeg peut être long : il s'exécute hors du verrou du
+    // runtime OCR pour ne pas sérialiser les autres appelants.
+    let mut extracted_frames: Vec<Option<ExtractedOcrFrame<'_>>> =
+        Vec::with_capacity(A2_OCR_SAMPLES);
     let mut frame_errors = 0usize;
-    let mut detections_total = 0usize;
     if let Some(cache) = frames {
         for index in 0..A2_OCR_SAMPLES {
             let time = sample_time(specs.duration_s, index);
-            let frame = match cache.frame(ffmpeg, index) {
-                Ok(Some(frame)) => frame,
+            match cache.frame(ffmpeg, index) {
+                Ok(Some(frame)) => {
+                    extracted_frames.push(Some(ExtractedOcrFrame::Shared(frame)));
+                }
                 Ok(None) => {
                     frame_errors += 1;
-                    continue;
+                    extracted_frames.push(None);
                 }
                 Err(error) => {
                     tracing::warn!(time, error = %error, "extraction de frame A2 OCR en échec");
                     frame_errors += 1;
-                    continue;
+                    extracted_frames.push(None);
                 }
-            };
-            let (count, lines) =
-                detect_ocr_sample(det, rec, &frame, x0, y0, x1, y1, candidate, time)?;
-            detections_total += count;
-            samples.push(lines);
+            }
         }
     } else if let Some(preloaded) = preloaded_frames {
         for index in 0..A2_OCR_SAMPLES {
-            let time = sample_time(specs.duration_s, index);
-            let Some(frame) = preloaded.frames.get(index).and_then(|frame| frame.as_ref()) else {
-                frame_errors += 1;
-                continue;
-            };
-            let (count, lines) =
-                detect_ocr_sample(det, rec, frame, x0, y0, x1, y1, candidate, time)?;
-            detections_total += count;
-            samples.push(lines);
+            match preloaded.frames.get(index).and_then(|frame| frame.as_ref()) {
+                Some(frame) => {
+                    extracted_frames.push(Some(ExtractedOcrFrame::Borrowed(frame)));
+                }
+                None => {
+                    frame_errors += 1;
+                    extracted_frames.push(None);
+                }
+            }
         }
     } else if options.frame_workers <= 1 {
         for index in 0..A2_OCR_SAMPLES {
             let time = sample_time(specs.duration_s, index);
-            let frame = match grab_frame(
+            match grab_frame(
                 ffmpeg,
                 video,
                 time,
                 specs.width as usize,
                 specs.height as usize,
             ) {
-                Ok(Some(frame)) => frame,
+                Ok(Some(frame)) => {
+                    extracted_frames.push(Some(ExtractedOcrFrame::Owned(frame)));
+                }
                 Ok(None) => {
                     frame_errors += 1;
-                    continue;
+                    extracted_frames.push(None);
                 }
                 Err(error) => {
                     tracing::warn!(time, error = %error, "extraction de frame A2 OCR en échec");
                     frame_errors += 1;
-                    continue;
+                    extracted_frames.push(None);
                 }
-            };
-            let (count, lines) =
-                detect_ocr_sample(det, rec, &frame, x0, y0, x1, y1, candidate, time)?;
-            detections_total += count;
-            samples.push(lines);
+            }
         }
     } else {
         let indices: Vec<usize> = (0..A2_OCR_SAMPLES).collect();
@@ -1757,31 +1888,57 @@ fn collect_ocr_evidence(
             (*index, time, result)
         });
         for (_index, time, result) in extracted {
-            let frame = match result {
-                Ok(Some(frame)) => frame,
+            match result {
+                Ok(Some(frame)) => {
+                    extracted_frames.push(Some(ExtractedOcrFrame::Owned(frame)));
+                }
                 Ok(None) => {
                     frame_errors += 1;
-                    continue;
+                    extracted_frames.push(None);
                 }
                 Err(error) => {
                     tracing::warn!(time, error = %error, "extraction de frame A2 OCR en échec");
                     frame_errors += 1;
-                    continue;
+                    extracted_frames.push(None);
                 }
-            };
-            let (count, lines) =
-                detect_ocr_sample(det, rec, &frame, x0, y0, x1, y1, candidate, time)?;
-            detections_total += count;
-            samples.push(lines);
+            }
         }
     }
-    if samples.len() < A2_OCR_MIN_FRAMES {
+    let available = extracted_frames
+        .iter()
+        .filter(|frame| frame.is_some())
+        .count();
+    if available < A2_OCR_MIN_FRAMES {
         anyhow::bail!(
             "frames A2 OCR insuffisantes: {}/{} ({} erreur(s))",
-            samples.len(),
+            available,
             A2_OCR_SAMPLES,
             frame_errors
         );
+    }
+
+    let mut runtime_guard = runtime
+        .lock()
+        .map_err(|_| anyhow::anyhow!("verrou OCR A2 empoisonné"))?;
+    let (det, rec) = runtime_guard.engines().with_context(|| {
+        format!(
+            "ouverture des modèles A2 OCR {} / {}",
+            options.det_model.display(),
+            options.rec_model.display()
+        )
+    })?;
+
+    let mut samples: Vec<Vec<SampleDetection>> = Vec::with_capacity(available);
+    let mut detections_total = 0usize;
+    for (index, frame) in extracted_frames.iter().enumerate() {
+        let Some(frame) = frame else {
+            continue;
+        };
+        let time = sample_time(specs.duration_s, index);
+        let (count, lines) =
+            detect_ocr_sample(det, rec, frame.frame(), x0, y0, x1, y1, candidate, time)?;
+        detections_total += count;
+        samples.push(lines);
     }
 
     let mut banner_samples: Vec<Vec<SampleDetection>> = Vec::with_capacity(samples.len());
@@ -2664,6 +2821,14 @@ mod tests {
         Decision::new("A2", action, "comp", reason, 0.4, details)
     }
 
+    fn ocr_verification_json() -> Value {
+        json!({
+            "text_persistence": 1.0,
+            "dominant_ratio": 1.0,
+            "score": 0.9,
+        })
+    }
+
     #[test]
     fn triage_noops_only_far_from_banner_range() {
         // Given: un décor bas sans OCR, cible 347 % puis 243 %.
@@ -2672,12 +2837,20 @@ mod tests {
         let mut far = decision(
             Action::Review,
             "zone basse haute (500 px), décor statique probable",
-            json!({"height": 500.0, "bbox": [0, 580, 1920, 500]}),
+            json!({
+                "height": 500.0,
+                "bbox": [0, 580, 1920, 500],
+                "reason_code": "band_too_tall",
+            }),
         );
         let mut near = decision(
             Action::Review,
             "zone basse haute (250 px), décor statique probable",
-            json!({"height": 250.0, "bbox": [0, 830, 1920, 250]}),
+            json!({
+                "height": 250.0,
+                "bbox": [0, 830, 1920, 250],
+                "reason_code": "band_too_tall",
+            }),
         );
         triage_reviews(std::slice::from_mut(&mut far), 1080, 1920.0, 1.05);
         triage_reviews(std::slice::from_mut(&mut near), 1080, 1920.0, 1.05);
@@ -2694,12 +2867,22 @@ mod tests {
         let mut confirmed = decision(
             Action::Review,
             "zone basse étroite, texte persistant : logo ou watermark fixe, jamais recadré",
-            json!({"height": 116.0, "width_frac": 0.16, "ocr": {}}),
+            json!({
+                "height": 116.0,
+                "width_frac": 0.16,
+                "ocr": {},
+                "reason_code": "narrow_persistent_text",
+            }),
         );
         let mut logo_only = decision(
             Action::Review,
             "zone basse étroite, texte du logo source uniquement : jamais recadré",
-            json!({"height": 116.0, "width_frac": 0.16, "ocr": {}}),
+            json!({
+                "height": 116.0,
+                "width_frac": 0.16,
+                "ocr": {},
+                "reason_code": "narrow_logo_only",
+            }),
         );
         triage_reviews(std::slice::from_mut(&mut confirmed), 1080, 1920.0, 1.05);
         triage_reviews(std::slice::from_mut(&mut logo_only), 1080, 1920.0, 1.05);
@@ -2720,7 +2903,8 @@ mod tests {
                 "scale_target": 200.0,
                 "center_y_std": 2.0,
                 "height_std": 3.0,
-                "ocr": {"text_persistence": 1.0, "dominant_ratio": 1.0, "score": 0.9},
+                "ocr": ocr_verification_json(),
+                "reason_code": "dark_banner_ocr_confirmed",
             }),
         );
         let mut unstable = decision(
@@ -2731,7 +2915,8 @@ mod tests {
                 "scale_target": 200.0,
                 "center_y_std": 40.0,
                 "height_std": 3.0,
-                "ocr": {"text_persistence": 1.0, "dominant_ratio": 1.0, "score": 0.9},
+                "ocr": ocr_verification_json(),
+                "reason_code": "dark_banner_ocr_confirmed",
             }),
         );
         triage_reviews(std::slice::from_mut(&mut stable), 1080, 1920.0, 1.05);
@@ -2755,6 +2940,7 @@ mod tests {
                 "center_y_std": 2.0,
                 "height_std": 3.0,
                 "ocr": {"text_persistence": 1.0},
+                "reason_code": "dark_banner_ocr_confirmed",
             }),
         );
         triage_reviews(std::slice::from_mut(&mut incomplete), 1080, 1920.0, 1.05);
@@ -2773,11 +2959,8 @@ mod tests {
             json!({
                 "height": 104.0,
                 "scale_target": 200.0,
-                "ocr": {
-                    "text_persistence": 1.0,
-                    "dominant_ratio": 1.0,
-                    "score": 0.9,
-                },
+                "ocr": ocr_verification_json(),
+                "reason_code": "dark_banner_ocr_confirmed",
             }),
         );
         apply_emission_prior(
@@ -2796,20 +2979,26 @@ mod tests {
         // Given: un apply A2 et une revue de bandeau confirmée à 200 %.
         // When:  le prior `review_only` puis `review_banner_apply` s'applique.
         // Then:  l'apply repasse en revue et la revue devient apply.
-        let ocr = json!({
-            "text_persistence": 1.0,
-            "dominant_ratio": 1.0,
-            "score": 0.9,
-        });
+        let ocr = ocr_verification_json();
         let mut apply = decision(
             Action::Apply,
             "bannière 104 px, largeur 56% -> 200%, texte persistant confirmé par OCR",
-            json!({"height": 104.0, "scale_target": 200.0, "ocr": ocr}),
+            json!({
+                "height": 104.0,
+                "scale_target": 200.0,
+                "ocr": ocr,
+                "reason_code": "banner_ocr_confirmed",
+            }),
         );
         let mut review = decision(
             Action::Review,
             "bande basse sombre (104), texte persistant confirmé par OCR ; revue avec scale proposé",
-            json!({"height": 104.0, "scale_target": 200.0, "ocr": ocr}),
+            json!({
+                "height": 104.0,
+                "scale_target": 200.0,
+                "ocr": ocr,
+                "reason_code": "dark_banner_ocr_confirmed",
+            }),
         );
         apply_emission_prior(
             std::slice::from_mut(&mut apply),
@@ -2846,11 +3035,8 @@ mod tests {
                 "scale_target": 200.0,
                 "center_y_std": 2.0,
                 "height_std": 3.0,
-                "ocr": {
-                    "text_persistence": 1.0,
-                    "dominant_ratio": 1.0,
-                    "score": 0.9,
-                },
+                "ocr": ocr_verification_json(),
+                "reason_code": "dark_banner_ocr_confirmed",
             }),
         );
         apply_emission_prior(
@@ -2881,11 +3067,8 @@ mod tests {
                 "scale_target": 206.6,
                 "center_y_std": 2.0,
                 "height_std": 3.0,
-                "ocr": {
-                    "text_persistence": 1.0,
-                    "dominant_ratio": 1.0,
-                    "score": 0.9,
-                },
+                "ocr": ocr_verification_json(),
+                "reason_code": "dark_banner_ocr_confirmed",
             }),
         );
         apply_emission_prior(
@@ -2900,5 +3083,239 @@ mod tests {
         assert_eq!(review.action, Action::Apply);
         assert_eq!(review.details["emission_prior_rule"], "review_banner_apply");
         assert!(review.details.get("triage").is_none());
+    }
+
+    #[test]
+    fn triage_uses_structured_reason_code_instead_of_french_text() {
+        let mut by_text = decision(
+            Action::Review,
+            "zone basse haute (500 px), décor statique probable",
+            json!({"height": 500.0, "bbox": [0, 580, 1920, 500]}),
+        );
+        triage_reviews(std::slice::from_mut(&mut by_text), 1080, 1920.0, 1.05);
+        assert_eq!(by_text.action, Action::Review);
+
+        let mut by_code = decision(
+            Action::Review,
+            "libellé libre sans terme français historique",
+            json!({
+                "height": 500.0,
+                "bbox": [0, 580, 1920, 500],
+                "reason_code": "band_too_tall",
+            }),
+        );
+        triage_reviews(std::slice::from_mut(&mut by_code), 1080, 1920.0, 1.05);
+        assert_eq!(by_code.action, Action::Noop);
+    }
+
+    #[test]
+    fn emission_prior_uses_structured_reason_code_instead_of_french_text() {
+        let ocr = ocr_verification_json();
+        let mut by_text = decision(
+            Action::Review,
+            "bande basse sombre (104), texte persistant confirmé par OCR ; revue avec scale proposé",
+            json!({"height": 104.0, "scale_target": 200.0, "ocr": ocr}),
+        );
+        apply_emission_prior(
+            std::slice::from_mut(&mut by_text),
+            A2EmissionPrior {
+                review_only: false,
+                review_banner_apply: true,
+            },
+            Some("Un Jour Un Doc"),
+        );
+        assert_eq!(by_text.action, Action::Review);
+
+        let mut by_code = decision(
+            Action::Review,
+            "libellé libre sans terme français historique",
+            json!({
+                "height": 104.0,
+                "scale_target": 200.0,
+                "reason_code": "banner_ocr_confirmed",
+                "ocr": ocr,
+            }),
+        );
+        apply_emission_prior(
+            std::slice::from_mut(&mut by_code),
+            A2EmissionPrior {
+                review_only: false,
+                review_banner_apply: true,
+            },
+            Some("Un Jour Un Doc"),
+        );
+        assert_eq!(by_code.action, Action::Apply);
+    }
+
+    fn dummy_ocr_options() -> A2OcrOptions {
+        A2OcrOptions {
+            det_model: PathBuf::from("missing-det.onnx"),
+            rec_model: PathBuf::from("missing-rec.onnx"),
+            onnxruntime: None,
+            intra_threads: 1,
+            device: ExecutionDevice::Cpu,
+            cuda_lib_dirs: Vec::new(),
+            auto_cuda_libs: false,
+            hardware_lock: PathBuf::from("unused.lock"),
+            frame_workers: 1,
+        }
+    }
+
+    #[test]
+    fn decide_a2_short_circuits_keyframed_and_heterogeneous_scales_before_ffmpeg() {
+        let dir = tempfile::tempdir().unwrap();
+        let marker = dir.path().join("ffmpeg-called");
+        let ffmpeg = dir.path().join("ffmpeg");
+        crate::test_support::write_executable(
+            &ffmpeg,
+            &format!("#!/bin/sh\n: > '{}'\nexit 1\n", marker.display()),
+        );
+        let video = dir.path().join("clip.mp4");
+        std::fs::write(&video, b"video").unwrap();
+        let specs = VideoSpecs {
+            width: 1920,
+            height: 1080,
+            fps: 25.0,
+            codec: "h264".into(),
+            duration_s: 10.0,
+            bit_rate: 0,
+            size_bytes: 4,
+        };
+        let options = A2Options {
+            margin: 1.05,
+            band_threads: 1,
+            ocr: None,
+            triage: false,
+            emission_prior: None,
+            emission_name: None,
+            logo_prior: None,
+            overlay: None,
+        };
+        let runtime = Mutex::new(A2OcrRuntime::new(dummy_ocr_options()));
+
+        let mut keyframed = segment(180.0);
+        keyframed.position_keys.push(crate::post::ecproj::Keyframe {
+            t: 0.0,
+            v: [0.0, 0.0, 0.0],
+        });
+        let decisions = decide_a2(
+            &[keyframed],
+            Some(&video),
+            &ffmpeg,
+            Path::new("ffprobe"),
+            &meta(),
+            1080,
+            &options,
+            None,
+            Some(&specs),
+            None,
+            None,
+            &runtime,
+        );
+        assert_eq!(decisions[0].action, Action::Review);
+        assert_eq!(decisions[0].details["reason_code"], "keyframed_segments");
+        assert!(!marker.exists());
+
+        let decisions = decide_a2(
+            &[segment(180.0), segment(200.0)],
+            Some(&video),
+            &ffmpeg,
+            Path::new("ffprobe"),
+            &meta(),
+            1080,
+            &options,
+            None,
+            Some(&specs),
+            None,
+            None,
+            &runtime,
+        );
+        assert_eq!(decisions[0].action, Action::Review);
+        assert_eq!(decisions[0].details["reason_code"], "heterogeneous_scales");
+        assert!(!marker.exists());
+    }
+
+    #[test]
+    fn cuda_load_failure_releases_hardware_lock() {
+        let dir = tempfile::tempdir().unwrap();
+        let lock_path = dir.path().join("hardware.lock");
+        let invalid_runtime = dir.path().join("libonnxruntime-invalid.so");
+        std::fs::write(&invalid_runtime, b"not-an-onnxruntime").unwrap();
+        let mut options = dummy_ocr_options();
+        options.device = ExecutionDevice::Cuda;
+        options.onnxruntime = Some(invalid_runtime);
+        options.hardware_lock = lock_path.clone();
+        let mut runtime = A2OcrRuntime::new(options);
+        assert!(runtime.engines().is_err());
+        assert!(runtime.lock.is_none());
+        let reacquired = HardwareLock::acquire(&lock_path, false)
+            .expect("le verrou matériel doit être libéré après un échec de chargement");
+        drop(reacquired);
+    }
+
+    #[test]
+    fn collect_ocr_evidence_does_not_hold_runtime_mutex_during_frame_decoding() {
+        let dir = tempfile::tempdir().unwrap();
+        let marker = dir.path().join("ffmpeg-started");
+        let release = dir.path().join("ffmpeg-release");
+        let ffmpeg = dir.path().join("ffmpeg");
+        crate::test_support::write_executable(
+            &ffmpeg,
+            &format!(
+                "#!/bin/sh\ntouch '{marker}'\nwhile [ ! -f '{release}' ]; do sleep 0.01; done\nexit 1\n",
+                marker = marker.display(),
+                release = release.display(),
+            ),
+        );
+        let video = dir.path().join("clip.mp4");
+        std::fs::write(&video, b"video").unwrap();
+        let specs = VideoSpecs {
+            width: 1920,
+            height: 1080,
+            fps: 25.0,
+            codec: "h264".into(),
+            duration_s: 10.0,
+            bit_rate: 0,
+            size_bytes: 5,
+        };
+        let options = dummy_ocr_options();
+        let runtime = Mutex::new(A2OcrRuntime::new(options.clone()));
+        let mut lock_free = false;
+        let result = std::thread::scope(|scope| {
+            let handle = scope.spawn(|| {
+                let candidate = candidate();
+                collect_ocr_evidence(
+                    &video,
+                    &ffmpeg,
+                    &specs,
+                    &candidate,
+                    &options,
+                    None,
+                    LogoOverlayCoverage::default(),
+                    None,
+                    None,
+                    &runtime,
+                )
+            });
+            for _ in 0..500 {
+                if marker.exists() {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            let started = marker.exists();
+            if started {
+                if let Ok(guard) = runtime.try_lock() {
+                    drop(guard);
+                    lock_free = true;
+                }
+            }
+            let _ = std::fs::write(&release, b"go");
+            let joined = handle.join().expect("thread OCR");
+            assert!(started, "ffmpeg factice non lancé");
+            joined
+        });
+        assert!(lock_free, "le mutex OCR était tenu pendant ffmpeg");
+        assert!(result.is_err());
     }
 }

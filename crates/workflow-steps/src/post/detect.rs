@@ -87,6 +87,32 @@ impl BandCandidate {
 }
 
 pub fn probe_video(ffprobe: &Path, path: &Path) -> Result<VideoSpecs> {
+    let payload = probe_json(ffprobe, path)?;
+    video_specs_from_payload(&payload)
+}
+
+/// Sonde unique partagée par QA Stage 0 : le même `ffprobe` sans
+/// `-select_streams` fournit les specs vidéo et le codec audio.
+pub fn probe_video_with_audio(ffprobe: &Path, path: &Path) -> Result<(VideoSpecs, String)> {
+    let payload = probe_json(ffprobe, path)?;
+    let specs = video_specs_from_payload(&payload)?;
+    let audio_codec = payload
+        .get("streams")
+        .and_then(Value::as_array)
+        .and_then(|streams| {
+            streams
+                .iter()
+                .find(|stream| stream.get("codec_type").and_then(Value::as_str) == Some("audio"))
+        })
+        .and_then(|stream| stream.get("codec_name"))
+        .and_then(Value::as_str)
+        .filter(|name| !name.is_empty())
+        .unwrap_or("none")
+        .to_string();
+    Ok((specs, audio_codec))
+}
+
+fn probe_json(ffprobe: &Path, path: &Path) -> Result<Value> {
     let output = Command::new(ffprobe)
         .args([
             "-v",
@@ -107,7 +133,10 @@ pub fn probe_video(ffprobe: &Path, path: &Path) -> Result<VideoSpecs> {
             String::from_utf8_lossy(&output.stderr).trim()
         );
     }
-    let payload: Value = serde_json::from_slice(&output.stdout).context("ffprobe JSON invalide")?;
+    serde_json::from_slice(&output.stdout).context("ffprobe JSON invalide")
+}
+
+fn video_specs_from_payload(payload: &Value) -> Result<VideoSpecs> {
     let streams = payload
         .get("streams")
         .and_then(Value::as_array)

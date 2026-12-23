@@ -17,6 +17,7 @@
 - **Résilience du lot** : une panique dans un worker projet est convertie en échec local (`audit_verdict: "fail"`), le reste du lot continue et `POST_DONE` est toujours émis.
 - **Lecture `.ecproj`** : `keys()` et `vec3()` acceptent les vecteurs/keyframes 2D (`[x, y]` complété par `z = 0`), la projection et les offsets parents utilisent `Scale` X et Y, et `null_parent` reflète le type réel du parent même sans groupe `Transform`.
 - **Analyse média bornée et robuste** : `cropdetect` vérifie le code de sortie de `ffmpeg` (un échec devient une revue motivée, jamais `Ok(vec![])`) ; les scans de bandes et le détecteur natif vérifient les dimensions non nulles, drainent `stderr` et enregistrent `ffmpeg` dans `ChildGuard` (groupe de processus dédié). Pour A1, la fenêtre `cropdetect`/`native_letterbox` reste dans `[segment.start, segment.end]` : un segment plus court que 0,2 s passe directement en revue.
+- **A2 structuré et borné (D-093)** : chaque décision A2 porte un `details.reason_code` additif stable ; le triage et les priors d'émission ne lisent plus le texte français. Un segment keyframé ou des échelles hétérogènes déclenchent la revue avant tout scan `band_candidates` (y compris le pré-calcul de l'overlap). Le décodage des 12 frames OCR s'effectue hors du `Mutex<A2OcrRuntime>` et le verrou matériel CUDA n'est conservé qu'après chargement complet des deux moteurs ; un échec libère le verrou avant le repli CPU.
 - **Réglages validés** : `validate_common` exige `a1_margin` et `a2_margin` finis et ≥ 1, `a2_ocr_threads > 0`, `steps.default_timeout_s > 0` et `steps.step6.confidence_weight` fini dans `[0, 1]`.
 
 ## Les modules A1 à A7
@@ -75,4 +76,4 @@ Avec `direct = true` et un profil vidéo 1920×1080 / 25 fps / H.264 :
 - Code : `crates/workflow-steps/src/post/`, `crates/workflow-steps/src/template.rs`, `crates/workflow-core/src/mission.rs`
 - Bilans détaillés et mesures : `docs/lots/LOT-9-POST-STEP8.md`, `docs/lots/LOT-11-A1-VETO-LATERAL.md`, `docs/lots/LOT-12-A7-MISSIONS.md`, `docs/lots/LOT-12.1-PARSEUR-ALIAS-TAIL.md`, `docs/lots/LOT-12.2-BANQUE-CENTRALE.md`, `docs/lots/LOT-12.3-BENCHMARK-QA-MOV.md`
 - Contrat API email : `docs/architecture/CONTRAT-EMAIL-PROXY.md`
-- Décisions : D-051, D-055, D-056, D-058, D-060, D-062, D-063, D-064–D-069, D-080, D-082, D-083, D-087, D-090
+- Décisions : D-051, D-055, D-056, D-058, D-060, D-062, D-063, D-064–D-069, D-080, D-082, D-083, D-087, D-090, D-093

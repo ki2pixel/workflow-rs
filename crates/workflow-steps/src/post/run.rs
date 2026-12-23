@@ -1063,16 +1063,17 @@ fn run_post_project_inner(
         // douze ffmpeg de seek ne concurrencent les cropdetect. Sans OCR, le
         // scan et A1 restent lancés ensemble.
         let a2_prepare_start = Instant::now();
-        let prepared_bands = if can_overlap && options.a2_ocr {
-            a2::prepare_band_candidates(
-                &options.ffmpeg,
-                video.as_deref(),
-                specs.as_ref(),
-                options.a2_band_threads,
-            )
-        } else {
-            None
-        };
+        let prepared_bands =
+            if can_overlap && options.a2_ocr && !a2::segment_geometry_blocked(&segments) {
+                a2::prepare_band_candidates(
+                    &options.ffmpeg,
+                    video.as_deref(),
+                    specs.as_ref(),
+                    options.a2_band_threads,
+                )
+            } else {
+                None
+            };
         let mut precomputed_frames = None;
         let ocr_runtime_available = options
             .a2_ocr_onnxruntime

@@ -10,24 +10,35 @@ use crate::post::detect;
 use crate::qa::model::{Stage0Thresholds, QA_SCHEMA_VERSION};
 use crate::qa::{face, ocr, QaOptions};
 use crate::vision::dino;
-use crate::vision::source_logo::{SourceLogoCatalog, CATALOG_FILENAME};
+use crate::vision::source_logo::{resolve_reference_path, SourceLogoCatalog, CATALOG_FILENAME};
 use anyhow::{Context, Result};
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 
 /// À incrémenter dès qu'un changement de code modifie les résultats pour les
 /// mêmes export, projet, modèles et options (préprocessing OCR, seuils…).
-const CACHE_VERSION: u32 = 12;
+const CACHE_VERSION: u32 = 13;
 
 /// Empreinte complète : hash de l'export puis empreinte des autres entrées.
 pub fn fingerprint(video: &Path, project: Option<&Path>, options: &QaOptions) -> Result<String> {
     let export_sha256 = detect::sha256_file(video)
         .with_context(|| format!("hachage SHA-256 de {}", video.display()))?;
-    fingerprint_from_export(&export_sha256, project, options)
+    fingerprint_from_export_with_video(Some(video), &export_sha256, project, options)
 }
 
 /// Variante utilisée par `run_qa`, qui a déjà hashé l'export.
 pub fn fingerprint_from_export(
+    export_sha256: &str,
+    project: Option<&Path>,
+    options: &QaOptions,
+) -> Result<String> {
+    fingerprint_from_export_with_video(None, export_sha256, project, options)
+}
+
+/// Variante avec le chemin de la vidéo, nécessaire pour retrouver un sidecar
+/// de mission placé dans `<dossier_video>/docs/`.
+pub fn fingerprint_from_export_with_video(
+    video: Option<&Path>,
     export_sha256: &str,
     project: Option<&Path>,
     options: &QaOptions,
@@ -37,14 +48,7 @@ pub fn fingerprint_from_export(
             .with_context(|| format!("hachage SHA-256 de {}", path.display()))?,
         None => "none".to_string(),
     };
-    let mission_sidecar_hash = match project {
-        Some(path) => super::find_mission_sidecar_for_project(path)
-            .map(|sidecar| detect::sha256_file(&sidecar))
-            .transpose()
-            .with_context(|| format!("hachage du sidecar de mission de {}", path.display()))?
-            .unwrap_or_else(|| "none".into()),
-        None => "none".into(),
-    };
+    let mission_sidecar_hash = mission_sidecar_hash(video, project, options)?;
     let thresholds = Stage0Thresholds::default();
     let canonical = format!(
         "cache_version={CACHE_VERSION}\n\
@@ -104,6 +108,31 @@ pub fn fingerprint_from_export(
         thresholds.short_segment_finding_s,
     );
     Ok(sha256_text(&canonical))
+}
+
+/// Le sidecar de mission explicite prime, sinon on reprend exactement la
+/// résolution QA (projet puis dossier vidéo). Son contenu doit invalider le
+/// cache : une décision A7 modifiée change les contrôles `mission_overlays`.
+fn mission_sidecar_hash(
+    video: Option<&Path>,
+    project: Option<&Path>,
+    options: &QaOptions,
+) -> Result<String> {
+    let sidecar = match options.mission_sidecar.as_ref() {
+        Some(path) => Some(path.clone()),
+        None => match video {
+            Some(video) => super::find_mission_sidecar(video, project),
+            None => project.and_then(super::find_mission_sidecar_for_project),
+        },
+    };
+    let Some(sidecar) = sidecar else {
+        return Ok("none".into());
+    };
+    if !sidecar.is_file() {
+        return Ok("missing".into());
+    }
+    detect::sha256_file(&sidecar)
+        .with_context(|| format!("hachage du sidecar de mission de {}", sidecar.display()))
 }
 
 fn model_hash(options: &QaOptions, filename: &str) -> Result<String> {
@@ -171,14 +200,19 @@ fn source_logo_references_hash(options: &QaOptions) -> Result<String> {
         return Ok("missing".into());
     }
     let mut hasher = Sha256::new();
-    for path in catalog.reference_crops(&root) {
-        hasher.update(path.to_string_lossy().as_bytes());
-        match std::fs::read(&path) {
-            Ok(bytes) => {
-                hasher.update((bytes.len() as u64).to_le_bytes());
-                hasher.update(&bytes);
+    for emission in &catalog.emissions {
+        for variant in &emission.variants {
+            // Seul le chemin logique du catalogue est haché : déplacer le
+            // dossier de références ne doit pas invalider le cache.
+            hasher.update(variant.crop.as_bytes());
+            let path = resolve_reference_path(&root, &variant.crop);
+            match std::fs::read(&path) {
+                Ok(bytes) => {
+                    hasher.update((bytes.len() as u64).to_le_bytes());
+                    hasher.update(&bytes);
+                }
+                Err(_) => hasher.update(b"missing"),
             }
-            Err(_) => hasher.update(b"missing"),
         }
     }
     Ok(format!("{:x}", hasher.finalize()))
@@ -289,6 +323,90 @@ mod tests {
         let mut changed = options();
         changed.template_prefixes = vec!["SDM - ".to_string()];
         assert_ne!(base, fingerprint(&video, None, &changed).unwrap());
+    }
+
+    #[test]
+    fn fingerprint_changes_with_explicit_mission_sidecar() {
+        let dir = tempdir().unwrap();
+        let video = dir.path().join("export.mp4");
+        let sidecar = dir.path().join("explicit_mission.json");
+        fs::write(&video, b"video").unwrap();
+        fs::write(&sidecar, br#"{"mission":{"decision":"noop"}}"#).unwrap();
+        let mut options = options();
+        options.mission_sidecar = Some(sidecar.clone());
+        let first = fingerprint(&video, None, &options).unwrap();
+        fs::write(&sidecar, br#"{"mission":{"decision":"apply"}}"#).unwrap();
+        let second = fingerprint(&video, None, &options).unwrap();
+        assert_ne!(first, second);
+    }
+
+    #[test]
+    fn fingerprint_changes_with_video_folder_mission_sidecar() {
+        let dir = tempdir().unwrap();
+        let video = dir.path().join("export_9x16.mp4");
+        let docs = dir.path().join("docs");
+        fs::create_dir_all(&docs).unwrap();
+        fs::write(&video, b"video").unwrap();
+        let sidecar = docs.join("export_mission.json");
+        fs::write(
+            &sidecar,
+            br#"{"project_stem":"export","mission":{"decision":"noop"}}"#,
+        )
+        .unwrap();
+        let first = fingerprint(&video, None, &options()).unwrap();
+        fs::write(
+            &sidecar,
+            br#"{"project_stem":"export","mission":{"decision":"review"}}"#,
+        )
+        .unwrap();
+        let second = fingerprint(&video, None, &options()).unwrap();
+        assert_ne!(first, second);
+    }
+
+    #[test]
+    fn fingerprint_source_logo_references_ignores_root_path_but_tracks_content() {
+        let dir = tempdir().unwrap();
+        let video = dir.path().join("export.mp4");
+        fs::write(&video, b"video").unwrap();
+        let catalog = dir.path().join("source_logos.toml");
+        fs::write(
+            &catalog,
+            r#"
+schema = 1
+source_resolution = [1920, 1080]
+
+[[emissions]]
+name = "66 Minutes"
+channel = "M6"
+position = "bottom_left"
+bbox = [91, 846, 298, 1026]
+
+[[emissions.variants]]
+crop = "66_Minutes/crop.png"
+bbox = [91, 846, 298, 1026]
+"#,
+        )
+        .unwrap();
+        let root_one = dir.path().join("refs-one");
+        let root_two = dir.path().join("refs-two");
+        for root in [&root_one, &root_two] {
+            let crop = root.join("66_Minutes").join("crop.png");
+            fs::create_dir_all(crop.parent().unwrap()).unwrap();
+            fs::write(&crop, b"png-one").unwrap();
+        }
+        let mut options = options();
+        options.source_logo_visual = true;
+        options.source_logo_catalog = Some(catalog.clone());
+        options.source_logo_references = Some(root_one.clone());
+        let first = fingerprint(&video, None, &options).unwrap();
+        options.source_logo_references = Some(root_two.clone());
+        let moved = fingerprint(&video, None, &options).unwrap();
+        assert_eq!(first, moved);
+
+        let crop = root_two.join("66_Minutes").join("crop.png");
+        fs::write(&crop, b"png-two").unwrap();
+        let changed = fingerprint(&video, None, &options).unwrap();
+        assert_ne!(moved, changed);
     }
 
     #[test]

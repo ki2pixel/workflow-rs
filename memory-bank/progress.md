@@ -2,17 +2,17 @@
 
 ## Statut actuel
 
-| Composant | État au 2026-12-22 | Référence |
+| Composant | État au 2026-12-23 | Référence |
 | --- | --- | --- |
 | Pipeline STEP1 → STEP8 | Huit étapes portées et validées ; STEP1 conformise toute vidéo non préservée en 1920×1080 (4K/720p redimensionnés, D-088) ; STEP7 publie et archive, STEP8 est headless (`effectcraft-cli`, D-081). | `docs/lots/LOT-*.md`, `parity/DRIFT.md` |
 | Post-traitement A5/A6/A7 | A5/A6 en production depuis D-032 ; A7 résout les missions, la banque centrale, le masque QA MOV (D-064 → D-067) et reprend un asset local corrompu sur la banque (D-069). Garde-fous Corpus 4 activés (D-083) : fallback A7 (préfixes régie + matching flou `b6ec066`), natif A1, prior 66 Minutes, triage A2 et priors UJUD/Marseillais. Depuis D-090, un numéro de lot réutilisé est départagé par le titre de la vidéo (A7 et `SdmTemplateIndex`), jamais par récence. Brut jamais modifié ; `_assist.ecproj` publié hors `--report-only`. | `docs/lots/LOT-9-POST-STEP8.md`, `docs/lots/LOT-12*.md`, D-083, D-090 |
 | Bypass SDM/LPHDF | Bascule directe opt-in pour les profils 1920×1080 25 fps H.264 ; préfixes `M6 - SDM - `, `SDM - ` et `W9 - LPHDF` ; depuis D-080, une mission non ambiguë demandant exclusivement `sdm.png` déclenche aussi le template sans préfixe (lot 216) ; depuis D-090, un lot réutilisé est départagé par le titre. | D-034, D-035, D-061, D-080, D-090 |
 | Ingestion | Webhook Rust, normalisation d'URL, historique SQLite, téléchargements R2/Dropbox ; moniteur Rust unique (legacy archivé, D-086). Audit P1 remédié (D-070) : anti-SSRF sur IP littérales et redirections, `parking_lot`, SQLite hors workers Tokio, `fsync` des archives. Audit P2/P3 remédié (D-071) : chemins dérivés de `paths.base`, purge d'orphelins ciblée, PID du verrou. | `docs/lots/LOT-8-INGESTION.md`, `docs/validation/audits/2026-11-16-audit-backend-rust.md` |
 | Serveur `:5019` | axum, une étape à la fois (409), arrêt `stopping` puis SIGTERM/SIGKILL, progression temps réel STEP3 (`YAMNET_PROGRESS`/`ECAPA_PROGRESS`), UI Vuexy v10.11.1 (`D-084`, `D-085`) ; backend Rust unique, legacy Python archivé (D-086) ; port `5019` (Bitwarden `Icons` sur `5004`), `bind` avant webhook et `source_step1` vérifié (D-089). | `docs/lots/LOT-5-ORCHESTRATOR.md`, `assets/web/README.md`, D-089 |
-| QA read-only | Schéma `1.5.0`, cache 12, masque des `.mov` alpha (12–24 frames), DINOv2 actif par défaut (opt-out). | D-049, D-051, D-067 |
+| QA read-only | Schéma `1.5.0`, cache 13 (sidecar de mission résolu et références hachées sans chemin absolu), masque des `.mov` alpha (12–24 frames), DINOv2 actif par défaut (opt-out), Stage 0 corrigé (sonde unique, `template_a6` actif + D-080, `mission_overlays`, gel séquentiel). | D-049, D-051, D-067, D-093 |
 | Parité | STEP2/3/4 à `1e-6`, shadow `162/162`, CSV/JSON contractuels préservés. | `parity/DRIFT.md`, `docs/validation/VALIDATION-STEP1-8.md` |
-| Tests et outillage | 864 tests listés (862 exécutés + 2 ignorés), `fmt`, `clippy -D warnings` et build release verts ; pas de CI. | `AGENTS.md` |
-| Standards agents | `codingstandards.md`, `pipeline-standards.md` et `test-strategy.md` alignés sur `template`, `post/`, `qa/`, `vision/`, les sous-commandes CLI, `D-062` → `D-090` et 864 tests. | D-072, D-073, D-086, D-088, D-089, D-090 |
+| Tests et outillage | 904 tests listés (902 exécutés + 2 ignorés), `fmt`, `clippy -D warnings` et build release verts ; pas de CI. | `AGENTS.md` |
+| Standards agents | `codingstandards.md`, `pipeline-standards.md` et `test-strategy.md` alignés sur `template`, `post/`, `qa/`, `vision/`, les sous-commandes CLI, `D-062` → `D-093` et 904 tests. | D-072, D-073, D-086, D-088, D-089, D-090, D-093 |
 
 - Backend de production : Rust `:5019` headless via `scripts/switch-rust.sh` ;
   interface web Vuexy `assets/web` uniquement (D-028, D-085).

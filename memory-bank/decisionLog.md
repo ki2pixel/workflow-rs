@@ -4,7 +4,7 @@ Ce document enregistre les décisions architecturales et techniques durables de
 workflow-rs. Les écarts de comportement legacy sont détaillés dans
 `parity/DRIFT.md`.
 
-> **Politique de conservation** : les décisions actives D-041 → D-091 restent
+> **Politique de conservation** : les décisions actives D-041 → D-093 restent
 > en texte intégral. L'historique de bootstrap, les audits d'octobre 2026, les
 > décisions fondatrices D-028 → D-040 et les brouillons D-058 sont conservés
 > dans
@@ -17,13 +17,20 @@ workflow-rs. Les écarts de comportement legacy sont détaillés dans
 
 | Bloc | Décisions | Emplacement |
 | --- | --- | --- |
-| Journal actif récent | D-091 → D-060 | ci-dessous |
+| Journal actif récent | D-093 → D-060 | ci-dessous |
 | Journal actif consolidé | D-058 → D-041 | ci-dessous |
 | Numéro réservé | D-059 (option C A1, non ouverte) | voir D-058 |
 | Fondations, QA et bypass | D-040 → D-028 | [archive](file:///home/kidpixel/workflow-rs/memory-bank/archives/decisionLog-archive-2026-10.md) |
 | Écarts legacy | D-027 → D-001 | tableau ci-dessous ; détail `parity/DRIFT.md` |
 | Bootstrap, migration et audits | 2026-10-22 → 2026-10-24 | archive |
 | Brouillons D-058 | calibration v2, proposition | archive |
+
+## 2026-12-23 — D-093 : durcissement OCR A2 et cache/contrôles QA (AUD-BE-47, 53)
+
+- **A2 (AUD-BE-47)** : `A2OcrRuntime::engines` n'installe `self.lock = Some(lock)` qu'après le chargement complet de `DetEngine` et `RecEngine` en CUDA ; tout échec libère immédiatement le `HardwareLock` avant le repli CPU. `collect_ocr_evidence` extrait les 12 frames hors du `Mutex<A2OcrRuntime>` (cache partagé `Rc`, frames préchargées empruntées, extraction séquentielle/parallèle possédée), vérifie le minimum de frames, puis prend le verrou pour l'OCR. Chaque décision A2 reçoit un `details.reason_code` additif stable ; `triage_reviews` et `apply_emission_prior` lisent ce code au lieu du texte français. Les segments keyframés ou les échelles hétérogènes court-circuitent avant `band_candidates` (et avant `prepare_band_candidates` en overlap).
+- **QA (AUD-BE-53)** : `CACHE_VERSION` passe à **13**. La clé de cache hache le sidecar de mission effectif (`options.mission_sidecar` explicite, sinon découverte projet/dossier vidéo) et les crops de logos source par chemin logique du catalogue + contenu, sans chemin absolu. `source_logo::run_with_tools` lit le masque d'overlays avec les binaires configurés (`options.ffmpeg`/`options.ffprobe`). Stage 0 : `parse_black_freeze` apparie les événements `freezedetect` séquentiellement ; `template_a6` exige un calque actif `sdm.png` dans la composition et suit D-080 via le sidecar de mission (exclusivement `sdm.png`, hors `no_logo`) ; `check_mission` ne conclut au `pass` pour un `review` que si les seuls manques sont `known_absent` sans autre `reason` ; `probe_specs` mutualise vidéo et codec audio en un seul `ffprobe` (`detect::probe_video_with_audio`).
+- **Tests** : raison structurée (triage/prior), court-circuit A2 sans `ffmpeg`, libération du verrou CUDA, OCR hors mutex, cache sidecar explicite/dossier vidéo, références déplacées, binaires `source_logo`, gel séquentiel, `template_a6` (calque actif/mission/`no_logo`), `mission_overlays` (`known_absent` + autre raison), sonde unique.
+- **Références** : `crates/workflow-steps/src/post/{a2,run,detect}.rs`, `crates/workflow-steps/src/qa/{cache,mod,source_logo,stage0}.rs`, `docs/pipeline/{09-post-step8,10-qa}.md`, `AGENTS.md`, `.agents/rules/pipeline-standards.md`.
 
 ## 2026-12-23 — D-092 : parité STEP4 `mouthOpen` et durcissement STEP3/STEP4 (AUD-BE-31, 32, 33)
 

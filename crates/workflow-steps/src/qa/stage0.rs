@@ -13,6 +13,7 @@ use crate::qa::model::{
 };
 use anyhow::{bail, Context, Result};
 use regex::Regex;
+use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::OnceLock;
@@ -93,6 +94,7 @@ pub fn run_stage0(
             &specs,
             video,
             &options.template_prefixes,
+            options.mission_sidecar.as_deref(),
             &options.thresholds,
         )?;
         checks.extend(project_check.checks);
@@ -132,8 +134,7 @@ fn elapsed_ms(started: Instant) -> u64 {
 }
 
 fn probe_specs(ffprobe: &Path, video: &Path) -> Result<QaSpecs> {
-    let video_specs = detect::probe_video(ffprobe, video)?;
-    let audio_codec = probe_audio_codec(ffprobe, video)?;
+    let (video_specs, audio_codec) = detect::probe_video_with_audio(ffprobe, video)?;
     Ok(QaSpecs {
         width: video_specs.width,
         height: video_specs.height,
@@ -143,32 +144,6 @@ fn probe_specs(ffprobe: &Path, video: &Path) -> Result<QaSpecs> {
         duration_s: video_specs.duration_s,
         bit_rate: video_specs.bit_rate,
         size_bytes: video_specs.size_bytes,
-    })
-}
-
-fn probe_audio_codec(ffprobe: &Path, video: &Path) -> Result<String> {
-    let output = Command::new(ffprobe)
-        .args([
-            "-v",
-            "error",
-            "-select_streams",
-            "a:0",
-            "-show_entries",
-            "stream=codec_name",
-            "-of",
-            "default=noprint_wrappers=1:nokey=1",
-        ])
-        .arg(video)
-        .output()
-        .with_context(|| format!("ffprobe audio en échec pour {}", video.display()))?;
-    if !output.status.success() {
-        return Ok("none".into());
-    }
-    let codec = String::from_utf8_lossy(&output.stdout).trim().to_string();
-    Ok(if codec.is_empty() {
-        "none".into()
-    } else {
-        codec
     })
 }
 
@@ -242,27 +217,39 @@ fn check_mission(sidecar: Option<&Path>, project: Option<&Path>) -> Vec<QaCheck>
         })
         .unwrap_or_default();
 
-    if decision == "review" && !missing.is_empty() {
-        let names: Vec<&str> = missing
+    if decision == "review" {
+        if !missing.is_empty() {
+            let names: Vec<&str> = missing
+                .iter()
+                .filter_map(serde_json::Value::as_str)
+                .filter(|name| !known_absent.contains(name))
+                .collect();
+            if !names.is_empty() {
+                return vec![QaCheck::warn(
+                    "mission_overlays",
+                    format!("assets de mission manquants: {names:?}"),
+                )];
+            }
+        }
+        let other_reasons: Vec<&str> = reasons
             .iter()
-            .filter_map(serde_json::Value::as_str)
-            .filter(|name| !known_absent.contains(name))
+            .copied()
+            .filter(|reason| *reason != "known_absent")
             .collect();
-        if names.is_empty() {
+        if !missing.is_empty() && other_reasons.is_empty() {
             return vec![QaCheck::pass(
                 "mission_overlays",
                 format!("absences volontaires uniquement: {known_absent:?}"),
             )];
         }
+        let display: &[&str] = if other_reasons.is_empty() {
+            &reasons
+        } else {
+            &other_reasons
+        };
         return vec![QaCheck::warn(
             "mission_overlays",
-            format!("assets de mission manquants: {names:?}"),
-        )];
-    }
-    if decision == "review" {
-        return vec![QaCheck::warn(
-            "mission_overlays",
-            format!("décision A7 en revue: {reasons:?}"),
+            format!("décision A7 en revue: {display:?}"),
         )];
     }
     if no_logo {
@@ -549,41 +536,56 @@ pub fn parse_black_freeze(log: &str, duration_s: f64) -> (Vec<Interval>, Vec<Int
         })
         .collect::<Vec<_>>();
 
-    let starts = freeze_start_regex()
-        .captures_iter(log)
-        .filter_map(|captures| captures.get(1)?.as_str().parse::<f64>().ok())
-        .collect::<Vec<_>>();
-    let ends = freeze_end_regex()
-        .captures_iter(log)
-        .filter_map(|captures| captures.get(1)?.as_str().parse::<f64>().ok())
-        .collect::<Vec<_>>();
-    let durations = freeze_duration_regex()
-        .captures_iter(log)
-        .filter_map(|captures| captures.get(1)?.as_str().parse::<f64>().ok())
-        .collect::<Vec<_>>();
-
-    let freezes = starts
-        .iter()
-        .enumerate()
-        .map(|(index, start)| {
-            let end = ends
-                .get(index)
-                .copied()
-                .or_else(|| durations.get(index).map(|duration| start + duration));
-            let duration = durations
-                .get(index)
-                .copied()
-                .or_else(|| end.map(|end| (end - start).max(0.0)))
-                .unwrap_or_else(|| (duration_s - start).max(0.0));
-            Interval {
-                start: round_to(*start, 3),
-                end: end.map(|end| round_to(end, 3)),
-                duration: round_to(duration.max(0.0), 3),
+    // Un événement de gel est délimité par ses lignes successives. Les
+    // collectes globales par index désalignaient les durées lorsqu'un
+    // événement intermédiaire n'en émettait pas.
+    let mut freezes = Vec::new();
+    let mut current: Option<(f64, Option<f64>, Option<f64>)> = None;
+    for line in log.lines() {
+        if let Some(start) = freeze_start_regex()
+            .captures(line)
+            .and_then(|captures| captures.get(1)?.as_str().parse::<f64>().ok())
+        {
+            if let Some(previous) = current.take() {
+                freezes.push(freeze_interval(previous, duration_s));
             }
-        })
-        .collect::<Vec<_>>();
+            current = Some((start, None, None));
+        } else if let Some(duration) = freeze_duration_regex()
+            .captures(line)
+            .and_then(|captures| captures.get(1)?.as_str().parse::<f64>().ok())
+        {
+            if let Some((_, event_duration, _)) = current.as_mut() {
+                *event_duration = Some(duration);
+            }
+        } else if let Some(end) = freeze_end_regex()
+            .captures(line)
+            .and_then(|captures| captures.get(1)?.as_str().parse::<f64>().ok())
+        {
+            if let Some((_, _, event_end)) = current.as_mut() {
+                *event_end = Some(end);
+            }
+        }
+    }
+    if let Some(previous) = current {
+        freezes.push(freeze_interval(previous, duration_s));
+    }
 
     (blacks, freezes)
+}
+
+fn freeze_interval(
+    (start, recorded_duration, recorded_end): (f64, Option<f64>, Option<f64>),
+    duration_s: f64,
+) -> Interval {
+    let end = recorded_end.or_else(|| recorded_duration.map(|duration| start + duration));
+    let duration = recorded_duration
+        .or_else(|| end.map(|end| (end - start).max(0.0)))
+        .unwrap_or_else(|| (duration_s - start).max(0.0));
+    Interval {
+        start: round_to(start, 3),
+        end: end.map(|end| round_to(end, 3)),
+        duration: round_to(duration.max(0.0), 3),
+    }
 }
 
 fn black_regex() -> &'static Regex {
@@ -705,6 +707,80 @@ pub fn check_black_freeze(
     (checks, findings)
 }
 
+/// `sdm.png` doit être un calque actif de la composition, pas seulement un
+/// asset présent dans le chutier `items`. Un calque désactivé ou hors de
+/// l'intervalle de composition ne compte pas.
+fn has_active_sdm_layer(doc: &Value, duration_s: f64) -> bool {
+    let Ok(comp) = ecproj::comp(doc) else {
+        return false;
+    };
+    let Some(layers) = comp.get("layers").and_then(Value::as_array) else {
+        return false;
+    };
+    let expected = workflow_core::mission::filename_key("sdm.png");
+    layers.iter().any(|layer| {
+        layer
+            .get("name")
+            .and_then(Value::as_str)
+            .is_some_and(|name| workflow_core::mission::filename_key(name) == expected)
+            && layer.get("enabled").and_then(Value::as_bool) != Some(false)
+            && layer_overlaps_composition(layer, duration_s)
+    })
+}
+
+fn layer_overlaps_composition(layer: &Value, duration_s: f64) -> bool {
+    let start =
+        layer.get("in_point").and_then(Value::as_f64).unwrap_or(0.0) / ecproj::TICKS_PER_SECOND;
+    let end = layer
+        .get("out_point")
+        .and_then(Value::as_f64)
+        .map(|ticks| ticks / ecproj::TICKS_PER_SECOND)
+        .unwrap_or(duration_s.max(0.0));
+    if duration_s > 0.0 {
+        start < duration_s && end > 0.0 && end > start
+    } else {
+        end > start
+    }
+}
+
+/// D-080 : une mission qui demande exclusivement `sdm.png` déclenche le
+/// template A6 même sans préfixe dans le nom. Le sidecar A7 reflète la
+/// demande normalisée (`requested`).
+fn mission_requests_sdm_template(sidecar: Option<&Path>) -> bool {
+    let Some(sidecar) = sidecar else {
+        return false;
+    };
+    let Some(value) = std::fs::read(sidecar)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+    else {
+        return false;
+    };
+    let Some(mission) = value.get("mission") else {
+        return false;
+    };
+    if mission
+        .get("no_logo")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+    {
+        return false;
+    }
+    let Some(requested) = mission.get("requested").and_then(Value::as_array) else {
+        return false;
+    };
+    let mut keys: Vec<String> = requested
+        .iter()
+        .filter_map(Value::as_str)
+        .filter_map(|name| Path::new(name).file_name().and_then(|name| name.to_str()))
+        .map(workflow_core::mission::filename_key)
+        .filter(|key| !key.is_empty())
+        .collect();
+    keys.sort();
+    keys.dedup();
+    keys.len() == 1 && keys[0] == workflow_core::mission::filename_key("sdm.png")
+}
+
 #[derive(Debug, Clone)]
 struct ProjectCheck {
     checks: Vec<QaCheck>,
@@ -719,6 +795,7 @@ fn check_project(
     specs: &QaSpecs,
     video: &Path,
     template_prefixes: &[String],
+    mission_sidecar: Option<&Path>,
     thresholds: &Stage0Thresholds,
 ) -> Result<ProjectCheck> {
     let doc = match ecproj::load(project) {
@@ -768,7 +845,7 @@ fn check_project(
         }
     };
     let segments = ecproj::segments(&doc).unwrap_or_default();
-    let has_sdm_logo = ecproj::find_item_by_name(&doc, "sdm.png", "Footage").is_some();
+    let has_sdm_logo = has_active_sdm_layer(&doc, meta.duration);
     let mut checks = vec![QaCheck::pass(
         "project_readable",
         format!(
@@ -812,30 +889,41 @@ fn check_project(
         .file_stem()
         .and_then(|stem| stem.to_str())
         .unwrap_or_default();
-    let matched = template_prefixes
+    let prefix_matched = template_prefixes
         .iter()
         .any(|prefix| !prefix.is_empty() && stem.starts_with(prefix.as_str()));
-    if !matched {
+    let mission_matched = mission_requests_sdm_template(mission_sidecar);
+    if !prefix_matched && !mission_matched {
         checks.push(QaCheck::not_applicable(
             "template_a6",
             "projet hors template SDM",
         ));
-    } else if has_sdm_logo {
-        checks.push(QaCheck::pass("template_a6", "sdm.png présent"));
     } else {
-        checks.push(QaCheck::fail(
-            "template_a6",
-            "sdm.png absent alors que le préfixe SDM est présent",
-        ));
-        findings.push(QaFinding::new(
-            DefectType::TemplateLogoMissing,
-            0.0,
-            None,
-            Severity::High,
-            1.0,
-            "stage0",
-            "template SDM sans sdm.png",
-        ));
+        let trigger = if prefix_matched {
+            "préfixe SDM"
+        } else {
+            "mission sdm.png"
+        };
+        if has_sdm_logo {
+            checks.push(QaCheck::pass(
+                "template_a6",
+                format!("sdm.png actif dans la composition ({trigger})"),
+            ));
+        } else {
+            checks.push(QaCheck::fail(
+                "template_a6",
+                format!("sdm.png absent des calques actifs ({trigger})"),
+            ));
+            findings.push(QaFinding::new(
+                DefectType::TemplateLogoMissing,
+                0.0,
+                None,
+                Severity::High,
+                1.0,
+                "stage0",
+                "template SDM sans calque actif sdm.png",
+            ));
+        }
     }
 
     let structure = ProjectStructure {
@@ -1139,6 +1227,7 @@ mod tests {
             &specs(),
             Path::new("clip_9x16.mp4"),
             &crate::post::a6::default_prefixes(),
+            None,
             &Stage0Thresholds::default(),
         )
         .unwrap();
@@ -1324,6 +1413,7 @@ mod tests {
                 &specs(),
                 Path::new(&video),
                 &crate::post::a6::default_prefixes(),
+                None,
                 &Stage0Thresholds::default(),
             )
             .unwrap();
@@ -1336,5 +1426,219 @@ mod tests {
                 .iter()
                 .any(|item| item.defect_type == DefectType::TemplateLogoMissing));
         }
+    }
+
+    #[test]
+    fn parse_black_freeze_pairs_freeze_events_sequentially() {
+        let log = "\
+[freezedetect @ 0x2] lavfi.freezedetect.freeze_start: 1.0
+[freezedetect @ 0x2] lavfi.freezedetect.freeze_end: 2.0
+[freezedetect @ 0x2] lavfi.freezedetect.freeze_start: 10.0
+[freezedetect @ 0x2] lavfi.freezedetect.freeze_duration: 0.5
+[freezedetect @ 0x2] lavfi.freezedetect.freeze_end: 10.5
+";
+        let (_, freezes) = parse_black_freeze(log, 20.0);
+        assert_eq!(freezes.len(), 2);
+        assert_eq!(freezes[0].start, 1.0);
+        assert_eq!(freezes[0].end, Some(2.0));
+        assert_eq!(freezes[0].duration, 1.0);
+        assert_eq!(freezes[1].start, 10.0);
+        assert_eq!(freezes[1].end, Some(10.5));
+        assert_eq!(freezes[1].duration, 0.5);
+    }
+
+    #[test]
+    fn probe_specs_uses_one_ffprobe_call_for_video_and_audio() {
+        let dir = tempdir().unwrap();
+        let counter = dir.path().join("calls");
+        let ffprobe = dir.path().join("ffprobe");
+        crate::test_support::write_executable(
+            &ffprobe,
+            &format!(
+                "#!/bin/sh\nprintf 'call\\n' >> '{}'\ncat <<'EOF'\n{{\"streams\":[{{\"codec_type\":\"video\",\"codec_name\":\"h264\",\"width\":1080,\"height\":1920,\"r_frame_rate\":\"25/1\",\"bit_rate\":\"10000000\"}},{{\"codec_type\":\"audio\",\"codec_name\":\"aac\"}}],\"format\":{{\"duration\":\"10.0\",\"bit_rate\":\"10000000\",\"size\":\"12500000\"}}}}\nEOF\n",
+                counter.display()
+            ),
+        );
+        let video = dir.path().join("export.mp4");
+        fs::write(&video, b"video").unwrap();
+        let specs = probe_specs(&ffprobe, &video).unwrap();
+        assert_eq!(specs.width, 1080);
+        assert_eq!(specs.height, 1920);
+        assert_eq!(specs.video_codec, "h264");
+        assert_eq!(specs.audio_codec, "aac");
+        assert_eq!(specs.fps, 25.0);
+        let calls = fs::read_to_string(&counter).unwrap();
+        assert_eq!(calls.lines().count(), 1);
+    }
+
+    fn project_with_sdm_layer(enabled: Option<bool>) -> Value {
+        let mut document = project_fixture();
+        document["items"]["28"] = json!({
+            "name": "sdm.png",
+            "kind": {"type": "Footage", "width": 1080, "height": 1920}
+        });
+        if let Some(enabled) = enabled {
+            let comp = document["items"]["2"]["kind"].as_object_mut().unwrap();
+            let layers = comp["layers"].as_array_mut().unwrap();
+            layers.insert(
+                0,
+                json!({
+                    "id": 900,
+                    "name": "sdm.png",
+                    "enabled": enabled,
+                    "source": {"type": "Footage", "item": 28},
+                    "start_time": 0,
+                    "in_point": 0,
+                    "out_point": 2540160000000_i64,
+                    "props": {"children": []}
+                }),
+            );
+        }
+        document
+    }
+
+    #[test]
+    fn template_a6_requires_an_active_composition_layer_not_only_the_item() {
+        let dir = tempdir().unwrap();
+        let project = dir.path().join("sdm_9x16.ecproj");
+        for (enabled, expected) in [
+            (None, QaStatus::Fail),
+            (Some(false), QaStatus::Fail),
+            (Some(true), QaStatus::Pass),
+        ] {
+            let document = project_with_sdm_layer(enabled);
+            fs::write(&project, serde_json::to_vec(&document).unwrap()).unwrap();
+            let check = check_project(
+                &project,
+                &specs(),
+                Path::new("SDM - clip_9x16.mp4"),
+                &crate::post::a6::default_prefixes(),
+                None,
+                &Stage0Thresholds::default(),
+            )
+            .unwrap();
+            assert_eq!(
+                check
+                    .checks
+                    .iter()
+                    .find(|item| item.id == "template_a6")
+                    .unwrap()
+                    .status,
+                expected,
+                "enabled={enabled:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn template_a6_follows_mission_sidecar_without_name_prefix() {
+        let dir = tempdir().unwrap();
+        let project = dir.path().join("clip_9x16.ecproj");
+        let sidecar = dir.path().join("clip_mission.json");
+        let write_sidecar = |requested: &[&str], no_logo: bool| {
+            fs::write(
+                &sidecar,
+                serde_json::to_vec(&json!({
+                    "project_stem": "clip",
+                    "mission": {
+                        "requested": requested,
+                        "no_logo": no_logo,
+                        "decision": "noop"
+                    }
+                }))
+                .unwrap(),
+            )
+            .unwrap();
+        };
+
+        write_sidecar(&["sdm.png"], false);
+        fs::write(
+            &project,
+            serde_json::to_vec(&project_with_sdm_layer(Some(true))).unwrap(),
+        )
+        .unwrap();
+        let check = check_project(
+            &project,
+            &specs(),
+            Path::new("clip_9x16.mp4"),
+            &crate::post::a6::default_prefixes(),
+            Some(&sidecar),
+            &Stage0Thresholds::default(),
+        )
+        .unwrap();
+        assert!(check
+            .checks
+            .iter()
+            .any(|item| item.id == "template_a6" && item.status == QaStatus::Pass));
+
+        fs::write(&project, serde_json::to_vec(&project_fixture()).unwrap()).unwrap();
+        let check = check_project(
+            &project,
+            &specs(),
+            Path::new("clip_9x16.mp4"),
+            &crate::post::a6::default_prefixes(),
+            Some(&sidecar),
+            &Stage0Thresholds::default(),
+        )
+        .unwrap();
+        assert!(check
+            .checks
+            .iter()
+            .any(|item| item.id == "template_a6" && item.status == QaStatus::Fail));
+
+        write_sidecar(&["sdm.png", "sponsor.png"], false);
+        let check = check_project(
+            &project,
+            &specs(),
+            Path::new("clip_9x16.mp4"),
+            &crate::post::a6::default_prefixes(),
+            Some(&sidecar),
+            &Stage0Thresholds::default(),
+        )
+        .unwrap();
+        assert!(check
+            .checks
+            .iter()
+            .any(|item| item.id == "template_a6" && item.status == QaStatus::NotApplicable));
+
+        write_sidecar(&["sdm.png"], true);
+        let check = check_project(
+            &project,
+            &specs(),
+            Path::new("clip_9x16.mp4"),
+            &crate::post::a6::default_prefixes(),
+            Some(&sidecar),
+            &Stage0Thresholds::default(),
+        )
+        .unwrap();
+        assert!(check
+            .checks
+            .iter()
+            .any(|item| item.id == "template_a6" && item.status == QaStatus::NotApplicable));
+    }
+
+    #[test]
+    fn mission_known_absent_does_not_hide_other_review_reasons() {
+        let dir = tempdir().unwrap();
+        let sidecar = dir.path().join("clip_mission.json");
+        fs::write(
+            &sidecar,
+            serde_json::to_vec(&json!({
+                "project_stem": "clip",
+                "mission": {
+                    "decision": "review",
+                    "no_logo": false,
+                    "added": [],
+                    "missing": ["lphdf.png"],
+                    "known_absent": [{"name": "lphdf.png", "note": "retiré volontairement"}],
+                    "reasons": ["known_absent", "short_video_for_tail_overlay"]
+                }
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let checks = check_mission(Some(&sidecar), None);
+        assert_eq!(checks[0].status, QaStatus::Review);
+        assert!(checks[0].detail.contains("short_video_for_tail_overlay"));
     }
 }

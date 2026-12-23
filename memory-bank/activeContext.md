@@ -1,9 +1,15 @@
 # Contexte actif
 
 ## Tâche en cours
-**Remédiation de l'audit backend** — P0 livrés (lots A–D), lots P1 livrés (`AUD-BE-02`, `03`, `05`, `06`, `07`, `14`, `17`, `18`, `21`, `25`, `28`, `30`, `32` volet CSV, `34`, `38`, `39`, `42`, `43`, `44`, `45`, `46`, `51`), Lots P2-1 (`AUD-BE-08`, `09`, `22`, `35`, `36`), P2-2 (`AUD-BE-26`, `27`, `29`, `40`, `48`, `49`, `52`), P2-3 (`AUD-BE-11`, `15`, `16`, `19`) et Lot 1 (`AUD-BE-10`, `12`, `20`) livrés. Lot 2 5a (`AUD-BE-31`, `33` et volet `mouthOpen` de `AUD-BE-32`) en cours de validation. Reste Lot 2 5b (`AUD-BE-47`, `53`).
+**Remédiation de l'audit backend** — P0 livrés (lots A–D), lots P1 livrés (`AUD-BE-02`, `03`, `05`, `06`, `07`, `14`, `17`, `18`, `21`, `25`, `28`, `30`, `32` volet CSV, `34`, `38`, `39`, `42`, `43`, `44`, `45`, `46`, `51`), Lots P2-1 (`AUD-BE-08`, `09`, `22`, `35`, `36`), P2-2 (`AUD-BE-26`, `27`, `29`, `40`, `48`, `49`, `52`), P2-3 (`AUD-BE-11`, `15`, `16`, `19`), Lot 1 (`AUD-BE-10`, `12`, `20`), Lot 2 5a (`AUD-BE-31`, `33` et volet `mouthOpen` de `AUD-BE-32`) et Lot 2 5b (`AUD-BE-47`, `53`) livrés. Les lots de remédiation de l'audit backend sont complétés.
 
 ## Dernière session
+
+- [2026-12-23] - **Remédiation audit backend — Lot 2 5b (`AUD-BE-47`, `53`)** :
+  - `AUD-BE-47` (`post/a2.rs`, `post/run.rs`) : `A2OcrRuntime` ne conserve `HardwareLock` qu'après chargement complet des deux moteurs CUDA ; un échec libère le verrou avant le repli CPU. `collect_ocr_evidence` extrait les 12 frames hors du `Mutex` (cache `Rc`, frames préchargées empruntées, extraction séquentielle/parallèle possédée), vérifie le minimum de frames puis verrouille le runtime pour l'OCR. Chaque décision A2 reçoit un `details.reason_code` additif ; `triage_reviews` et `apply_emission_prior` ne matchent plus le texte français. Les segments keyframés ou les échelles hétérogènes court-circuitent avant `band_candidates`, y compris `prepare_band_candidates` en overlap.
+  - `AUD-BE-53` (`qa/cache.rs`, `qa/mod.rs`, `qa/source_logo.rs`, `qa/stage0.rs`, `post/detect.rs`) : cache QA version 13 ; le sidecar de mission explicite et la découverte `find_mission_sidecar(video, project)` entrent dans l'empreinte ; le hash des crops de référence ne dépend plus du chemin absolu (chemin logique + contenu). `source_logo::run_with_tools` transmet `options.ffmpeg`/`options.ffprobe` à `overlay::read_mask_with`. `parse_black_freeze` apparie les événements `freezedetect` ligne par ligne ; `template_a6` exige un calque actif `sdm.png` dans la composition et suit D-080 via le sidecar (`requested` exclusivement `sdm.png`, hors `no_logo`) ; `check_mission` ne renvoie `pass` sur `review` que si les seuls manques sont `known_absent` sans autre `reason` ; `probe_specs` effectue un seul `ffprobe` via `probe_video_with_audio`.
+  - Tests dédiés : codes de raison structurés (triage + prior), court-circuit A2 sans appel `ffmpeg`, libération du verrou sur échec CUDA, décodage OCR hors mutex, cache sidecar explicite/dossier vidéo, hash de références déplacées, binaires configurés dans `source_logo`, gel séquentiel, `template_a6` calque actif/mission/`no_logo`, `mission_overlays` `review` + `known_absent` + autre raison, `ffprobe` unique.
+  - Validation : `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` (904 listés : 902 passés, 2 ignorés, 0 échec), `cargo build --release -p workflow-server -p workflow-cli` et `git diff --check` verts. Documentation `docs/pipeline/{09-post-step8,10-qa}.md`, `AGENTS.md`, `.agents/rules/pipeline-standards.md`, `docs/exploitation/TESTS-ET-PARITE.md`, `memory-bank/progress.md`, `memory-bank/decisionLog.md` (D-093) alignés. `runtime/`, `/mnt/cache` et `config/config.toml` non modifiés.
 
 - [2026-12-23] - **Remédiation audit backend — Lot 1 (`AUD-BE-10`, `12`, `20`)** :
   - `AUD-BE-10` : `run()` retourne `Result<ExitCode>` borné dans `1..=255` sans `std::process::exit` ; `normalized_path` canonicalise le plus long ancêtre existant puis normalise lexicalement.
@@ -486,7 +492,7 @@
   natif (D-028, D-085).
 - Webhook Rust activé dans la configuration depuis le 2026-10-23
   (`enabled = true`) ; il ne tourne que si le serveur est démarré.
-- 864 tests unitaires listés (862 exécutés + 2 ignorés) ; pas de CI.
+- 904 tests unitaires listés (902 exécutés + 2 ignorés) ; pas de CI.
 - Audit backend du 2026-10-24 remédié : 33 corrigés, 3 documentés
   (C3 → D-025, C4 → D-015, C8 → D-024).
 - Audit backend du 2026-11-16 : actions P1 (AUD-01, AUD-02, AUD-03) remédiées

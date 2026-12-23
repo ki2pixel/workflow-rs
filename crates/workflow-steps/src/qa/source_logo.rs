@@ -25,11 +25,29 @@ pub fn run(
     catalog_path: &Path,
     visual: Option<&VisualOptions<'_>>,
 ) -> Result<QaCheck> {
+    run_with_tools(
+        project,
+        catalog_path,
+        visual,
+        Path::new("ffmpeg"),
+        Path::new("ffprobe"),
+    )
+}
+
+/// Variante appelée par QA avec les binaires configurés (`options.ffmpeg` et
+/// `options.ffprobe`) pour lire le masque des overlays, notamment MOV.
+pub fn run_with_tools(
+    project: &Path,
+    catalog_path: &Path,
+    visual: Option<&VisualOptions<'_>>,
+    ffmpeg: &Path,
+    ffprobe: &Path,
+) -> Result<QaCheck> {
     let catalog = SourceLogoCatalog::load(catalog_path)?;
     let doc = ecproj::load(project)?;
     // Le masque d'overlay déclaré prime sur le prior : un logo de programme
     // remplacé par un habillage intentionnel ne doit pas être signalé.
-    let mask = overlay::read_mask(project).ok();
+    let mask = overlay::read_mask_with(project, ffmpeg, ffprobe).ok();
     let mut check = check_doc(&doc, &catalog, mask.as_ref());
     match visual {
         Some(visual) => {
@@ -383,6 +401,79 @@ aliases = ["66M -"]
         assert!(check
             .detail
             .contains("transformations non prises en charge"));
+    }
+
+    #[test]
+    fn run_with_tools_uses_configured_binaries_for_mov_overlay_mask() {
+        let dir = tempfile::tempdir().unwrap();
+        let projects = dir.path().join("projets");
+        let docs = dir.path().join("docs");
+        std::fs::create_dir_all(&projects).unwrap();
+        std::fs::create_dir_all(&docs).unwrap();
+        let movie = dir.path().join("habillage.mov");
+        std::fs::write(&movie, b"fake movie").unwrap();
+        let project = projects.join("clip.ecproj");
+        let document = json!({
+            "items": {
+                "1": {
+                    "name": "habillage.mov",
+                    "kind": {
+                        "type": "Footage",
+                        "path": "../habillage.mov",
+                        "width": 1080,
+                        "height": 1920
+                    }
+                },
+                "2": {
+                    "name": "Comp",
+                    "kind": {
+                        "type": "Comp",
+                        "width": 1080,
+                        "height": 1920,
+                        "frame_rate": {"num": 25, "den": 1},
+                        "duration": 2540160000000_i64,
+                        "layers": [{
+                            "id": 11,
+                            "name": "Segment 1",
+                            "in_point": 0,
+                            "out_point": 2540160000000_i64,
+                            "source": {"type": "Footage", "item": 1},
+                            "props": {"children": [{"name": "Transform", "children": [
+                                {"name": "Anchor Point", "value": {"v": [0.0, 0.0, 0.0]}},
+                                {"name": "Position", "value": {"v": [0.0, 0.0, 0.0]}},
+                                {"name": "Scale", "value": {"v": [100.0, 100.0, 0.0]}}
+                            ]}]}
+                        }]
+                    }
+                }
+            }
+        });
+        std::fs::write(&project, serde_json::to_vec(&document).unwrap()).unwrap();
+        let catalog_path = dir.path().join("source_logos.toml");
+        std::fs::write(
+            &catalog_path,
+            "schema = 1\nsource_resolution = [1920, 1080]\n",
+        )
+        .unwrap();
+        let ffprobe_marker = dir.path().join("ffprobe-called");
+        let ffmpeg_marker = dir.path().join("ffmpeg-called");
+        let ffprobe = dir.path().join("fake-ffprobe");
+        crate::test_support::write_executable(
+            &ffprobe,
+            &format!(
+                "#!/bin/sh\n: > '{}'\nprintf '%s' '{{\"streams\":[{{\"width\":10,\"height\":10,\"pix_fmt\":\"rgba\",\"duration\":\"1.0\"}}],\"format\":{{\"duration\":\"1.0\"}}}}'\n",
+                ffprobe_marker.display()
+            ),
+        );
+        let ffmpeg = dir.path().join("fake-ffmpeg");
+        crate::test_support::write_executable(
+            &ffmpeg,
+            &format!("#!/bin/sh\n: > '{}'\nexit 1\n", ffmpeg_marker.display()),
+        );
+        let check = run_with_tools(&project, &catalog_path, None, &ffmpeg, &ffprobe).unwrap();
+        assert_eq!(check.id, "source_logo");
+        assert!(ffprobe_marker.exists(), "ffprobe configuré non utilisé");
+        assert!(ffmpeg_marker.exists(), "ffmpeg configuré non utilisé");
     }
 
     #[test]

@@ -59,7 +59,7 @@ parity contract).
 ## Commands
 
 ```sh
-cargo test --workspace                                    # 864 listed (862 run + 2 ignored), no hardware
+cargo test --workspace                                    # 904 listed (902 run + 2 ignored), no hardware
 cargo test -p workflow-steps step6 --lib                  # filter one step/test
 cargo fmt --check
 cargo clippy --workspace --all-targets -- -D warnings
@@ -167,6 +167,10 @@ python3 scripts/audit-a7-benchmark.py <audit.json> [--split 2026-10] # Markdown
   enabled in production (D-055); D-087 enables `a2_ocr_device = "cuda"` (with
   CPU fallback), `workers = 24`, `overlap_stages = true` and
   `a2_band_threads = 64` while keeping historical defaults in `PostConfig`.
+  A2 decisions carry an additive `details.reason_code` used by triage and
+  emission priors; keyframed segments or heterogeneous scales short-circuit
+  before any band scan, OCR frame decoding runs outside the runtime mutex, and
+  the CUDA hardware lock is kept only after both OCR engines load.
   Corpus 4 post-STEP8 guards
   (`a1_native_ambiguous_guard`, `a1_66m_prior`, `a2_review_triage`,
   `a2_emission_priors`, `a7_global_fallback`) also default to off/empty in
@@ -177,9 +181,12 @@ python3 scripts/audit-a7-benchmark.py <audit.json> [--split 2026-10] # Markdown
   a silent clamp (D-065).
 - A7 central fallback is `assets/mission_overlays`; local `docs/` always wins
   and `source` is contractual (`local_docs` / `central_fallback`, D-066).
-- QA schema is `1.5.0` and cache version 12. The overlay mask covers `.mov`
-  layers with alpha (`kind: "mov"`), sampled at 12–24 frames; unstable MOVs are
-  skipped with a non-blocking warning (D-067).
+- QA schema is `1.5.0` and cache version 13. The cache key includes the resolved
+  mission sidecar (explicit, project or video-folder discovery) and hashes logo
+  reference crops by catalogue path + content, not absolute root path. The
+  overlay mask covers `.mov` layers with alpha (`kind: "mov"`), sampled at
+  12–24 frames; unstable MOVs are skipped with a non-blocking warning
+  (D-067, D-093).
 - `parity/` keeps the frozen Python baseline harness and evidence: it reran
   **legacy Python** commands and compared them with frozen fixtures; it does
   not invoke the Rust binaries. Corpus/fixtures are gitignored and

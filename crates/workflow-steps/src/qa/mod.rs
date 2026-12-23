@@ -295,8 +295,9 @@ pub fn run_qa(video: &Path, project: Option<&Path>, options: &QaOptions) -> Resu
     .with_context(|| format!("Stage 0 sur {}", video.display()))?;
     let export_sha256 = crate::post::detect::sha256_file(video)
         .with_context(|| format!("hachage SHA-256 de {}", video.display()))?;
-    let cache_key = cache::fingerprint_from_export(&export_sha256, project, options)
-        .with_context(|| format!("empreinte de cache QA de {}", video.display()))?;
+    let cache_key =
+        cache::fingerprint_from_export_with_video(Some(video), &export_sha256, project, options)
+            .with_context(|| format!("empreinte de cache QA de {}", video.display()))?;
 
     let mut checks = stage0.checks;
     let mut findings = stage0.findings;
@@ -662,7 +663,13 @@ fn source_logo_check(
             frame_height: specs.height,
             references: options.source_logo_references.as_deref(),
         });
-    match source_logo::run(project, &catalog, visual.as_ref()) {
+    match source_logo::run_with_tools(
+        project,
+        &catalog,
+        visual.as_ref(),
+        &options.ffmpeg,
+        &options.ffprobe,
+    ) {
         Ok(check) => check,
         Err(error) => {
             tracing::warn!(

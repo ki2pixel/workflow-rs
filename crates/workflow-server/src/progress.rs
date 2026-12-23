@@ -7,6 +7,7 @@ use crate::catalog::StepKey;
 use crate::state::WorkflowState;
 use regex::Regex;
 use std::collections::HashSet;
+use std::sync::OnceLock;
 
 #[derive(Clone, Copy)]
 enum Step3Stage {
@@ -15,8 +16,9 @@ enum Step3Stage {
     JsonWrite,
 }
 
-pub struct ProgressParser {
-    step: StepKey,
+/// Les 18 motifs de progression sont compilés une seule fois pour tout le
+/// processus : `ProgressParser::new` n'a plus de coût `Regex` par lancement.
+struct ProgressRegexes {
     total: Regex,
     numbered: Regex,
     processing: Regex,
@@ -28,7 +30,6 @@ pub struct ProgressParser {
     post_current: Regex,
     post_progress: Regex,
     post_done: Regex,
-    post_base: Option<u64>,
     success: Regex,
     success_batch: Regex,
     success_finalize: Regex,
@@ -36,16 +37,11 @@ pub struct ProgressParser {
     skip_no_audio: Regex,
     failure: Regex,
     failure_batch: Regex,
-    completed_items: HashSet<String>,
-    files_completed: u64,
-    step3_item_fraction: f64,
-    ecapa_seen_for_item: bool,
 }
 
-impl ProgressParser {
-    pub fn new(step: StepKey) -> Self {
+impl ProgressRegexes {
+    fn new() -> Self {
         Self {
-            step,
             total: Regex::new(
                 r"(?:TOTAL[_ ](?:VIDEOS[_ ]TO[_ ]PROCESS|JSON_TO_REDUCE|AE_PREPROCESS)|MS_BATCH_TOTAL)\s*:\s*(\d+)",
             )
@@ -81,7 +77,6 @@ impl ProgressParser {
             .expect("motif progression post"),
             post_done: Regex::new(r"^POST_DONE\s*:\s*(\d+)(?:\s*-\s*(\d+))?\s*$")
                 .expect("motif fin post"),
-            post_base: None,
             success: Regex::new(r"^\s*Succès\s*:\s*(.*)$").expect("motif succès"),
             success_batch: Regex::new(r"MS_BATCH_OK\s*:\s*(.*)$").expect("motif succès batch"),
             success_finalize: Regex::new(r"Finalisation terminée pour '(.*?)'")
@@ -92,6 +87,31 @@ impl ProgressParser {
                 .expect("motif skip no audio"),
             failure: Regex::new(r"^\s*Échec\s*:\s*(.*)$").expect("motif échec"),
             failure_batch: Regex::new(r"MS_BATCH_FAIL\s*:\s*(.*)$").expect("motif échec batch"),
+        }
+    }
+}
+
+fn regexes() -> &'static ProgressRegexes {
+    static REGEXES: OnceLock<ProgressRegexes> = OnceLock::new();
+    REGEXES.get_or_init(ProgressRegexes::new)
+}
+
+pub struct ProgressParser {
+    step: StepKey,
+    regexes: &'static ProgressRegexes,
+    post_base: Option<u64>,
+    completed_items: HashSet<String>,
+    files_completed: u64,
+    step3_item_fraction: f64,
+    ecapa_seen_for_item: bool,
+}
+
+impl ProgressParser {
+    pub fn new(step: StepKey) -> Self {
+        Self {
+            step,
+            regexes: regexes(),
+            post_base: None,
             completed_items: HashSet::new(),
             files_completed: 0,
             step3_item_fraction: 0.0,
@@ -116,7 +136,7 @@ impl ProgressParser {
 
         state.append_log(self.step, format!("{}\n", html_escape(line)));
 
-        if let Some(captures) = self.total.captures(trimmed) {
+        if let Some(captures) = self.regexes.total.captures(trimmed) {
             if let Some(total) = captures
                 .get(1)
                 .and_then(|value| value.as_str().parse::<u64>().ok())
@@ -127,7 +147,7 @@ impl ProgressParser {
                 }
             }
         }
-        if let Some(captures) = self.numbered.captures(trimmed) {
+        if let Some(captures) = self.regexes.numbered.captures(trimmed) {
             let current = captures
                 .get(1)
                 .and_then(|value| value.as_str().parse::<u64>().ok());
@@ -146,7 +166,7 @@ impl ProgressParser {
                 );
             }
         }
-        if let Some(captures) = self.processing.captures(trimmed) {
+        if let Some(captures) = self.regexes.processing.captures(trimmed) {
             let current = captures
                 .get(1)
                 .and_then(|value| value.as_str().parse::<u64>().ok());
@@ -167,14 +187,14 @@ impl ProgressParser {
             }
         }
         if self.step == StepKey::Step3 {
-            if let Some(captures) = self.yamnet.captures(trimmed) {
+            if let Some(captures) = self.regexes.yamnet.captures(trimmed) {
                 self.apply_step3_stage(&captures, Step3Stage::Yamnet, state);
             }
-            if let Some(captures) = self.ecapa.captures(trimmed) {
+            if let Some(captures) = self.regexes.ecapa.captures(trimmed) {
                 self.apply_step3_stage(&captures, Step3Stage::Ecapa, state);
             }
         }
-        if let Some(captures) = self.internal.captures(trimmed) {
+        if let Some(captures) = self.regexes.internal.captures(trimmed) {
             if self.step == StepKey::Step3 {
                 self.apply_step3_stage(&captures, Step3Stage::JsonWrite, state);
             } else {
@@ -196,13 +216,13 @@ impl ProgressParser {
                 }
             }
         }
-        if let Some(captures) = self.internal_batches.captures(trimmed) {
+        if let Some(captures) = self.regexes.internal_batches.captures(trimmed) {
             let text = captures.get(2).map(|value| value.as_str().trim());
             if let Some(text) = text.filter(|value| !value.is_empty()) {
                 state.set_progress_text(self.step, html_escape(text));
             }
         }
-        if let Some(captures) = self.post_total.captures(trimmed) {
+        if let Some(captures) = self.regexes.post_total.captures(trimmed) {
             if let Some(total) = captures
                 .get(1)
                 .and_then(|value| value.as_str().parse::<u64>().ok())
@@ -218,7 +238,7 @@ impl ProgressParser {
                 );
             }
         }
-        if let Some(captures) = self.post_current.captures(trimmed) {
+        if let Some(captures) = self.regexes.post_current.captures(trimmed) {
             let current = captures
                 .get(1)
                 .and_then(|value| value.as_str().parse::<u64>().ok());
@@ -233,7 +253,7 @@ impl ProgressParser {
                 self.set_post_cursor(state, current, total, label, false);
             }
         }
-        if let Some(captures) = self.post_progress.captures(trimmed) {
+        if let Some(captures) = self.regexes.post_progress.captures(trimmed) {
             let current = captures
                 .get(1)
                 .and_then(|value| value.as_str().parse::<u64>().ok());
@@ -248,7 +268,7 @@ impl ProgressParser {
                 self.set_post_cursor(state, current, total, label, true);
             }
         }
-        if let Some(captures) = self.post_done.captures(trimmed) {
+        if let Some(captures) = self.regexes.post_done.captures(trimmed) {
             let total = captures
                 .get(1)
                 .and_then(|value| value.as_str().parse::<u64>().ok())
@@ -274,11 +294,12 @@ impl ProgressParser {
         }
 
         let success = self
+            .regexes
             .success
             .captures(trimmed)
-            .or_else(|| self.success_batch.captures(trimmed))
-            .or_else(|| self.success_finalize.captures(trimmed))
-            .or_else(|| self.success_extract.captures(trimmed));
+            .or_else(|| self.regexes.success_batch.captures(trimmed))
+            .or_else(|| self.regexes.success_finalize.captures(trimmed))
+            .or_else(|| self.regexes.success_extract.captures(trimmed));
         if let Some(captures) = success {
             let name = captures
                 .get(1)
@@ -287,10 +308,11 @@ impl ProgressParser {
             self.record_success(name, state);
         }
         if let Some(captures) = self
+            .regexes
             .failure
             .captures(trimmed)
-            .or_else(|| self.failure_batch.captures(trimmed))
-            .or_else(|| self.skip_no_audio.captures(trimmed))
+            .or_else(|| self.regexes.failure_batch.captures(trimmed))
+            .or_else(|| self.regexes.skip_no_audio.captures(trimmed))
         {
             let name = captures
                 .get(1)
@@ -450,6 +472,14 @@ pub fn html_escape(value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn regexes_are_shared_between_parsers() {
+        let first = ProgressParser::new(StepKey::Step5);
+        let second = ProgressParser::new(StepKey::Step8);
+        assert!(std::ptr::eq(first.regexes, second.regexes));
+        assert!(std::ptr::eq(first.regexes, regexes()));
+    }
 
     #[test]
     fn total_and_numbered_lines_update_progress() {

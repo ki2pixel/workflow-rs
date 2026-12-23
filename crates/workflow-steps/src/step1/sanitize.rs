@@ -8,6 +8,8 @@ use std::path::{Component, Path};
 use unicode_normalization::UnicodeNormalization;
 
 const WINDOWS_FORBIDDEN_CHARS: [char; 7] = ['<', '>', ':', '"', '|', '?', '*'];
+/// Limite d'un composant de nom de fichier en **octets UTF-8** (ext4/XFS/
+/// tmpfs imposent 255 octets, pas 255 caractères).
 const MAX_FILENAME_LENGTH: usize = 255;
 const MAX_PATH_LENGTH: usize = 4096;
 const WINDOWS_RESERVED_NAMES: [&str; 22] = [
@@ -169,10 +171,10 @@ impl FilenameSanitizer {
             sanitized = format!("safe_{sanitized}");
         }
 
-        if sanitized.chars().count() > MAX_FILENAME_LENGTH {
+        if sanitized.len() > MAX_FILENAME_LENGTH {
             warnings.push(format!(
-                "Filename length {} exceeds limit {MAX_FILENAME_LENGTH}",
-                sanitized.chars().count()
+                "Filename length {} bytes exceeds limit {MAX_FILENAME_LENGTH}",
+                sanitized.len()
             ));
             sanitized = truncate_filename(&sanitized);
         }
@@ -204,18 +206,29 @@ pub fn validate_extraction_path(member_path: &str, _base_extraction_dir: &Path) 
 }
 
 fn truncate_filename(filename: &str) -> String {
-    if filename.chars().count() <= MAX_FILENAME_LENGTH {
+    if filename.len() <= MAX_FILENAME_LENGTH {
         return filename.to_string();
     }
     let (name_part, extension) = split_extension(filename);
-    let extension_len = extension.chars().count();
+    let extension_len = extension.len();
     if MAX_FILENAME_LENGTH <= extension_len {
-        return filename.chars().take(MAX_FILENAME_LENGTH).collect();
+        return truncate_utf8_prefix(filename, MAX_FILENAME_LENGTH).to_string();
     }
     let max_name_length = MAX_FILENAME_LENGTH - extension_len;
-    let mut truncated: String = name_part.chars().take(max_name_length).collect();
+    let mut truncated = truncate_utf8_prefix(name_part, max_name_length).to_string();
     truncated.push_str(extension);
     truncated
+}
+
+fn truncate_utf8_prefix(value: &str, max_bytes: usize) -> &str {
+    if value.len() <= max_bytes {
+        return value;
+    }
+    let mut end = max_bytes;
+    while end > 0 && !value.is_char_boundary(end) {
+        end -= 1;
+    }
+    &value[..end]
 }
 
 fn split_extension(filename: &str) -> (&str, &str) {
@@ -296,8 +309,28 @@ mod tests {
         let mut sanitizer = FilenameSanitizer::new();
         let name = format!("{}.mp4", "a".repeat(300));
         let result = sanitizer.sanitize_archive_member_path(&name);
-        assert_eq!(result.sanitized_name.chars().count(), MAX_FILENAME_LENGTH);
+        assert_eq!(result.sanitized_name.len(), MAX_FILENAME_LENGTH);
         assert!(result.sanitized_name.ends_with(".mp4"));
+    }
+
+    #[test]
+    fn long_utf8_names_are_bounded_in_bytes_on_char_boundary() {
+        let mut sanitizer = FilenameSanitizer::new();
+        let name = format!("{}.mp4", "é".repeat(200));
+        assert!(name.len() > MAX_FILENAME_LENGTH);
+        let result = sanitizer.sanitize_archive_member_path(&name);
+        assert!(result.sanitized_name.len() <= MAX_FILENAME_LENGTH);
+        assert!(result.sanitized_name.ends_with(".mp4"));
+        assert!(result
+            .sanitized_name
+            .strip_suffix(".mp4")
+            .unwrap()
+            .chars()
+            .all(|character| character == 'é'));
+        assert!(result
+            .warnings
+            .iter()
+            .any(|warning| warning.contains("bytes exceeds limit")));
     }
 
     #[test]

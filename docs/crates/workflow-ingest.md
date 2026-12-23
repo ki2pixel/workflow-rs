@@ -9,11 +9,11 @@
 | `service.rs` | `IngestionService`, `validate_monitor_startup`, cycle de vie du `MonitorHandle` et JSON exposés au serveur |
 | `monitor.rs` | Boucle périodique (`interval_s = 15`), planification (`plan_downloads`), concurrence bornée (`max_concurrent = 4`), repli R2 → Dropbox |
 | `webhook.rs` | `WebhookClient` (cache `cache_ttl_s = 60`, 3 tentatives, backoff), accepte les schémas `source_url`/`r2_url` et `url` |
-| `url.rs` | Normalisation d'URL (entités HTML, `amp%3B`, schéma/hôte en minuscules, tri des query params, déduplication Dropbox `dl=1`) |
-| `history.rs` | `HistoryRepository` (`WAL`, `busy_timeout`), tables `download_history` et `download_failures`, cooldown exponentiel (`cooldown_max_s = 3600`) |
+| `url.rs` | Normalisation d'URL (entités HTML, `amp%3B`, crochets IPv6 conservés, `%3B`/`%26` de valeur préservés, schéma/hôte en minuscules, tri des query params, déduplication Dropbox `dl=1`) |
+| `history.rs` | `HistoryRepository` (`WAL`, `busy_timeout`), tables `download_history` et `download_failures`, échecs horodatés en UTC RFC 3339 (lecture rétrocompatible des timestamps locaux naïfs), cooldown exponentiel en UTC (`cooldown_max_s = 3600`) |
 | `download.rs` | `Downloader` : sonde `HEAD`, `.part` + `Range`, validation ZIP/taille/HTML, anti-SSRF (`allow_private_hosts = false`), types `ErrorKind` |
-| `tracker.rs` | `DownloadTracker` en mémoire (actifs + 20 derniers terminés) |
-| `email.rs` | `EmailProxyClient`, `EmailMissionStore` (`email_missions.sqlite3`), sync incrémental borné, purge transactionnelle, import `.eml` (MIME imbriqué), `mission_for_video` |
+| `tracker.rs` | `DownloadTracker` en mémoire (actifs + 20 derniers terminés ; l'URL de repli est suivie pour la déduplication sans champ JSON supplémentaire) |
+| `email.rs` | `EmailProxyClient`, `EmailMissionStore` (`email_missions.sqlite3`), sync incrémental borné, purge transactionnelle, import `.eml` (MIME imbriqué, paramètres `boundary`/`charset` insensibles à la casse, conversion UTF-8/Latin-1/Windows-1252), `mission_for_video` |
 | `http_safety.rs` | Garde-fous partagés téléchargeur / emails : `PublicOnlyResolver`, validation des IP littérales et redirections bornées (3 sauts) |
 | `error.rs` | Erreurs typées `IngestError` |
 
@@ -29,7 +29,8 @@
 - **Reprise `.part` + `Range`** : un `416` purge le partiel et recommence ; un `200` qui ignore `Range` tronque au lieu de concaténer ; un `Content-Range` incohérent ou un `InvalidPayload` sur reprise purge le partiel et retente depuis zéro.
 - **Concurrence et plafond** : réservation atomique destination/`.part` par processus et plafond d'octets `max_download_bytes` (32 Gio par défaut) qui purge le partiel et renvoie `too_large`.
 - **Validation des payloads** : rejette pages HTML/JSON/XML servies en `200`, impose `min_zip_bytes` (1 Mo) et teste la lisibilité ZIP (`validate_zip = true`).
-- **Échecs et repli** : écriture en historique uniquement après succès ; un échec R2 suivi d'un succès Dropbox remet l'erreur finale à `null` avec message de repli explicite (D-020).
+- **Échecs et repli** : écriture en historique uniquement après succès ; un échec R2 suivi d'un succès Dropbox remet l'erreur finale à `null` avec message de repli explicite (D-020). Un repli Dropbox tenté en premier parce que R2 était historiquement absent ne produit le message de repli que s'il réussit réellement ; si R2 réussit ensuite, aucun repli n'est annoncé.
+- **Persistance non bloquante** : les lectures/écritures SQLite du moniteur et du worker de téléchargement (y compris `dry_run` et enregistrement des échecs) passent par `tokio::task::spawn_blocking`, et `sync_parent` de `finalize_download` est déporté de la même façon. `service.rs`, `tracker.rs` et `webhook.rs` utilisent `parking_lot::Mutex` (sans empoisonnement).
 
 ## Configuration TOML
 

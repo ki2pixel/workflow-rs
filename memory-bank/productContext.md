@@ -99,7 +99,7 @@ et écrit `qa.json` (D-036 → D-049, D-067).
 - Le moniteur Rust est activé depuis le 2026-10-23
   (`webhook.enabled = true`) ; il ne tourne que si le serveur est démarré.
 - Les données vivent sous `runtime/` ; `/mnt/cache` est la sortie finalisée.
-- Le verrou matériel Rust est `/tmp/workflow-rs-hw.lock`.
+- Le verrou matériel Rust suit `hardware.lock_path` (défaut `$XDG_RUNTIME_DIR/workflow-rs-hw.lock` ou `/run/user/$UID/workflow-rs-hw.lock`).
 - `scripts/start-rust.sh` et `scripts/switch-rust.sh` gèrent le serveur, sans
   synchronisation ni sonde d'un second backend.
 

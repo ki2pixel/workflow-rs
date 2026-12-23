@@ -16,6 +16,7 @@
 - **Cohérence de durée** : les audits `duration_coherent` et `mission_tail` comparent `main_s = max(segment.end) + tail_s` à la durée de composition (pas la somme des durées de segments, qui produit de faux avertissements en cas de chevauchement).
 - **Résilience du lot** : une panique dans un worker projet est convertie en échec local (`audit_verdict: "fail"`), le reste du lot continue et `POST_DONE` est toujours émis.
 - **Lecture `.ecproj`** : `keys()` et `vec3()` acceptent les vecteurs/keyframes 2D (`[x, y]` complété par `z = 0`), la projection et les offsets parents utilisent `Scale` X et Y, et `null_parent` reflète le type réel du parent même sans groupe `Transform`.
+- **Analyse média bornée et robuste** : `cropdetect` vérifie le code de sortie de `ffmpeg` (un échec devient une revue motivée, jamais `Ok(vec![])`) ; les scans de bandes et le détecteur natif vérifient les dimensions non nulles, drainent `stderr` et enregistrent `ffmpeg` dans `ChildGuard` (groupe de processus dédié). Pour A1, la fenêtre `cropdetect`/`native_letterbox` reste dans `[segment.start, segment.end]` : un segment plus court que 0,2 s passe directement en revue.
 
 ## Les modules A1 à A7
 
@@ -48,7 +49,7 @@ Activée dans `config/config.toml` (défauts historiques conservés dans `PostCo
 
 Avec `direct = true` et un profil vidéo 1920×1080 / 25 fps / H.264 :
 
-- **`M6 - SDM - ` / `SDM - `** : saute STEP2–STEP6, génère brut + A6 sans panel ;
+- **`M6 - SDM - ` / `SDM - `** : saute STEP2–STEP6, génère brut + A6 sans panel ; le `.ecproj` brut référence la vidéo et `sdm.png` par chemins relatifs portables (`../docs/...`) et `ffprobe` retombe sur `format.duration` si la durée du flux manque ;
 - **`W9 - LPHDF`** : saute STEP2–STEP6, archive le CSV seul, aucun `.ecproj` (ignoré par son nom même hors profil).
 
 ## Commandes

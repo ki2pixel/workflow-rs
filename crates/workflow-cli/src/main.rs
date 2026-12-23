@@ -1766,7 +1766,7 @@ fn run() -> Result<()> {
                             history: &history,
                             failures: &failures,
                             tracked: &tracked,
-                            now: chrono::Local::now().naive_local(),
+                            now: chrono::Utc::now(),
                             interval_s: config.webhook.interval_s,
                             cooldown_max_s: config.download.cooldown_max_s,
                         },

@@ -846,11 +846,7 @@ fn extract_text(content_type: &str, transfer: &str, body: &str) -> String {
 fn extract_text_parts(content_type: &str, transfer: &str, body: &str) -> ExtractedParts {
     let lower = content_type.to_ascii_lowercase();
     if lower.starts_with("multipart/") {
-        let Some(boundary) = content_type
-            .split(';')
-            .find_map(|part| part.trim().strip_prefix("boundary="))
-            .map(|value| value.trim_matches('"'))
-        else {
+        let Some(boundary) = content_type_parameter(content_type, "boundary") else {
             return ExtractedParts::default();
         };
         let marker = format!("--{boundary}");
@@ -882,9 +878,14 @@ fn extract_text_parts(content_type: &str, transfer: &str, body: &str) -> Extract
         }
         return result;
     }
+    let charset = content_type_parameter(content_type, "charset");
     let decoded = match transfer.trim().to_ascii_lowercase().as_str() {
-        "quoted-printable" => decode_quoted_printable(body),
-        "base64" => decode_base64(body).unwrap_or_else(|| body.to_string()),
+        "quoted-printable" => {
+            let bytes = decode_quoted_printable_bytes(body);
+            decode_text_bytes(&bytes, charset.as_deref())
+                .unwrap_or_else(|| String::from_utf8_lossy(&bytes).into_owned())
+        }
+        "base64" => decode_base64(body, charset.as_deref()).unwrap_or_else(|| body.to_string()),
         _ => body.to_string(),
     };
     if lower.starts_with("text/html") {
@@ -900,7 +901,28 @@ fn extract_text_parts(content_type: &str, transfer: &str, body: &str) -> Extract
     }
 }
 
+fn content_type_parameter(content_type: &str, name: &str) -> Option<String> {
+    content_type.split(';').skip(1).find_map(|part| {
+        let (key, value) = part.split_once('=')?;
+        if !key.trim().eq_ignore_ascii_case(name) {
+            return None;
+        }
+        let value = value.trim();
+        let value = value
+            .strip_prefix('"')
+            .and_then(|inner| inner.strip_suffix('"'))
+            .unwrap_or(value);
+        (!value.is_empty()).then(|| value.to_string())
+    })
+}
+
+#[cfg(test)]
 fn decode_quoted_printable(input: &str) -> String {
+    let bytes = decode_quoted_printable_bytes(input);
+    String::from_utf8_lossy(&bytes).to_string()
+}
+
+fn decode_quoted_printable_bytes(input: &str) -> Vec<u8> {
     let bytes = input.as_bytes();
     let mut output = Vec::with_capacity(bytes.len());
     let mut index = 0;
@@ -927,7 +949,7 @@ fn decode_quoted_printable(input: &str) -> String {
         output.push(bytes[index]);
         index += 1;
     }
-    String::from_utf8_lossy(&output).to_string()
+    output
 }
 
 fn hex_nibble(byte: u8) -> Option<u8> {
@@ -939,7 +961,7 @@ fn hex_nibble(byte: u8) -> Option<u8> {
     }
 }
 
-fn decode_base64(input: &str) -> Option<String> {
+fn decode_base64(input: &str, charset: Option<&str>) -> Option<String> {
     const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut output = Vec::new();
     let mut buffer = 0u32;
@@ -959,7 +981,62 @@ fn decode_base64(input: &str) -> Option<String> {
             buffer &= (1 << bits) - 1;
         }
     }
-    String::from_utf8(output).ok()
+    decode_text_bytes(&output, charset)
+}
+
+fn decode_text_bytes(bytes: &[u8], charset: Option<&str>) -> Option<String> {
+    let charset = charset
+        .unwrap_or("utf-8")
+        .split('*')
+        .next()
+        .unwrap_or("utf-8")
+        .trim()
+        .to_ascii_lowercase();
+    match charset.as_str() {
+        "iso-8859-1" | "iso8859-1" | "latin1" | "latin-1" => {
+            Some(bytes.iter().map(|byte| char::from(*byte)).collect())
+        }
+        "windows-1252" | "cp1252" => Some(
+            bytes
+                .iter()
+                .map(|byte| decode_windows_1252_byte(*byte))
+                .collect(),
+        ),
+        _ => String::from_utf8(bytes.to_vec()).ok(),
+    }
+}
+
+fn decode_windows_1252_byte(byte: u8) -> char {
+    match byte {
+        0x80 => '\u{20ac}',
+        0x82 => '\u{201a}',
+        0x83 => '\u{0192}',
+        0x84 => '\u{201e}',
+        0x85 => '\u{2026}',
+        0x86 => '\u{2020}',
+        0x87 => '\u{2021}',
+        0x88 => '\u{02c6}',
+        0x89 => '\u{2030}',
+        0x8a => '\u{0160}',
+        0x8b => '\u{2039}',
+        0x8c => '\u{0152}',
+        0x8e => '\u{017d}',
+        0x91 => '\u{2018}',
+        0x92 => '\u{2019}',
+        0x93 => '\u{201c}',
+        0x94 => '\u{201d}',
+        0x95 => '\u{2022}',
+        0x96 => '\u{2013}',
+        0x97 => '\u{2014}',
+        0x98 => '\u{02dc}',
+        0x99 => '\u{2122}',
+        0x9a => '\u{0161}',
+        0x9b => '\u{203a}',
+        0x9c => '\u{0153}',
+        0x9e => '\u{017e}',
+        0x9f => '\u{0178}',
+        _ => char::from(byte),
+    }
 }
 
 /// Associe une mission unique à un dossier, sans jamais choisir par récence.
@@ -1079,6 +1156,44 @@ mod tests {
         assert_eq!(decode_quoted_printable("=C3=A9"), "é");
         assert_eq!(decode_quoted_printable("avant=\naprès"), "avantaprès");
         assert_eq!(decode_quoted_printable("fin="), "fin=");
+    }
+
+    #[test]
+    fn accepts_case_insensitive_boundary_parameter() {
+        let eml = "Subject: Lot 136\r\n\
+MIME-Version: 1.0\r\n\
+Content-Type: MULTIPART/ALTERNATIVE; BOUNDARY=\"B1\"\r\n\
+\r\n\
+--B1\r\n\
+Content-Type: text/plain; charset=UTF-8\r\n\
+\r\n\
+Texte du lot 136\r\n\
+--B1--\r\n";
+        let message = parse_eml(eml.as_bytes()).unwrap();
+        assert_eq!(message.body_text.trim(), "Texte du lot 136");
+    }
+
+    #[test]
+    fn decodes_base64_and_quoted_printable_with_part_charset() {
+        let eml = "Subject: Lot 136\r\n\
+Content-Type: multipart/alternative; boundary=\"mix\"\r\n\
+\r\n\
+--mix\r\n\
+Content-Type: text/plain; charset=ISO-8859-1\r\n\
+Content-Transfer-Encoding: base64\r\n\
+\r\n\
+Q2Fm6Q==\r\n\
+--mix--\r\n";
+        let message = parse_eml(eml.as_bytes()).unwrap();
+        assert_eq!(message.body_text.trim(), "Café");
+
+        let eml = "Subject: Lot 136\r\n\
+Content-Type: text/plain; charset=windows-1252\r\n\
+Content-Transfer-Encoding: quoted-printable\r\n\
+\r\n\
+Prix=3A=2080=80\r\n";
+        let message = parse_eml(eml.as_bytes()).unwrap();
+        assert_eq!(message.body_text.trim(), "Prix: 80€");
     }
 
     #[test]

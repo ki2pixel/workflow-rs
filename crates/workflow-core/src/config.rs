@@ -1443,9 +1443,31 @@ pub struct HardwareConfig {
 impl Default for HardwareConfig {
     fn default() -> Self {
         Self {
-            lock_path: PathBuf::from("/tmp/workflow-rs-hw.lock"),
+            lock_path: default_hardware_lock_path(),
         }
     }
+}
+
+/// Emplacement par défaut du verrou matériel, hors de `/tmp` pour résister
+/// aux nettoyages par `systemd-tmpfiles` ou à une suppression manuelle du
+/// fichier pendant qu'un processus tient `flock`.
+fn default_hardware_lock_path() -> PathBuf {
+    if let Some(runtime_dir) = std::env::var_os("XDG_RUNTIME_DIR") {
+        let runtime_dir = PathBuf::from(runtime_dir);
+        if runtime_dir.is_absolute() {
+            return runtime_dir.join("workflow-rs-hw.lock");
+        }
+    }
+    #[cfg(unix)]
+    {
+        // SAFETY: `geteuid` n'a aucune précondition et ne peut pas échouer.
+        let uid = unsafe { libc::geteuid() };
+        let runtime_dir = PathBuf::from(format!("/run/user/{uid}"));
+        if runtime_dir.is_dir() {
+            return runtime_dir.join("workflow-rs-hw.lock");
+        }
+    }
+    PathBuf::from("/tmp/workflow-rs-hw.lock")
 }
 
 #[cfg(test)]
@@ -1816,11 +1838,18 @@ mod tests {
     }
 
     #[test]
-    fn default_hardware_lock_is_the_rust_one() {
+    fn default_hardware_lock_is_user_scoped_or_explicitly_configured() {
         let config = Config::from_toml("").unwrap();
+        assert!(config
+            .hardware
+            .lock_path
+            .file_name()
+            .is_some_and(|name| name == "workflow-rs-hw.lock"));
+        let configured =
+            Config::from_toml("[hardware]\nlock_path = \"/tmp/custom.lock\"\n").unwrap();
         assert_eq!(
-            config.hardware.lock_path,
-            PathBuf::from("/tmp/workflow-rs-hw.lock")
+            configured.hardware.lock_path,
+            PathBuf::from("/tmp/custom.lock")
         );
     }
 

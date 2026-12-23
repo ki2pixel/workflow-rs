@@ -20,7 +20,7 @@ use ort::execution_providers::cuda::{CUDAExecutionProvider, CuDNNConvAlgorithmSe
 use ort::execution_providers::CPUExecutionProvider;
 use ort::session::builder::GraphOptimizationLevel;
 use ort::session::Session;
-use ort::value::Tensor;
+use ort::value::TensorRef;
 use std::cmp::Ordering;
 use std::path::PathBuf;
 
@@ -318,7 +318,7 @@ impl LogoDetector {
         let (scale, new_w, new_h) = letterbox_roi(frame, window, size, &mut canvas)?;
         fill_chw(&canvas, size, &mut self.input);
 
-        let tensor = Tensor::from_array(([1usize, 3, size, size], self.input.clone()))
+        let tensor = TensorRef::from_array_view(([1usize, 3, size, size], self.input.as_slice()))
             .context("création du tenseur d'entrée")?;
         let outputs = self
             .session

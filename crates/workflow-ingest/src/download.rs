@@ -692,9 +692,17 @@ impl Downloader {
                 ),
             );
         }
-        // Le fichier est déjà synchronisé ; l'échec de fsync du répertoire
-        // reste non bloquant, comme dans `fsutil::publish`.
-        workflow_core::fsutil::sync_parent(target_path);
+        // Le fichier est déjà synchronisé ; le fsync du répertoire parent est
+        // déporté sur un thread bloquant pour ne pas immobiliser un worker
+        // Tokio. Son échec reste non bloquant, comme dans `fsutil::publish`.
+        let parent_target = target_path.to_path_buf();
+        if let Err(error) = tokio::task::spawn_blocking(move || {
+            workflow_core::fsutil::sync_parent(&parent_target);
+        })
+        .await
+        {
+            tracing::debug!("fsync du dossier de téléchargement interrompu: {error}");
+        }
         (true, ErrorKind::Internal, String::new())
     }
 

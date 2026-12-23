@@ -133,7 +133,16 @@ fn decode_double_encoded(raw: &str) -> String {
     for _ in 0..3 {
         let previous = current.clone();
         current = current.replace("amp%3B", "&").replace("amp%3b", "&");
-        if current.contains("%3B") || current.contains("%3b") {
+        // Ne percent-décode une URL entière que lorsqu'elle est elle-même
+        // encodée (`http%3A%2F%2F...`). Un `%3B` présent dans la valeur d'un
+        // paramètre ne doit jamais déséchapper un `%26` légitime.
+        let lower = current.to_ascii_lowercase();
+        if (lower.starts_with("http%3a") || lower.starts_with("https%3a"))
+            && (current.contains("%3B")
+                || current.contains("%3b")
+                || current.contains("%26")
+                || lower.contains("%3f"))
+        {
             let decoded = percent_decode_str(&current).decode_utf8_lossy().to_string();
             if decoded.contains("://") {
                 current = decoded;
@@ -219,7 +228,9 @@ fn split_host_port(hostport: &str) -> Option<(String, Option<u16>)> {
                 Some(port.parse::<u16>().ok()?)
             }
         };
-        return Some((host, port));
+        // Les crochets font partie de la syntaxe d'une IPv6 littérale dans
+        // l'autorité et doivent être conservés dans `netloc`.
+        return Some((format!("[{host}]"), port));
     }
     match hostport.rsplit_once(':') {
         Some((host, port)) if !host.contains(':') => {
@@ -444,6 +455,43 @@ mod tests {
         assert_eq!(
             normalize_url("https://example.com/a%20b?q=a+b"),
             "https://example.com/a%20b?q=a+b"
+        );
+    }
+
+    #[test]
+    fn preserves_ipv6_brackets_and_removes_default_ports() {
+        assert_eq!(
+            normalize_url("http://[::1]:8080/file.zip"),
+            "http://[::1]:8080/file.zip"
+        );
+        assert_eq!(
+            normalize_url("https://[2001:DB8::1]:443/file.zip"),
+            "https://[2001:db8::1]/file.zip"
+        );
+        assert_eq!(
+            normalize_url("http://[::1]/file.zip"),
+            "http://[::1]/file.zip"
+        );
+        assert!(!is_dropbox_url("http://[::1]/file.zip"));
+    }
+
+    #[test]
+    fn keeps_percent_encoded_ampersand_inside_query_values() {
+        assert_eq!(
+            normalize_url("https://example.com/file.zip?label=a%3Bb%26c"),
+            "https://example.com/file.zip?label=a%3Bb%26c"
+        );
+        assert_eq!(
+            normalize_url("https://example.com/file.zip?sig=a%26b&z=1"),
+            "https://example.com/file.zip?sig=a%26b&z=1"
+        );
+    }
+
+    #[test]
+    fn decodes_a_fully_percent_encoded_url() {
+        assert_eq!(
+            normalize_url("https%3A%2F%2Fexample.com%2Ffile.zip%3Fb%3D2%26a%3D1"),
+            "https://example.com/file.zip?a=1&b=2"
         );
     }
 

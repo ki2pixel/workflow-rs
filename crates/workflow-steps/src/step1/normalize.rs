@@ -559,6 +559,11 @@ fn normalize_video_inner(
     command.arg(&temp_output_path);
 
     command.stdout(Stdio::piped()).stderr(Stdio::piped());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        command.process_group(0);
+    }
     let result = command.spawn().and_then(|child| {
         let _guard = crate::process::ChildGuard::register(child.id());
         child.wait_with_output()

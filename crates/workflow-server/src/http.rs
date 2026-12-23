@@ -259,6 +259,9 @@ async fn run_custom_sequence(
     let Some(values) = body.get("steps").and_then(Value::as_array) else {
         return status_error(StatusCode::BAD_REQUEST, "Invalid steps list");
     };
+    if values.is_empty() {
+        return status_error(StatusCode::BAD_REQUEST, "Invalid steps list");
+    }
     let mut steps = Vec::with_capacity(values.len());
     for value in values {
         let Some(raw) = value.as_str() else {
@@ -269,6 +272,9 @@ async fn run_custom_sequence(
         };
         if let Some(reason) = step.unavailable_reason() {
             return status_error(StatusCode::BAD_REQUEST, reason);
+        }
+        if steps.contains(&step) {
+            return status_error(StatusCode::BAD_REQUEST, "Invalid steps list");
         }
         steps.push(step);
     }
@@ -1582,5 +1588,50 @@ mod tests {
         };
         assert!(output.status.success());
         assert_eq!(output.stdout, b"ok");
+    }
+
+    #[tokio::test]
+    async fn custom_sequence_rejects_empty_and_duplicate_steps() {
+        let (_dir, app) = test_app_with_script("#!/bin/sh\nexec sleep 30\n");
+        for body in [
+            r#"{"steps":[]}"#,
+            r#"{"steps":["STEP5","STEP5"]}"#,
+            r#"{"steps":["step5","STEP5"]}"#,
+        ] {
+            let response = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method("POST")
+                        .uri("/run_custom_sequence")
+                        .header("x-worker-token", "test-token")
+                        .header("content-type", "application/json")
+                        .body(Body::from(body))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{body}");
+            let value = response.into_body().collect().await.unwrap().to_bytes();
+            let value: Value = serde_json::from_slice(&value).unwrap();
+            assert_eq!(value["status"], "error");
+        }
+        let body = app
+            .oneshot(
+                Request::builder()
+                    .uri("/sequence/status")
+                    .header("x-worker-token", "test-token")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap()
+            .into_body()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes();
+        let value: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(value["is_running"], false);
     }
 }

@@ -53,6 +53,7 @@ pub fn run_step5_batch(options: &Step5BatchOptions) -> Result<Step5BatchReport, 
     println!("TOTAL_JSON_TO_REDUCE: {}", projects.len());
 
     for (index, project) in projects.iter().enumerate() {
+        let failures_before = report.failures.len();
         println!(
             "REDUCING_JSON: {}/{}: {}",
             index + 1,
@@ -134,13 +135,22 @@ pub fn run_step5_batch(options: &Step5BatchOptions) -> Result<Step5BatchReport, 
             }
         }
         report.projects += 1;
+        let name = project_name(project);
         println!(
-            "Succès: réduction JSON terminée pour {}",
-            project_name(project)
+            "{}",
+            project_status_line(&name, report.failures.len() > failures_before)
         );
     }
 
     Ok(report)
+}
+
+fn project_status_line(name: &str, failed: bool) -> String {
+    if failed {
+        format!("Échec: réduction JSON en échec pour {name}")
+    } else {
+        format!("Succès: réduction JSON terminée pour {name}")
+    }
 }
 
 fn matching_projects(work_dir: &Path, keyword: &str) -> Vec<PathBuf> {
@@ -151,7 +161,12 @@ fn matching_projects(work_dir: &Path, keyword: &str) -> Vec<PathBuf> {
         .filter_map(Result::ok)
         .map(|entry| entry.path())
         .filter(|path| path.is_dir())
-        .filter(|path| keyword.is_empty() || path.to_string_lossy().contains(keyword))
+        .filter(|path| {
+            keyword.is_empty()
+                || path
+                    .file_name()
+                    .is_some_and(|name| name.to_string_lossy().contains(keyword))
+        })
         .collect();
     projects.sort();
     projects
@@ -318,6 +333,36 @@ printf '%s' '{"streams":[{"codec_type":"video","codec_name":"h264","width":1920,
         let report = run_step5_batch(&options).unwrap();
         assert_eq!(report.files, 0);
         assert!(!docs.join("m6+_tracking.json").exists());
+    }
+
+    #[test]
+    fn keyword_filters_project_file_name_not_parent_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let work_dir = dir.path().join("Camille-racine");
+        fs::create_dir_all(work_dir.join("100 Alpha")).unwrap();
+        fs::create_dir_all(work_dir.join("200 Camille")).unwrap();
+
+        assert_eq!(
+            matching_projects(&work_dir, "Camille"),
+            vec![work_dir.join("200 Camille")]
+        );
+        assert_eq!(
+            matching_projects(&work_dir, "Alpha"),
+            vec![work_dir.join("100 Alpha")]
+        );
+        assert!(matching_projects(&work_dir, "racine").is_empty());
+    }
+
+    #[test]
+    fn project_status_line_never_reports_success_after_failure() {
+        assert_eq!(
+            project_status_line("100 Camille", false),
+            "Succès: réduction JSON terminée pour 100 Camille"
+        );
+        assert_eq!(
+            project_status_line("100 Camille", true),
+            "Échec: réduction JSON en échec pour 100 Camille"
+        );
     }
 
     #[test]

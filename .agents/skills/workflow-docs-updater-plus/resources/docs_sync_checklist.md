@@ -27,7 +27,7 @@
 - [ ] Le port Rust est 5019 (D-089) ; le legacy Python est archivé (D-086).
 - [ ] `workflow-cli` est l'unique entrée des étapes.
 - [ ] `runtime/` est la racine Rust ; `/mnt/cache` est la sortie finalisée.
-- [ ] Le verrou Rust est `/tmp/workflow-rs-hw.lock`.
+- [ ] Le verrou Rust suit `hardware.lock_path` (défaut `$XDG_RUNTIME_DIR/workflow-rs-hw.lock` ou `/run/user/$UID/workflow-rs-hw.lock`).
 - [ ] Le webhook est actif sur le seul backend Rust.
 - [ ] D-002 (sans audio), D-004 (CSV/audio requis), D-016 (extensions STEP1),
       D-022 (Windows/CEP) sont cohérents.

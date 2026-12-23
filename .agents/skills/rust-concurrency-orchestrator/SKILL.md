@@ -98,7 +98,7 @@ RUST_LOG=debug cargo run --release -p workflow-server -- --config config/config.
 
 - `perf stat`, `perf top`, `strace -f` pour les blocages.
 - `RUST_BACKTRACE=1` pour les paniques.
-- `lsof /tmp/workflow-rs-hw.lock` pour le verrou.
+- `lsof "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/workflow-rs-hw.lock"` pour le verrou (ou `hardware.lock_path` s'il est surchargé).
 
 ## Incidents
 

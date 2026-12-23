@@ -10,7 +10,7 @@ use crate::url::{
     normalize_url, url_scheme,
 };
 use crate::webhook::WebhookRecord;
-use chrono::NaiveDateTime;
+use chrono::{DateTime, Utc};
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 
@@ -28,7 +28,7 @@ pub struct PlanContext<'a> {
     pub history: &'a HashSet<String>,
     pub failures: &'a HashMap<String, FailureRecord>,
     pub tracked: &'a HashSet<String>,
-    pub now: NaiveDateTime,
+    pub now: DateTime<Utc>,
     pub interval_s: u64,
     pub cooldown_max_s: u64,
 }
@@ -173,7 +173,7 @@ mod tests {
         history: &'a HashSet<String>,
         failures: &'a HashMap<String, FailureRecord>,
         tracked: &'a HashSet<String>,
-        now: NaiveDateTime,
+        now: DateTime<Utc>,
     ) -> PlanContext<'a> {
         PlanContext {
             history,
@@ -185,8 +185,10 @@ mod tests {
         }
     }
 
-    fn now() -> NaiveDateTime {
-        NaiveDateTime::parse_from_str("2026-09-21T16:48:00", "%Y-%m-%dT%H:%M:%S").unwrap()
+    fn now() -> DateTime<Utc> {
+        DateTime::parse_from_rfc3339("2026-09-21T14:48:00Z")
+            .unwrap()
+            .with_timezone(&Utc)
     }
 
     #[test]
@@ -240,8 +242,8 @@ mod tests {
                 status_code: Some(404),
                 attempts: 1,
                 last_error: "missing".into(),
-                first_seen_at: "2026-09-21T16:47:14".into(),
-                last_attempt_at: "2026-09-21T16:47:50".into(),
+                first_seen_at: "2026-09-21T14:47:14Z".into(),
+                last_attempt_at: "2026-09-21T14:47:50Z".into(),
             },
         );
         let records = [record(url, "", "197 Camille.zip")];
@@ -251,8 +253,9 @@ mod tests {
         );
         assert!(plans.is_empty());
 
-        let later =
-            NaiveDateTime::parse_from_str("2026-09-21T17:00:00", "%Y-%m-%dT%H:%M:%S").unwrap();
+        let later = DateTime::parse_from_rfc3339("2026-09-21T15:00:00Z")
+            .unwrap()
+            .with_timezone(&Utc);
         let plans = plan_downloads(
             &records,
             &context(&HashSet::new(), &failures, &HashSet::new(), later),

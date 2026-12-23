@@ -29,7 +29,7 @@ description: Standards obligatoires de workflow-rs (Rust) : stack, structure des
 - **Isolation stricte** : `paths.base` est la racine de travail (`WORKFLOW_PATHS_BASE`). `projects`, `archives`, `logs`, `downloads`, `history_db` et `step1.source_dir` en dérivent.
 - **Garde réseau** : `server.allow_remote = true` exige `server.reverse_proxy_auth = true` (reverse proxy authentifiant obligatoire) ; `server.secret_key` est conservée pour compatibilité mais n'authentifie rien. Toutes les routes hors page `/` et assets statiques exigent `X-Worker-Token`.
 - **Lecture seule des entrées** : le projet `.ecproj` brut, les MP4 sources et `docs/` ne sont jamais modifiés. Seul `<stem>_assist.ecproj` est publié.
-- **Verrou matériel** : `HardwareLock` sur `hardware.lock_path` (`/tmp/workflow-rs-hw.lock`) pour STEP1 et STEP2/3/4.
+- **Verrou matériel** : `HardwareLock` sur `hardware.lock_path` (défaut `$XDG_RUNTIME_DIR/workflow-rs-hw.lock` ou `/run/user/$UID/workflow-rs-hw.lock`) pour STEP1 et STEP2/3/4.
 - **Purge d'orphelins** : strictement limitée aux motifs pipeline `.part`, `.tmp`, `.*.tmp.*` et `_temp_*`.
 
 ## 4. Pipeline et étapes

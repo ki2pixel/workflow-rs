@@ -11,7 +11,8 @@ Le script JSX / After Effects ne peut pas re-parcourir un tracking massif frame 
 - **`dataByFrame`** : index filtré sur `face_landmarker` et `object_detector/person`, enrichi avec `is_speaking` et `tier`. Ne contient que les frames ayant au moins un objet retenu.
 - **`maxFrame`** : inclut aussi les frames sans objet retenu (différent de la dernière clé de `dataByFrame`).
 - **`audioByFrame` et `audioMaxFrame`** : index frame par frame de l'audio réduit.
-- **`segment_recommendations`** : parsing CSV (`Frame In` / `Frame Out`, repli timecodes) et notation des segments (y compris les cas sans candidat, `tier = 0`).
+- **`segment_recommendations`** : parsing CSV via le helper RFC 4180/BOM partagé (`Frame In` / `Frame Out`, repli timecodes à virgule) et notation des segments (y compris les cas sans candidat, `tier = 0`).
+- **Mode batch (`step6 project`)** : le mot-clé filtre le nom du dossier projet (`file_name()`), et `Succès:` n'est émis que si le projet n'a produit aucun échec (`Échec:` sinon). En mode `analyze_manifest`, une erreur de lecture ou un JSON invalide remonte désormais en erreur au lieu d'un index vide silencieux.
 - **Champs recopiés sans recalcul** : `total_frames`, `tracking_analytics`, `temporal_alignment`, `expression_summary` et `speaker_embeddings` proviennent directement de STEP5.
 - **Écriture atomique** : fichier temporaire voisin + `rename`, JSON indenté, ordre des clés préservé.
 

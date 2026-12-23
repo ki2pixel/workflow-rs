@@ -152,7 +152,7 @@ dans `/mnt/cache`. Le contrôle est reproductible avec :
 ## Processus, logs et arrêt
 
 - Sortie stdout/stderr fusionnée ligne par ligne, échappée HTML dans l'état.
-- Journal `runtime/logs/step_STEPx.log`, rotation à 5 Mio (`.1` à `.6`).
+- Journal `runtime/logs/step_STEPx.log`, rotation à 5 Mio (`.1` à `.5`).
 - Journal serveur `runtime/logs/workflow-server.log` : résumé de configuration
   au démarrage, requêtes mutantes et erreurs HTTP, cycle webhook, étapes
   (PID, code retour, durée, journal) et séquences. Les couleurs ANSI sont

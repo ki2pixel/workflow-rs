@@ -6,7 +6,7 @@
 //! exponentiel.
 
 use anyhow::{Context, Result};
-use chrono::{DateTime, Local, NaiveDateTime};
+use chrono::{DateTime, Local, NaiveDateTime, TimeZone, Utc};
 use parking_lot::Mutex;
 use rusqlite::{params, Connection, OpenFlags};
 use serde::Serialize;
@@ -219,10 +219,7 @@ impl HistoryRepository {
         if url.is_empty() {
             return Ok(());
         }
-        let now = Local::now()
-            .naive_local()
-            .format("%Y-%m-%dT%H:%M:%S")
-            .to_string();
+        let now = Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
         let truncated: String = error.chars().take(500).collect();
         self.with_connection(|connection| {
             connection.execute(
@@ -308,10 +305,7 @@ impl HistoryRepository {
         if url.is_empty() {
             return Ok(());
         }
-        let now = Local::now()
-            .naive_local()
-            .format("%Y-%m-%dT%H:%M:%S")
-            .to_string();
+        let now = Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
         self.with_connection(|connection| {
             connection.execute(
                 "INSERT INTO download_origins(url, original_filename, first_seen_at, last_seen_at)
@@ -451,9 +445,13 @@ fn row_to_failure(row: &rusqlite::Row<'_>) -> rusqlite::Result<FailureRecord> {
 }
 
 /// Secondes restantes avant de réessayer une URL en échec.
+///
+/// Les nouveaux échecs sont horodatés en UTC RFC 3339 ; les timestamps locaux
+/// naïfs hérités de l'ancien schéma restent lus dans le fuseau local puis
+/// convertis en UTC pour un calcul insensible aux changements d'heure.
 pub fn cooldown_remaining_s(
     failure: &FailureRecord,
-    now: NaiveDateTime,
+    now: DateTime<Utc>,
     base_interval_s: u64,
     max_cooldown_s: u64,
 ) -> f64 {
@@ -462,27 +460,25 @@ pub fn cooldown_remaining_s(
     let max_cooldown = max_cooldown_s.max(base_interval_s.max(1)) as f64;
     let exponent = (attempts - 1).min(30) as i32;
     let delay = (base * 2_f64.powi(exponent)).min(max_cooldown);
-    let Some(last_attempt) = parse_local_datetime(&failure.last_attempt_at) else {
+    let Some(last_attempt) = parse_failure_datetime(&failure.last_attempt_at) else {
         return 0.0;
     };
-    let elapsed = (now - last_attempt).num_milliseconds() as f64 / 1000.0;
+    let elapsed = now.signed_duration_since(last_attempt).num_milliseconds() as f64 / 1000.0;
     (delay - elapsed).max(0.0)
 }
 
-fn parse_local_datetime(value: &str) -> Option<NaiveDateTime> {
-    if let Ok(parsed) = NaiveDateTime::parse_from_str(value, "%Y-%m-%dT%H:%M:%S") {
-        return Some(parsed);
-    }
-    if let Ok(parsed) = NaiveDateTime::parse_from_str(value, "%Y-%m-%dT%H:%M:%S%.f") {
-        return Some(parsed);
-    }
+fn parse_failure_datetime(value: &str) -> Option<DateTime<Utc>> {
     if let Ok(parsed) = DateTime::parse_from_rfc3339(value) {
-        return Some(parsed.with_timezone(&Local).naive_local());
+        return Some(parsed.with_timezone(&Utc));
     }
-    if let Ok(parsed) = NaiveDateTime::parse_from_str(value, "%Y-%m-%d %H:%M:%S") {
-        return Some(parsed);
-    }
-    None
+    let naive = NaiveDateTime::parse_from_str(value, "%Y-%m-%dT%H:%M:%S")
+        .or_else(|_| NaiveDateTime::parse_from_str(value, "%Y-%m-%dT%H:%M:%S%.f"))
+        .or_else(|_| NaiveDateTime::parse_from_str(value, "%Y-%m-%d %H:%M:%S"))
+        .ok()?;
+    Local
+        .from_local_datetime(&naive)
+        .earliest()
+        .map(|datetime| datetime.with_timezone(&Utc))
 }
 
 #[cfg(test)]
@@ -542,23 +538,55 @@ mod tests {
     }
 
     #[test]
-    fn cooldown_grows_and_expires() {
+    fn records_failures_with_utc_rfc3339_timestamps() {
+        let (_dir, repo) = repository();
+        let url = "https://a.com/file.zip";
+        repo.record_failure(url, "not_found", Some(404), "HTTP 404")
+            .unwrap();
+        let failure = repo.get_failure(url).unwrap().unwrap();
+        let parsed = DateTime::parse_from_rfc3339(&failure.last_attempt_at).unwrap();
+        assert_eq!(parsed.offset().local_minus_utc(), 0);
+        assert_eq!(failure.first_seen_at, failure.last_attempt_at);
+    }
+
+    #[test]
+    fn cooldown_grows_and_expires_in_utc_across_dst() {
         let failure = FailureRecord {
             url: "https://a.com/file.zip".into(),
             kind: "not_found".into(),
             status_code: Some(404),
             attempts: 3,
             last_error: String::new(),
+            first_seen_at: "2026-03-29T00:59:30Z".into(),
+            last_attempt_at: "2026-03-29T00:59:30Z".into(),
+        };
+        let now = Utc.with_ymd_and_hms(2026, 3, 29, 1, 0, 0).unwrap();
+        let remaining = cooldown_remaining_s(&failure, now, 15, 3600);
+        assert!((remaining - 30.0).abs() < 0.001);
+        let later = Utc.with_ymd_and_hms(2026, 3, 29, 2, 0, 0).unwrap();
+        assert_eq!(cooldown_remaining_s(&failure, later, 15, 3600), 0.0);
+    }
+
+    #[test]
+    fn legacy_local_failure_timestamps_are_converted_to_utc() {
+        let naive =
+            NaiveDateTime::parse_from_str("2026-01-01T00:00:00", "%Y-%m-%dT%H:%M:%S").unwrap();
+        let now_local = Local
+            .from_local_datetime(&naive)
+            .earliest()
+            .expect("heure locale valide")
+            + chrono::Duration::seconds(10);
+        let failure = FailureRecord {
+            url: "https://a.com/file.zip".into(),
+            kind: "not_found".into(),
+            status_code: Some(404),
+            attempts: 1,
+            last_error: String::new(),
             first_seen_at: "2026-01-01T00:00:00".into(),
             last_attempt_at: "2026-01-01T00:00:00".into(),
         };
-        let now =
-            NaiveDateTime::parse_from_str("2026-01-01T00:00:20", "%Y-%m-%dT%H:%M:%S").unwrap();
-        let remaining = cooldown_remaining_s(&failure, now, 15, 3600);
-        assert!((remaining - 40.0).abs() < 0.001);
-        let later =
-            NaiveDateTime::parse_from_str("2026-01-01T01:00:00", "%Y-%m-%dT%H:%M:%S").unwrap();
-        assert_eq!(cooldown_remaining_s(&failure, later, 15, 3600), 0.0);
+        let remaining = cooldown_remaining_s(&failure, now_local.with_timezone(&Utc), 15, 3600);
+        assert!((remaining - 5.0).abs() < 0.001);
     }
 
     #[test]

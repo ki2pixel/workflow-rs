@@ -92,15 +92,16 @@ compressée reste implémentée et testée au niveau module.
 - remplacement de `<>:"|?*` par `_` ;
 - retrait des points et espaces en début et fin ;
 - préfixe `safe_` pour les noms réservés Windows ;
-- limite de 255 caractères par composant, extension conservée ;
+- limite de 255 octets UTF-8 par composant, extension conservée (troncature sur frontière de caractère) ;
 - limite de 4 096 caractères pour le chemin complet ;
 - repli `sanitized_file` pour un composant vide.
 
 Après assainissement, `validate_extraction_path` refuse tout chemin absolu ou
-comportant un composant parent. Les entrées non régulières d'un TAR
-(symlinks, hardlinks, périphériques) sont ignorées et comptées comme problèmes
-de sécurité, comme Python. Les liens ZIP sont écrits comme des fichiers
-ordinaires, faute de support de lien dans `zipfile`.
+comportant un composant parent. Les dossiers TAR normaux sont ignorés sans
+alerte ; les autres entrées non régulières (symlinks, hardlinks, périphériques)
+sont ignorées et comptées comme problèmes de sécurité, comme Python. Les liens
+ZIP sont écrits comme des fichiers ordinaires, faute de support de lien dans
+`zipfile`.
 
 Chaque archive est bornée par un budget de décompression :
 `max_extracted_bytes` (100 Gio par défaut) pour le total extrait et

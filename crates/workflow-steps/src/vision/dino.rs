@@ -89,33 +89,7 @@ impl DinoEngine {
             .with_context(|| format!("lecture du probe DINOv2 {}", options.probe.display()))?;
         let probe: ProbeFile = serde_json::from_str(&raw)
             .with_context(|| format!("probe DINOv2 invalide: {}", options.probe.display()))?;
-        ensure!(probe.version == 1, "version de probe DINOv2 inattendue");
-        ensure!(
-            probe.input_size == INPUT_SIZE,
-            "taille d'entrée DINOv2 inattendue: {}",
-            probe.input_size
-        );
-        ensure!(
-            probe.weights.len() == 384,
-            "probe DINOv2: {} poids au lieu de 384",
-            probe.weights.len()
-        );
-        ensure!(
-            probe.threshold.is_finite() && (0.0..=1.0).contains(&probe.threshold),
-            "seuil DINOv2 invalide: {}",
-            probe.threshold
-        );
-        ensure!(
-            (probe.threshold - DINO_THRESHOLD).abs() < 1e-6,
-            "seuil DINOv2 {} différent du seuil attendu {}",
-            probe.threshold,
-            DINO_THRESHOLD
-        );
-        ensure!(probe.bias.is_finite(), "biais DINOv2 non fini");
-        ensure!(
-            probe.weights.iter().all(|value| value.is_finite()),
-            "poids DINOv2 non finis"
-        );
+        validate_probe(&probe)?;
 
         let session = cpu_session(
             &options.model,
@@ -219,6 +193,31 @@ impl DinoEngine {
         }
         Ok(scores)
     }
+}
+
+fn validate_probe(probe: &ProbeFile) -> Result<()> {
+    ensure!(probe.version == 1, "version de probe DINOv2 inattendue");
+    ensure!(
+        probe.input_size == INPUT_SIZE,
+        "taille d'entrée DINOv2 inattendue: {}",
+        probe.input_size
+    );
+    ensure!(
+        probe.weights.len() == 384,
+        "probe DINOv2: {} poids au lieu de 384",
+        probe.weights.len()
+    );
+    ensure!(
+        probe.threshold.is_finite() && (0.0..=1.0).contains(&probe.threshold),
+        "seuil DINOv2 invalide: {}",
+        probe.threshold
+    );
+    ensure!(probe.bias.is_finite(), "biais DINOv2 non fini");
+    ensure!(
+        probe.weights.iter().all(|value| value.is_finite()),
+        "poids DINOv2 non finis"
+    );
+    Ok(())
 }
 
 fn crop_box(frame: &BgrFrame, bbox: [i64; 4]) -> Result<BgrFrame> {
@@ -422,5 +421,25 @@ mod tests {
         assert_eq!(crop.width, 1);
         assert_eq!(crop.height, 1);
         assert_eq!(crop.pixel(0, 0), [7, 8, 9]);
+    }
+
+    fn probe_with_threshold(threshold: f32) -> ProbeFile {
+        ProbeFile {
+            version: 1,
+            input_size: INPUT_SIZE,
+            threshold,
+            bias: 0.0,
+            weights: vec![0.0; 384],
+        }
+    }
+
+    #[test]
+    fn probe_threshold_is_configurable_within_unit_interval() {
+        assert!(validate_probe(&probe_with_threshold(0.63)).is_ok());
+        assert!(validate_probe(&probe_with_threshold(0.0)).is_ok());
+        assert!(validate_probe(&probe_with_threshold(1.0)).is_ok());
+        assert!(validate_probe(&probe_with_threshold(-0.01)).is_err());
+        assert!(validate_probe(&probe_with_threshold(1.01)).is_err());
+        assert!(validate_probe(&probe_with_threshold(f32::NAN)).is_err());
     }
 }

@@ -489,7 +489,8 @@ fn sample_mov_bounds(
     let count = (duration.ceil() as usize).clamp(MOV_SAMPLES_MIN, MOV_SAMPLES_MAX);
     let fps = count as f64 / duration;
     let filter = format!("fps={fps:.6},format=rgba");
-    let mut child = Command::new(ffmpeg)
+    let mut command = Command::new(ffmpeg);
+    command
         .args(["-v", "error", "-ss", &format!("{start:.3}"), "-i"])
         .arg(path)
         .args([
@@ -505,7 +506,13 @@ fn sample_mov_bounds(
             "-",
         ])
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
+        .stderr(Stdio::piped());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        command.process_group(0);
+    }
+    let mut child = command
         .spawn()
         .with_context(|| format!("ffmpeg MOV {}", path.display()))?;
     let _guard = crate::process::ChildGuard::register(child.id());

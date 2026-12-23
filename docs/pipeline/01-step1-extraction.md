@@ -10,9 +10,11 @@ Les archives clients arrivent avec des noms arbitraires, des flux parfois entrel
 
 - **Scan non récursif** : détecte `.zip`, `.zipx`, `.rar`, `.tgz`, `.7z`, `.tar` contenant `steps.filter.keyword` (défaut `Camille`). `.7z` est détecté puis refusé comme format non supporté.
 - **Quirk assumé (D-016)** : les suffixes composés `.tar.gz`, `.tar.bz2`, `.tar.xz` ne sont pas sélectionnés par le scan (reproduction de `Path.suffix` Python), bien que l'extraction TAR compressée existe au niveau module.
-- **Assainissement (`FilenameSanitizer`)** : normalisation NFKC, suppression de `.`, `..`, NUL et caractères de contrôle, remplacement de `<>:"|?*`, préfixe `safe_` sur les noms réservés Windows, limites 255 octets/composant et 4 096/chemin.
-- **Budgets anti-zip-bomb** : `max_extracted_bytes` (100 Gio par défaut) et `max_compression_ratio` (200 par défaut). Tout dépassement supprime le `_temp_*` et laisse l'archive en place.
-- **Liens TAR** : symlinks, hardlinks et périphériques ignorés et comptés comme alertes de sécurité.
+- **Assainissement (`FilenameSanitizer`)** : normalisation NFKC, suppression de `.`, `..`, NUL et caractères de contrôle, remplacement de `<>:"|?*`, préfixe `safe_` sur les noms réservés Windows, limites 255 octets UTF-8/composant (troncature sur frontière de caractère) et 4 096/chemin.
+- **Budgets anti-zip-bomb** : `max_extracted_bytes` (100 Gio par défaut) et `max_compression_ratio` (200 par défaut). Tout dépassement supprime le `_temp_*` et laisse l'archive en place ; `unrar` est tué (PID et groupe) avant l'attente.
+- **Liens TAR** : les dossiers TAR normaux sont ignorés sans alerte ; symlinks, hardlinks et périphériques ignorés sont comptés comme alertes de sécurité.
+- **Verrou matériel** : `HardwareLock` n'est acquis qu'au moment de normaliser une archive extraite (jamais pendant l'extraction CPU/disque). En cas d'échec du verrou, le projet fraîchement extrait est nettoyé et l'archive reste non marquée et non supprimée.
+- **Arrêt propre** : `ffmpeg` et `unrar` tournent dans leur propre groupe de processus et sont suivis par `process::ChildGuard` ; sur `SIGTERM`/`SIGINT`, un thread dédié envoie `SIGTERM` au groupe, attend 5 s, puis escalade en `SIGKILL`.
 - **Profil de normalisation (D-088)** : exactement `1920×1080` (constantes en dur dans `normalize.rs`), progressif (`yadif`), 25 fps, H.264, `yuv420p`, `scale=1920:1080:flags=lanczos` en passe unique GPU puis repli CPU. Le fichier temporaire est unique par source (extension d’origine, PID et séquence atomique) ; le repli CPU n’est déclenché que sur un échec d’encodage GPU, jamais sur une collision de nom.
 - **`.mov` préservés** : les `.mov` à couche alpha et ceux listés dans `preserved_mov_names` (`["m6+.mov"]`) restent intacts (D-010). Si `ffprobe` ne renvoie pas de `pix_fmt`, le `.mov` est préservé par précaution.
 

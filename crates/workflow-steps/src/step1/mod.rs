@@ -162,7 +162,6 @@ impl Step1Report {
 
 /// Extrait les nouvelles archives puis normalise chaque projet.
 pub fn run_step1(options: &Step1Options) -> Result<Step1Report, StepError> {
-    let _lock = acquire_hardware_lock(options, options.normalize)?;
     let logger = options.logger();
     fs::create_dir_all(&options.projects_dir)?;
 
@@ -236,6 +235,28 @@ pub fn run_step1(options: &Step1Options) -> Result<Step1Report, StepError> {
                 report.extracted += 1;
                 report.security_issues += outcome.security_issues;
 
+                // Le verrou n'est pris que pour la normalisation GPU, pas
+                // pendant l'extraction CPU/disque de l'archive. S'il échoue,
+                // on retire le projet tout juste extrait pour que l'archive
+                // reste retraitée proprement au prochain passage.
+                let lock = if options.normalize && outcome.docs_dir.exists() {
+                    match acquire_hardware_lock(options, true) {
+                        Ok(lock) => lock,
+                        Err(error) => {
+                            logger.line(format!("Échec: {error}"));
+                            if let Err(cleanup) = fs::remove_dir_all(&outcome.project_dir) {
+                                logger.line(format!(
+                                    "Impossible de nettoyer le projet extrait '{}': {cleanup}",
+                                    outcome.project_dir.display()
+                                ));
+                            }
+                            return Err(error);
+                        }
+                    }
+                } else {
+                    None
+                };
+
                 let resolved = fs::canonicalize(archive).unwrap_or_else(|_| archive.clone());
                 if let Err(error) = mark_archive_as_processed(&options.logs_dir, &resolved) {
                     logger.line(format!(
@@ -244,6 +265,7 @@ pub fn run_step1(options: &Step1Options) -> Result<Step1Report, StepError> {
                 }
 
                 if options.normalize && outcome.docs_dir.exists() {
+                    let _lock = lock;
                     let summary = normalize_videos_in(&outcome.docs_dir, options, &logger);
                     report.normalization.total += summary.total;
                     report.normalization.success += summary.success;
@@ -373,6 +395,35 @@ mod tests {
         let _held = HardwareLock::acquire(options.lock_path.as_ref().unwrap(), false).unwrap();
         let error = run_normalize_only(&options).unwrap_err();
         assert!(error.to_string().contains("verrou"));
+    }
+
+    #[test]
+    fn held_hardware_lock_keeps_archive_reprocessable() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut options = base_options(&temp);
+        options.use_gpu = true;
+        options.lock_path = Some(temp.path().join("hardware.lock"));
+        fs::create_dir_all(&options.projects_dir).unwrap();
+        fs::create_dir_all(&options.source_dir).unwrap();
+        let archive = options.source_dir.join("13_Camille.zip");
+        {
+            let file = File::create(&archive).unwrap();
+            let mut writer = zip::ZipWriter::new(file);
+            writer
+                .start_file("docs/clip.txt", SimpleFileOptions::default())
+                .unwrap();
+            writer.write_all(b"ok").unwrap();
+            writer.finish().unwrap();
+        }
+        let _held = HardwareLock::acquire(options.lock_path.as_ref().unwrap(), false).unwrap();
+
+        let error = run_step1(&options).unwrap_err();
+        assert!(error.to_string().contains("verrou"), "{error}");
+        assert!(archive.exists());
+        assert!(!options.projects_dir.join("13 Camille").exists());
+        let processed =
+            fs::read_to_string(options.logs_dir.join("processed_archives.txt")).unwrap_or_default();
+        assert!(!processed.contains("13_Camille.zip"));
     }
 
     #[test]

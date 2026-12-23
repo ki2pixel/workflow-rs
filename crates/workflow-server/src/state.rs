@@ -431,10 +431,9 @@ impl WorkflowState {
                 record.progress_text = "Terminé".into();
             }
         }
-        if sequence_active
-            && inner.sequence_steps.contains(&step)
-            && !inner.sequence_completed.contains(&step)
-        {
+        if sequence_active && inner.sequence_steps.contains(&step) {
+            // Une étape peut apparaître plusieurs fois dans une séquence
+            // interne : chaque fin réelle compte pour aligner current/total.
             inner.sequence_completed.push(step);
         }
         true
@@ -932,6 +931,34 @@ mod tests {
         }
         let _ = child.kill();
         panic!("le groupe de processus a survécu à SIGKILL");
+    }
+
+    #[test]
+    fn duplicate_sequence_steps_count_each_completion() {
+        let state = WorkflowState::new();
+        let sequence_id = state
+            .start_sequence(vec![StepKey::Step5, StepKey::Step5], "Custom")
+            .unwrap();
+        let first = state.begin_sequence_step(StepKey::Step5).unwrap();
+        state.finish_step(
+            StepKey::Step5,
+            first.run_id(),
+            StepPhase::Completed,
+            Some(0),
+            "1s".into(),
+        );
+        assert_eq!(state.sequence_status().progress.current, 1);
+        assert_eq!(state.sequence_status().progress.total, 2);
+        let second = state.begin_sequence_step(StepKey::Step5).unwrap();
+        state.finish_step(
+            StepKey::Step5,
+            second.run_id(),
+            StepPhase::Completed,
+            Some(0),
+            "1s".into(),
+        );
+        assert_eq!(state.sequence_status().progress.current, 2);
+        state.complete_sequence(sequence_id, true, "ok".into(), "Custom");
     }
 
     #[test]

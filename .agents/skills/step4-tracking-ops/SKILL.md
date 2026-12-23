@@ -23,7 +23,7 @@ description: Exploiter et diagnostiquer STEP4 tracking Rust (BlazeFace, FaceMesh
    `/dev/apex_0`.
 4. Vérifier que `<stem>.csv` et `<stem>_audio.json` existent à côté de chaque
    vidéo (D-004).
-5. Vérifier le verrou `/tmp/workflow-rs-hw.lock`.
+5. Vérifier le verrou `hardware.lock_path` (défaut `/run/user/$UID/workflow-rs-hw.lock`).
 
 ## Exécution
 

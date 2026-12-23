@@ -74,9 +74,19 @@ impl BgrFrame {
 
 /// Rééchantillonnage bilinéaire avec la convention demi-pixel d'OpenCV
 /// (`INTER_LINEAR`), utilisé par YuNet et PP-OCR.
-pub(crate) fn resize_bilinear(source: &BgrFrame, width: usize, height: usize) -> BgrFrame {
+pub(crate) fn resize_bilinear(source: &BgrFrame, width: usize, height: usize) -> Result<BgrFrame> {
+    ensure!(
+        source.width > 0 && source.height > 0,
+        "resize_bilinear: image source vide ({}x{})",
+        source.width,
+        source.height
+    );
+    ensure!(
+        width > 0 && height > 0,
+        "resize_bilinear: dimensions cibles nulles ({width}x{height})"
+    );
     if source.width == width && source.height == height {
-        return source.clone();
+        return Ok(source.clone());
     }
     let mut data = vec![0u8; width * height * 3];
     let scale_x = source.width as f32 / width as f32;
@@ -105,11 +115,11 @@ pub(crate) fn resize_bilinear(source: &BgrFrame, width: usize, height: usize) ->
             }
         }
     }
-    BgrFrame {
+    Ok(BgrFrame {
         width,
         height,
         data,
-    }
+    })
 }
 
 pub(crate) fn grab_frame(
@@ -244,11 +254,24 @@ mod tests {
     #[test]
     fn resize_preserves_a_uniform_frame() {
         let source = BgrFrame::new(4, 3, [1, 2, 3].repeat(4 * 3)).unwrap();
-        let resized = resize_bilinear(&source, 8, 8);
+        let resized = resize_bilinear(&source, 8, 8).unwrap();
         assert_eq!(resized.width, 8);
         assert_eq!(resized.height, 8);
         assert_eq!(resized.pixel(0, 0), [1, 2, 3]);
         assert_eq!(resized.pixel(7, 7), [1, 2, 3]);
+    }
+
+    #[test]
+    fn resize_rejects_empty_source_or_target() {
+        let source = BgrFrame::new(2, 2, vec![0; 12]).unwrap();
+        assert!(resize_bilinear(&source, 0, 8).is_err());
+        assert!(resize_bilinear(&source, 8, 0).is_err());
+        let empty = BgrFrame {
+            width: 0,
+            height: 2,
+            data: Vec::new(),
+        };
+        assert!(resize_bilinear(&empty, 8, 8).is_err());
     }
 
     #[test]

@@ -7,7 +7,8 @@
 - **Décodage streaming** : `WindowStream` ne garde qu'environ 150 trames en mémoire (`fps=25,scale=48:27:flags=bilinear`, `rgb24`).
 - **Fenêtrage TransNetV2** : fenêtre 100, pas 50, padding global 25, avec invariant validé `stride == window - 2 * padding`. Seule la tranche centrale `[25, 75)` subit la sigmoïde unique et alimente `predictions_to_scenes` (coupure si `probabilité > 0.5`).
 - **Erreurs d’inférence** : si le moteur s’arrête ou qu’un envoi de lot échoue, le thread d’inférence est joint, la file de résultats est vidée et l’erreur réelle (CUDA/OOM…) remonte ; `ffmpeg` est arrêté et son `stderr` est drainé avant le retour.
-- **Format CSV contractuel** : fins de ligne `\r\n`, en-tête `No,Timecode In,Timecode Out,Frame In,Frame Out`, segments inclusifs.
+- **Format CSV contractuel** : fins de ligne `\r\n`, en-tête `No,Timecode In,Timecode Out,Frame In,Frame Out`, segments inclusifs ; écriture atomique durable via `workflow_core::fsutil::write_atomic` (`sync_all` + `rename` + fsync parent).
+- **Avertissement FPS** : un média non conforme déclenche un avertissement qui renvoie vers `workflow-cli step1 normalize-only` (aucun script Python).
 - **Verrou matériel** : acquiert `hardware.lock_path` avant de charger le modèle ONNX.
 - **Mode CPU explicite** : `device = "cpu"` utilise le même code pour tests/dépannage ; **jamais** de repli silencieux si CUDA échoue.
 - **Bypass direct** : si `steps.step8.post.direct = true`, les vidéos des familles SDM / LPHDF au profil 1920×1080 / 25 fps / H.264 sont ignorées.

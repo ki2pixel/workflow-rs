@@ -608,7 +608,11 @@ fn extract_tar(
                 archive.display()
             ))
         })?;
-        if !entry.header().entry_type().is_file() {
+        let entry_type = entry.header().entry_type();
+        if entry_type.is_dir() {
+            continue;
+        }
+        if !entry_type.is_file() {
             let name = entry
                 .path()
                 .map(|path| path.display().to_string())
@@ -699,16 +703,23 @@ fn extract_rar(
                 result.sanitized_name
             ));
         }
-        let mut child = Command::new(unrar)
+        let mut command = Command::new(unrar);
+        command
             .args(["p", "-inul", "-p-", "--"])
             .arg(archive)
             .arg(member)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
+            .stderr(Stdio::piped());
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            command.process_group(0);
+        }
+        let mut child = command
             .spawn()
             .map_err(|error| ArchiveError::Tool(format!("unrar: {error}")))?;
-        let _guard = crate::process::ChildGuard::register(child.id());
+        let guard = crate::process::ChildGuard::register(child.id());
         let mut stdout = child
             .stdout
             .take()
@@ -722,9 +733,21 @@ fn extract_rar(
             member,
             budget,
         );
-        // Fermer le tube permet à unrar de terminer même si l'écriture a été
-        // interrompue (chemin non sûr, disque plein, quota).
+        // Fermer le tube permet à unrar de terminer si l'écriture a été
+        // interrompue (chemin non sûr, disque plein, quota). En cas de quota
+        // ou d'échec d'écriture, on tue explicitement unrar avant l'attente :
+        // une bombe RAR peut continuer à consommer CPU/I/O sans écrire.
         drop(stdout);
+        if matches!(
+            member_write,
+            MemberWrite::QuotaExceeded | MemberWrite::Failed
+        ) {
+            #[cfg(unix)]
+            if let Some(guard) = &guard {
+                guard.terminate(libc::SIGKILL);
+            }
+            let _ = child.kill();
+        }
         let output = child
             .wait_with_output()
             .map_err(|error| ArchiveError::Tool(format!("unrar: {error}")))?;
@@ -1123,6 +1146,85 @@ mod tests {
         )
         .unwrap();
         assert!(outcome.docs_dir.join("clip.txt").exists());
+    }
+
+    #[test]
+    fn tar_directories_are_regular_entries_not_security_issues() {
+        let temp = tempfile::tempdir().unwrap();
+        let archive = temp.path().join("24_Camille.tar");
+        {
+            let file = File::create(&archive).unwrap();
+            let mut builder = tar::Builder::new(file);
+            let mut directory = tar::Header::new_gnu();
+            directory.set_entry_type(tar::EntryType::Directory);
+            directory.set_size(0);
+            directory.set_mode(0o755);
+            directory.set_cksum();
+            builder
+                .append_data(&mut directory, "root/", &[][..])
+                .unwrap();
+            let data = b"ok";
+            let mut header = tar::Header::new_gnu();
+            header.set_entry_type(tar::EntryType::Regular);
+            header.set_size(data.len() as u64);
+            header.set_mode(0o644);
+            header.set_cksum();
+            builder
+                .append_data(&mut header, "root/clip.txt", &data[..])
+                .unwrap();
+            builder.finish().unwrap();
+        }
+        let projects = temp.path().join("projects");
+        fs::create_dir_all(&projects).unwrap();
+        let logger = RunLogger::new(None);
+        let outcome = extract_archive(
+            &archive,
+            &projects,
+            "docs",
+            Path::new("unrar"),
+            &logger,
+            ExtractionLimits::default(),
+        )
+        .unwrap();
+        assert!(outcome.docs_dir.join("clip.txt").exists());
+        assert_eq!(outcome.security_issues, 0);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rar_quota_exceeded_kills_unrar_before_waiting() {
+        use std::time::{Duration, Instant};
+
+        let temp = tempfile::tempdir().unwrap();
+        let archive = temp.path().join("25_Camille.rar");
+        fs::write(&archive, b"fake rar").unwrap();
+        let projects = temp.path().join("projects");
+        fs::create_dir_all(&projects).unwrap();
+        let unrar = temp.path().join("unrar");
+        crate::test_support::write_executable(
+            &unrar,
+            "#!/bin/sh\nif [ \"$1\" = \"lb\" ]; then echo 'root/bomb.bin'; exit 0; fi\nif [ \"$1\" = \"p\" ]; then head -c 2097152 /dev/zero; sleep 10; exit 0; fi\nexit 2\n",
+        );
+        let logger = RunLogger::new(None);
+        let started = Instant::now();
+        let error = extract_archive(
+            &archive,
+            &projects,
+            "docs",
+            &unrar,
+            &logger,
+            ExtractionLimits {
+                max_bytes: 512 * 1024,
+                max_compression_ratio: 200,
+            },
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("budget"), "{error}");
+        assert!(
+            started.elapsed() < Duration::from_secs(3),
+            "unrar aurait dû être tué immédiatement ({} ms)",
+            started.elapsed().as_millis()
+        );
     }
 
     #[test]

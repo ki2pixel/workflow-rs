@@ -29,7 +29,7 @@ Le JSON brut de STEP4 dépasse souvent plusieurs mégaoctets à cause des `blend
 
 ### Mode batch (`step5 project`)
 
-Appelé par `workflow-server` : traite tous les projets de `--work-dir` correspondant à `--keyword` (`steps.filter.keyword`, vide = tous).
+Appelé par `workflow-server` : traite tous les projets de `--work-dir` correspondant à `--keyword` (`steps.filter.keyword`, vide = tous). Le filtre s'applique au nom du dossier projet (`file_name()`), jamais au chemin parent. La ligne `Succès:` n'est émise pour un projet que s'il n'a produit aucun échec ; sinon une ligne `Échec:` est émise.
 
 ## Entrées et sorties
 

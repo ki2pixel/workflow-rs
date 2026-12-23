@@ -12,6 +12,7 @@ thiserror.workspace = true
 tracing.workspace = true
 fs2.workspace = true
 unicode-normalization.workspace = true
+libc.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

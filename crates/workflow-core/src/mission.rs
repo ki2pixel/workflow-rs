@@ -1524,23 +1524,41 @@ pub fn extract_deadline(line: &str) -> Option<String> {
 }
 
 /// Extrait le numéro de lot d'un sujet, d'un identifiant ou d'un dossier.
+///
+/// `lot` n'est reconnu que comme mot isolé, suivi uniquement de séparateurs
+/// autorisés (`espace`, `#`, `_`, `-`, `:`) avant le nombre. Cela évite de
+/// confondre `Pilote Ep 2 - Lot 136` avec le `lot` contenu dans `Pilote`.
 pub fn extract_lot(text: &str) -> Option<u32> {
     let normalized = filename_key(text);
     let bytes = normalized.as_bytes();
     let mut index = 0;
     while index + 3 <= bytes.len() {
         if &bytes[index..index + 3] == b"lot" {
-            let mut cursor = index + 3;
-            while cursor < bytes.len() && !bytes[cursor].is_ascii_digit() {
-                cursor += 1;
-            }
-            let start = cursor;
-            while cursor < bytes.len() && bytes[cursor].is_ascii_digit() {
-                cursor += 1;
-            }
-            if cursor > start {
-                if let Ok(value) = normalized[start..cursor].parse::<u32>() {
-                    return Some(value);
+            let before_is_boundary = normalized[..index]
+                .chars()
+                .next_back()
+                .is_none_or(|character| !character.is_alphanumeric());
+            let after_is_boundary = normalized[index + 3..]
+                .chars()
+                .next()
+                .is_none_or(|character| !character.is_alphanumeric());
+            if before_is_boundary && after_is_boundary {
+                let mut cursor = index + 3;
+                while let Some(character) = normalized[cursor..].chars().next() {
+                    if matches!(character, ' ' | '\t' | '#' | '_' | '-' | ':') {
+                        cursor += character.len_utf8();
+                    } else {
+                        break;
+                    }
+                }
+                let start = cursor;
+                while cursor < bytes.len() && bytes[cursor].is_ascii_digit() {
+                    cursor += 1;
+                }
+                if cursor > start {
+                    if let Ok(value) = normalized[start..cursor].parse::<u32>() {
+                        return Some(value);
+                    }
                 }
             }
         }
@@ -1665,39 +1683,94 @@ pub fn decode_encoded_words(input: &str) -> String {
         };
         let payload = &after_encoding[..end];
         let decoded = match encoding.to_ascii_lowercase().as_str() {
-            "b" => decode_base64_text(payload),
-            "q" => Some(
-                decode_quoted_printable_text(&payload.replace('_', " "))
-                    .unwrap_or_else(|| payload.to_string()),
-            ),
+            "b" => Some(decode_base64_text(payload)),
+            "q" => Some(decode_quoted_printable_text(&payload.replace('_', " "))),
             _ => None,
         };
-        if let Some(decoded) = decoded {
-            if charset.eq_ignore_ascii_case("iso-8859-1") || charset.eq_ignore_ascii_case("latin1")
-            {
-                output.extend(decoded.bytes().map(char::from));
-            } else {
+        if let Some(bytes) = decoded {
+            if let Some(decoded) = decode_text_bytes(bytes, charset) {
                 output.push_str(&decoded);
+                rest = &after_encoding[end + 2..];
+                continue;
             }
-            rest = &after_encoding[end + 2..];
-        } else {
-            output.push_str(&rest[start..start + 2]);
-            rest = &rest[start + 2..];
         }
+        output.push_str(&rest[start..start + 2]);
+        rest = &rest[start + 2..];
     }
     output.push_str(rest);
     output
 }
 
-fn decode_quoted_printable_text(input: &str) -> Option<String> {
+fn decode_text_bytes(bytes: Vec<u8>, charset: &str) -> Option<String> {
+    let charset = charset
+        .split('*')
+        .next()
+        .unwrap_or(charset)
+        .trim()
+        .to_ascii_lowercase();
+    match charset.as_str() {
+        "iso-8859-1" | "iso8859-1" | "latin1" | "latin-1" => {
+            Some(bytes.into_iter().map(char::from).collect())
+        }
+        "windows-1252" | "cp1252" => {
+            Some(bytes.into_iter().map(decode_windows_1252_byte).collect())
+        }
+        _ => Some(String::from_utf8(bytes).ok()?),
+    }
+}
+
+fn decode_windows_1252_byte(byte: u8) -> char {
+    match byte {
+        0x80 => '\u{20ac}',
+        0x82 => '\u{201a}',
+        0x83 => '\u{0192}',
+        0x84 => '\u{201e}',
+        0x85 => '\u{2026}',
+        0x86 => '\u{2020}',
+        0x87 => '\u{2021}',
+        0x88 => '\u{02c6}',
+        0x89 => '\u{2030}',
+        0x8a => '\u{0160}',
+        0x8b => '\u{2039}',
+        0x8c => '\u{0152}',
+        0x8e => '\u{017d}',
+        0x91 => '\u{2018}',
+        0x92 => '\u{2019}',
+        0x93 => '\u{201c}',
+        0x94 => '\u{201d}',
+        0x95 => '\u{2022}',
+        0x96 => '\u{2013}',
+        0x97 => '\u{2014}',
+        0x98 => '\u{02dc}',
+        0x99 => '\u{2122}',
+        0x9a => '\u{0161}',
+        0x9b => '\u{203a}',
+        0x9c => '\u{0153}',
+        0x9e => '\u{017e}',
+        0x9f => '\u{0178}',
+        _ => char::from(byte),
+    }
+}
+
+fn hex_nibble(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
+    }
+}
+
+fn decode_quoted_printable_text(input: &str) -> Vec<u8> {
     let bytes = input.as_bytes();
-    let mut output = Vec::new();
+    let mut output = Vec::with_capacity(bytes.len());
     let mut index = 0;
     while index < bytes.len() {
         if bytes[index] == b'=' && index + 2 < bytes.len() {
-            let hex = &input[index + 1..index + 3];
-            if let Ok(value) = u8::from_str_radix(hex, 16) {
-                output.push(value);
+            if let (Some(high), Some(low)) =
+                (hex_nibble(bytes[index + 1]), hex_nibble(bytes[index + 2]))
+            {
+                output.push((high << 4) | low);
                 index += 3;
                 continue;
             }
@@ -1705,10 +1778,10 @@ fn decode_quoted_printable_text(input: &str) -> Option<String> {
         output.push(bytes[index]);
         index += 1;
     }
-    String::from_utf8(output).ok()
+    output
 }
 
-fn decode_base64_text(input: &str) -> Option<String> {
+fn decode_base64_text(input: &str) -> Vec<u8> {
     const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut output = Vec::new();
     let mut buffer = 0u32;
@@ -1728,7 +1801,7 @@ fn decode_base64_text(input: &str) -> Option<String> {
             buffer &= (1 << bits) - 1;
         }
     }
-    String::from_utf8(output).ok()
+    output
 }
 
 /// Convertit un fragment HTML minimal en texte lisible.
@@ -1955,6 +2028,17 @@ mod tests {
     }
 
     #[test]
+    fn extract_lot_requires_a_word_boundary_and_strict_separators() {
+        assert_eq!(extract_lot("Pilote Ep 2 - Lot 136"), Some(136));
+        assert_eq!(extract_lot("LOT-42"), Some(42));
+        assert_eq!(extract_lot("lot: 7"), Some(7));
+        assert_eq!(extract_lot("lot#12"), Some(12));
+        assert_eq!(extract_lot("complot 12"), None);
+        assert_eq!(extract_lot("lotissement 12"), None);
+        assert_eq!(extract_lot("lot12"), None);
+    }
+
+    #[test]
     fn html_fallback_decodes_entities() {
         let text =
             html_to_text("<div>Voici&nbsp;le lot 136.<br>- A&nbsp;– B.mp4 (Pas de logo)</div>");
@@ -2030,6 +2114,19 @@ mod tests {
         assert_eq!(links.len(), 1);
         assert_eq!(links[0].provider, "dropbox");
         assert!(links[0].raw_url.ends_with("?rlkey=x&dl=0"));
+    }
+
+    #[test]
+    fn decodes_rfc2047_non_utf8_charsets_without_panicking() {
+        assert_eq!(decode_encoded_words("=?iso-8859-1?q?Caf=E9?="), "Café");
+        assert_eq!(decode_encoded_words("=?ISO-8859-1?B?Q2Fm6Q==?="), "Café");
+        assert_eq!(
+            decode_encoded_words("=?windows-1252?q?Prix=3A=2080=80?="),
+            "Prix: 80€"
+        );
+        // Un octet hexadécimal incomplet suivi d'un caractère multi-octets ne
+        // doit pas découper la chaîne au milieu d'un point de code.
+        assert_eq!(decode_encoded_words("=?utf-8?q?=aé?="), "=aé");
     }
 
     #[test]

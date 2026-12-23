@@ -16,7 +16,7 @@ set -a; source config/launcher.env; set +a
 - [ ] `config show` masque les secrets.
 - [ ] `config/launcher.env` existe et est en `chmod 600`.
 - [ ] `server.port = 5019` (déplacé depuis `5004`, D-089 ; legacy `:5003` archivé, D-086).
-- [ ] `hardware.lock_path` est `/tmp/workflow-rs-hw.lock`.
+- [ ] `hardware.lock_path` est hors de `/tmp` (défaut `$XDG_RUNTIME_DIR/workflow-rs-hw.lock` ou `/run/user/$UID/workflow-rs-hw.lock`).
 
 ## 2. Répertoires
 

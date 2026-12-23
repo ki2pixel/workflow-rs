@@ -743,6 +743,11 @@ fn extract_audio(video: &Path, options: &Step3Options) -> Result<Option<AudioDat
             .arg("-threads")
             .arg(options.ffmpeg_threads.to_string());
     }
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        command.process_group(0);
+    }
     let output = command
         .arg("-i")
         .arg(video)

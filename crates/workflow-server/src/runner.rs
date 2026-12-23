@@ -642,6 +642,18 @@ fn open_log(
     }
 }
 
+/// Nombre total d'archives conservées (`<nom>.1` à `<nom>.5`).
+const LOG_BACKUPS: usize = 5;
+
+fn rotated_log_path(path: &Path, index: usize) -> PathBuf {
+    let mut name = path
+        .file_name()
+        .map(|value| value.to_os_string())
+        .unwrap_or_default();
+    name.push(format!(".{index}"));
+    path.with_file_name(name)
+}
+
 fn rotate_log(path: &Path, max_bytes: u64) {
     let Ok(metadata) = fs::metadata(path) else {
         return;
@@ -649,14 +661,14 @@ fn rotate_log(path: &Path, max_bytes: u64) {
     if metadata.len() <= max_bytes {
         return;
     }
-    for index in (1..=5).rev() {
-        let source = path.with_extension(format!("log.{index}"));
-        let target = path.with_extension(format!("log.{}", index + 1));
+    for index in (1..LOG_BACKUPS).rev() {
+        let source = rotated_log_path(path, index);
+        let target = rotated_log_path(path, index + 1);
         if source.exists() {
             let _ = fs::rename(source, target);
         }
     }
-    let _ = fs::rename(path, path.with_extension("log.1"));
+    let _ = fs::rename(path, rotated_log_path(path, 1));
 }
 
 fn absolute_from_cwd(path: &Path) -> Result<PathBuf> {
@@ -771,6 +783,23 @@ mod tests {
         runner.execute_reserved(StepKey::Step5, control).await;
         let logs = dir.path().join("runtime").join("logs");
         assert!(logs.join("step_STEP5.log.1").exists());
+        assert!(logs.join("step_STEP5.log.5").exists());
+        assert!(!logs.join("step_STEP5.log.6").exists());
+    }
+
+    #[test]
+    fn rotate_log_preserves_file_name_and_keeps_five_backups() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("history.trace");
+        for _ in 0..7 {
+            fs::write(&path, "payload").unwrap();
+            rotate_log(&path, 1);
+        }
+        assert!(dir.path().join("history.trace.1").exists());
+        assert!(dir.path().join("history.trace.5").exists());
+        assert!(!dir.path().join("history.trace.6").exists());
+        assert!(!dir.path().join("history.log.1").exists());
+        assert!(!dir.path().join("history.1").exists());
     }
 
     #[tokio::test]

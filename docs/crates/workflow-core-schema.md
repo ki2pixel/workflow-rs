@@ -11,8 +11,8 @@
 | `paths.rs` | `ResolvedPaths` dérivant `projects`, `archives`, `logs`, `downloads`, `history_db` et `email_db` depuis `paths.base` quand omis, avec résolution relative optionnelle depuis `server.workdir` |
 | `isolation.rs` | `validate_isolation` : canonicalise sans créer de répertoire et exige que `history_db`, `email_db`, `projects`, `archives`, `logs` et `downloads` restent sous `paths.base` |
 | `fsutil.rs` | `hidden_temp_path` (PID + séquence atomique), `create_hidden_temp` (`create_new`), `write_atomic` (`sync_all` + `rename` + fsync parent) |
-| `lock.rs` | `HardwareLock` (`flock` via `fs2` + PID inscrit pour diagnostic) |
-| `mission.rs` | `ClientMission`, `VideoInstruction`, normalisation NBSP/apostrophes/accents (`filename_key`), `SdmTemplateIndex` exigeant un match unique `(lot, titre)` sur les lots réutilisés (D-090) |
+| `lock.rs` | `HardwareLock` (`flock` via `fs2`, `O_NOFOLLOW`, contrôle d'inode, PID inscrit pour diagnostic) |
+| `mission.rs` | `ClientMission`, `VideoInstruction`, normalisation NBSP/apostrophes/accents (`filename_key`), `extract_lot` exigeant un mot `lot` isolé, décodage RFC 2047 avec conversion UTF-8/Latin-1/Windows-1252, `SdmTemplateIndex` exigeant un match unique `(lot, titre)` sur les lots réutilisés (D-090) |
 | `error.rs` | `ConfigError` (`thiserror`) |
 
 ### Subtilité d'isolation (`WORKFLOW_PATHS_BASE`)
@@ -20,6 +20,10 @@
 `WORKFLOW_PATHS_BASE` ne remplace que `paths.base`. Les chemins laissés omis dans `config/config.toml` suivent automatiquement ; en revanche, une clé explicite (`paths.projects`, `paths.downloads`, etc.) conserve sa priorité. Pour tout test isolé, utilise un TOML temporaire complet plutôt que la seule variable d'environnement.
 
 Les chemins relatifs du TOML (`paths.mission_overlays`, `paths.models`, `steps.step8.panel_jsx`, `panel_config`, etc.) sont résolus par rapport à `server.workdir`, pas au répertoire courant : `workflow-cli --config /home/kidpixel/workflow-rs/config/config.toml ...` fonctionne depuis `/tmp`. `email_proxy.db` vide ou relatif reste sous `paths.base` ; un chemin explicite hors base est refusé par `validate_isolation`. La validation est pure : `config check` et `config show` ne créent aucun répertoire.
+
+### Verrou matériel
+
+`HardwareConfig::default()` place le verrou dans `$XDG_RUNTIME_DIR/workflow-rs-hw.lock` (ou `/run/user/$UID/workflow-rs-hw.lock`, repli `/tmp/workflow-rs-hw.lock`) afin qu'un nettoyage de `/tmp` ne casse pas l'exclusion mutuelle ; un `hardware.lock_path` explicite reste prioritaire. `HardwareLock::acquire` refuse les liens symboliques (`O_NOFOLLOW`) et recommence si le chemin a été remplacé entre l'ouverture et `flock`.
 
 ## `workflow-schema`
 
@@ -29,7 +33,7 @@ Les chemins relatifs du TOML (`paths.mission_overlays`, `paths.models`, `steps.s
 | `audio.rs` | Types partagés de sortie audio |
 | `tracking.rs` | Types partagés de tracking et de réduction |
 | `ae.rs` | Types partagés `_ae.json` |
-| `round.rs` | `round2`, `round4`, `round_to` : formatage décimal reproduisant le `round()` Python (half-to-even), utilisé à la place de `f64::round` |
+| `round.rs` | `round2`, `round4`, `round_to` : formatage décimal reproduisant le `round()` Python (half-to-even), sans allocation sur le chemin courant via un buffer pile, utilisé à la place de `f64::round` |
 
 ### Pourquoi ne pas utiliser `f64::round()`
 

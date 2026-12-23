@@ -26,7 +26,7 @@ description: Préflight et diagnostic de workflow-rs : config TOML, binaires, mo
   `history_db` sont sous la racine Rust.
 - Vérifier `steps.step1.source_dir == paths.downloads` si le webhook est
   activé.
-- Vérifier `hardware.lock_path` : par défaut `/tmp/workflow-rs-hw.lock`.
+- Vérifier `hardware.lock_path` : par défaut `$XDG_RUNTIME_DIR/workflow-rs-hw.lock` ou `/run/user/$UID/workflow-rs-hw.lock`.
 - Vérifier les chemins absolus machine-specific (`/home/kidpixel/...`,
   `/mnt/cache`, `/mnt/venv_ext4/...`).
 
@@ -131,11 +131,12 @@ sqlite3 runtime/download_history.sqlite3 "SELECT COUNT(*) FROM download_failures
 ### 9. Verrous et processus
 
 ```sh
-ls -l /tmp/workflow-rs-hw.lock 2>/dev/null || true
-lsof /tmp/workflow-rs-hw.lock 2>/dev/null || true
+LOCK="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/workflow-rs-hw.lock"
+ls -l "$LOCK" 2>/dev/null || true
+lsof "$LOCK" 2>/dev/null || true
 ```
 
-- Le verrou matériel `/tmp/workflow-rs-hw.lock` est pris par STEP1
+- Le verrou matériel `hardware.lock_path` (défaut `/run/user/$UID/workflow-rs-hw.lock`) est pris par STEP1
   (normalisation vidéo) et STEP2/3/4.
 - La synchronisation Python ↔ Rust et son verrou `/tmp/workflow-sync.lock` ont
   été retirés (D-086).

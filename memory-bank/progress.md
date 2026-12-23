@@ -11,14 +11,14 @@
 | Serveur `:5019` | axum, une étape à la fois (409), arrêt `stopping` puis SIGTERM/SIGKILL, progression temps réel STEP3 (`YAMNET_PROGRESS`/`ECAPA_PROGRESS`), UI Vuexy v10.11.1 (`D-084`, `D-085`) ; backend Rust unique, legacy Python archivé (D-086) ; port `5019` (Bitwarden `Icons` sur `5004`), `bind` avant webhook et `source_step1` vérifié (D-089). | `docs/lots/LOT-5-ORCHESTRATOR.md`, `assets/web/README.md`, D-089 |
 | QA read-only | Schéma `1.5.0`, cache 12, masque des `.mov` alpha (12–24 frames), DINOv2 actif par défaut (opt-out). | D-049, D-051, D-067 |
 | Parité | STEP2/3/4 à `1e-6`, shadow `162/162`, CSV/JSON contractuels préservés. | `parity/DRIFT.md`, `docs/validation/VALIDATION-STEP1-8.md` |
-| Tests et outillage | 730 tests listés (728 exécutés + 2 ignorés), `fmt`, `clippy -D warnings` et build release verts ; pas de CI. | `AGENTS.md` |
-| Standards agents | `codingstandards.md`, `pipeline-standards.md` et `test-strategy.md` alignés sur `template`, `post/`, `qa/`, `vision/`, les sous-commandes CLI, `D-062` → `D-090` et 730 tests. | D-072, D-073, D-086, D-088, D-089, D-090 |
+| Tests et outillage | 864 tests listés (862 exécutés + 2 ignorés), `fmt`, `clippy -D warnings` et build release verts ; pas de CI. | `AGENTS.md` |
+| Standards agents | `codingstandards.md`, `pipeline-standards.md` et `test-strategy.md` alignés sur `template`, `post/`, `qa/`, `vision/`, les sous-commandes CLI, `D-062` → `D-090` et 864 tests. | D-072, D-073, D-086, D-088, D-089, D-090 |
 
 - Backend de production : Rust `:5019` headless via `scripts/switch-rust.sh` ;
   interface web Vuexy `assets/web` uniquement (D-028, D-085).
 - Webhook activé dans la configuration depuis le 2026-10-23 ; il ne tourne que
   si le serveur est démarré.
-- Verrou matériel : `/tmp/workflow-rs-hw.lock` ; runtime `runtime/`, sortie
+- Verrou matériel : `hardware.lock_path` (défaut `/run/user/$UID/workflow-rs-hw.lock`) ; runtime `runtime/`, sortie
   finalisée `/mnt/cache`.
 - Aucune tâche active.
 - [2026-12-22 21:13:00] - Réorganisation de `docs/` — Vague 3 :

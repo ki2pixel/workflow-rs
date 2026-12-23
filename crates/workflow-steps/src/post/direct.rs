@@ -228,7 +228,13 @@ fn write_raw_project(
             .unwrap_or((crate::template::COMP_WIDTH, crate::template::COMP_HEIGHT));
         (logo_path.as_path(), size)
     });
-    let doc = template::raw_project(&template.probe, &template.video, &template.stem, logo)?;
+    let doc = template::raw_project(
+        &template.probe,
+        &template.video,
+        projects,
+        &template.stem,
+        logo,
+    )?;
     let raw = projects.join(format!("{}_9x16.ecproj", template.stem));
     let bytes = save_bytes(&doc).context("sérialisation du brut direct")?;
     write_atomic(&raw, &bytes).with_context(|| format!("publication de {}", raw.display()))

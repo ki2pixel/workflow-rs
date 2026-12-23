@@ -50,7 +50,7 @@ Quand `steps.step8.post.direct = true` et que la vidéo respecte le profil 1920�
 
 ## Invariants transverses
 
-1. **Verrou matériel** : `/tmp/workflow-rs-hw.lock` (`flock`) protège l'accès exclusif au GPU/Coral pour les étapes matérielles (`HardwareLock`).
+1. **Verrou matériel** : `hardware.lock_path` (`flock`, défaut `$XDG_RUNTIME_DIR/workflow-rs-hw.lock` ou `/run/user/$UID/workflow-rs-hw.lock`) protège l'accès exclusif au GPU/Coral pour les étapes matérielles (`HardwareLock`).
 2. **Écritures atomiques** : tous les artefacts JSON et manifestes passent par temporaire voisin + `sync_all` + `rename`.
 3. **Ordre des clés et arrondis** : `serde_json` (`preserve_order`) et `workflow_schema::round` garantissent la compatibilité stricte avec After Effects et les fixtures de parité.
 4. **Non-destruction du brut** : STEP8 écrit `<stem>_9x16.ecproj` ; le post-traitement écrit un second `<stem>_9x16_assist.ecproj` ; le QA écrit uniquement sous `--out`.

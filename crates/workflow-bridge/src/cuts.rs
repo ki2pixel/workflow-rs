@@ -6,6 +6,7 @@
 use serde_json::{json, Map, Value};
 use std::fs;
 use std::path::Path;
+use workflow_core::split_csv_line;
 
 #[derive(Debug, Clone)]
 struct Segment {
@@ -68,7 +69,10 @@ fn parse_segments(content: &str, frame_rate: f64) -> Vec<Segment> {
         if trimmed.is_empty() {
             continue;
         }
-        let columns: Vec<&str> = trimmed.split(',').map(str::trim).collect();
+        let columns: Vec<String> = split_csv_line(trimmed)
+            .into_iter()
+            .map(|value| value.trim().to_string())
+            .collect();
         if columns.len() < 3 {
             continue;
         }
@@ -76,8 +80,8 @@ fn parse_segments(content: &str, frame_rate: f64) -> Vec<Segment> {
         let mut start_time = -1.0;
         let mut end_time = -1.0;
         if columns.len() >= 5 {
-            let frame_in = parse_int_str(columns[3]);
-            let frame_out = parse_int_str(columns[4]);
+            let frame_in = parse_int_str(&columns[3]);
+            let frame_out = parse_int_str(&columns[4]);
             if let (Some(frame_in), Some(frame_out)) = (frame_in, frame_out) {
                 if frame_in >= 1 && frame_out >= frame_in {
                     start_time = (frame_in - 1) as f64 / frame_rate;
@@ -86,12 +90,12 @@ fn parse_segments(content: &str, frame_rate: f64) -> Vec<Segment> {
             }
         }
         if start_time < 0.0 || end_time < 0.0 {
-            start_time = timecode_to_seconds(columns[1]);
-            end_time = timecode_to_seconds(columns[2]);
+            start_time = timecode_to_seconds(&columns[1]);
+            end_time = timecode_to_seconds(&columns[2]);
         }
         if start_time >= 0.0 && end_time > start_time {
             segments.push(Segment {
-                num: columns[0].to_string(),
+                num: columns[0].clone(),
                 start_time,
                 end_time,
             });
@@ -114,8 +118,11 @@ fn detect_start_line(lines: &[&str]) -> usize {
     if first.is_empty() {
         return 1;
     }
-    let columns: Vec<&str> = first.split(',').map(str::trim).collect();
-    if columns.len() >= 3 && is_timecode_like(columns[1]) && is_timecode_like(columns[2]) {
+    let columns: Vec<String> = split_csv_line(first)
+        .into_iter()
+        .map(|value| value.trim().to_string())
+        .collect();
+    if columns.len() >= 3 && is_timecode_like(&columns[1]) && is_timecode_like(&columns[2]) {
         0
     } else {
         1
@@ -312,6 +319,29 @@ mod tests {
         assert_eq!(result["stats"]["raw_segments"], json!(1));
         assert_eq!(result["stats"]["kept_segments"], json!(0));
         assert_eq!(result["warnings"], json!(["segment_too_short:1"]));
+    }
+
+    #[test]
+    fn parses_quoted_csv_timecodes_with_comma_and_bom() {
+        let dir = tempfile::tempdir().unwrap();
+        let csv = dir.path().join("cuts.csv");
+        std::fs::write(
+            &csv,
+            "\u{feff}\"No\",\"Timecode In\",\"Timecode Out\"\n\"1\",\"00:00:00,000\",\"00:00:02,120\"\n",
+        )
+        .unwrap();
+        let manifest = json!({
+            "mode": "cuts",
+            "csv_path": csv,
+            "frame_rate": 25.0
+        });
+        let result = analyze(&manifest).unwrap();
+        assert_eq!(result["stats"]["raw_segments"], json!(1));
+        assert_eq!(result["stats"]["kept_segments"], json!(1));
+        assert_eq!(result["segments"][0]["startTime"], json!(0.0));
+        assert_eq!(result["segments"][0]["endTime"], json!(2.12));
+        assert_eq!(result["segments"][0]["startTc"], json!("00:00:00,000"));
+        assert_eq!(result["segments"][0]["endTc"], json!("00:00:02,120"));
     }
 
     #[test]

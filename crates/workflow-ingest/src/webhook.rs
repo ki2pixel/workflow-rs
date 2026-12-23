@@ -6,10 +6,10 @@
 use crate::error::{IngestError, IngestResult};
 use crate::url::classify_url_type;
 use chrono::{DateTime, Local, NaiveDateTime};
+use parking_lot::Mutex;
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use workflow_core::WebhookConfig;
 
@@ -72,17 +72,13 @@ impl WebhookClient {
     }
 
     pub fn status(&self) -> WebhookStatus {
-        self.state
-            .lock()
-            .expect("cache webhook verrouillé")
-            .status
-            .clone()
+        self.state.lock().status.clone()
     }
 
     /// Récupère les enregistrements, avec cache. `None` en cas d'échec dur.
     pub async fn fetch(&self) -> Option<Vec<WebhookRecord>> {
         {
-            let state = self.state.lock().expect("cache webhook verrouillé");
+            let state = self.state.lock();
             if let (Some(data), Some(fetched_at)) = (&state.data, state.fetched_at) {
                 if fetched_at.elapsed() < self.cache_ttl {
                     return Some(data.clone());
@@ -121,7 +117,7 @@ impl WebhookClient {
     }
 
     fn record_success(&self, records: &[WebhookRecord]) {
-        let mut state = self.state.lock().expect("cache webhook verrouillé");
+        let mut state = self.state.lock();
         state.data = Some(records.to_vec());
         state.fetched_at = Some(Instant::now());
         state.status = WebhookStatus {
@@ -133,7 +129,7 @@ impl WebhookClient {
     }
 
     fn record_failure(&self, error: Option<String>) {
-        let mut state = self.state.lock().expect("cache webhook verrouillé");
+        let mut state = self.state.lock();
         state.status.available = false;
         state.status.last_fetch_ts = Some(now_local_string());
         state.status.error = error;

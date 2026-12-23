@@ -11,7 +11,7 @@ Maintenir l'intégration matérielle du Coral M.2 PCIe et son orchestration Rust
 
 - **Macro** : le serveur sérialise les étapes ; une seule étape matérielle à la
   fois.
-- **Verrou** : `HardwareLock` sur `/tmp/workflow-rs-hw.lock` pour STEP1
+- **Verrou** : `HardwareLock` sur `hardware.lock_path` (défaut `/run/user/$UID/workflow-rs-hw.lock`) pour STEP1
   (normalisation vidéo) et STEP2/3/4. Rust est le seul backend (legacy Python
   archivé, D-086).
 - **Micro** : `workflow-tpu::Session` charge `libtensorflowlite_c.so` et
@@ -28,7 +28,7 @@ Maintenir l'intégration matérielle du Coral M.2 PCIe et son orchestration Rust
 - [ ] `ls -l /dev/apex_0`.
 - [ ] `ls -l vendor/libtensorflowlite_c.so vendor/libedgetpu.so.1`.
 - [ ] `steps.step3.require_edgetpu = true` en production.
-- [ ] `hardware.lock_path = "/tmp/workflow-rs-hw.lock"`.
+- [ ] `hardware.lock_path` hors de `/tmp` (défaut `$XDG_RUNTIME_DIR/workflow-rs-hw.lock` ou `/run/user/$UID/workflow-rs-hw.lock`).
 - [ ] Aucun autre workflow Rust ne tourne.
 
 ## Commandes
@@ -46,8 +46,9 @@ cargo run -p workflow-tpu --bin workflow-tpu-spike -- \
 Vérifier le verrou :
 
 ```sh
-ls -l /tmp/workflow-rs-hw.lock
-lsof /tmp/workflow-rs-hw.lock 2>/dev/null || true
+LOCK="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/workflow-rs-hw.lock"
+ls -l "$LOCK"
+lsof "$LOCK" 2>/dev/null || true
 ```
 
 Vérifier la config :

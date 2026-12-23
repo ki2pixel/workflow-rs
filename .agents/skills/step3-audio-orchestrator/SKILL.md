@@ -19,7 +19,7 @@ description: Exploiter et diagnostiquer STEP3 audio Rust (YAMNet Split Edge TPU,
 3. Vérifier `vendor/libtensorflowlite_c.so`, `vendor/libedgetpu.so.1` et
    `/dev/apex_0`.
 4. Vérifier ONNX Runtime (`steps.step3.onnxruntime`) et `ffmpeg`/`ffprobe`.
-5. Vérifier que le verrou `/tmp/workflow-rs-hw.lock` n'est pas tenu par une
+5. Vérifier que le verrou `hardware.lock_path` (défaut `/run/user/$UID/workflow-rs-hw.lock`) n'est pas tenu par une
    autre étape.
 
 ## Exécution

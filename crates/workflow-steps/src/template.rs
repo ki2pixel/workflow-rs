@@ -9,7 +9,7 @@ use crate::step2::windows::{scenes_csv_text, write_scenes_csv};
 use anyhow::{bail, Context, Result};
 use serde::Serialize;
 use serde_json::{json, Value};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 use workflow_core::mission::{ClientMission, SdmTemplateIndex, SdmTemplateMatch};
 use workflow_schema::round::round_to;
@@ -196,6 +196,8 @@ pub fn probe(ffprobe: &Path, video: &Path) -> Result<TemplateProbe> {
             "error",
             "-show_entries",
             "stream=codec_type,codec_name,width,height,sample_aspect_ratio,avg_frame_rate,r_frame_rate,nb_frames,duration",
+            "-show_entries",
+            "format=duration",
             "-of",
             "json",
         ])
@@ -236,12 +238,13 @@ pub fn probe(ffprobe: &Path, video: &Path) -> Result<TemplateProbe> {
                 .and_then(parse_fraction)
         })
         .context("ffprobe sans cadence vidéo")?;
-    let duration_s = video_stream
-        .get("duration")
-        .and_then(Value::as_str)
-        .and_then(|value| value.parse::<f64>().ok())
-        .filter(|value| *value > 0.0)
-        .context("ffprobe sans durée de flux vidéo")?;
+    let duration_s = parse_duration_value(video_stream.get("duration"))
+        .or_else(|| {
+            payload
+                .get("format")
+                .and_then(|format| parse_duration_value(format.get("duration")))
+        })
+        .context("ffprobe sans durée vidéo (flux et format absents)")?;
     let frames = video_stream
         .get("nb_frames")
         .and_then(Value::as_str)
@@ -339,6 +342,7 @@ pub fn write_single_scene_csv(path: &Path, frames: u64) -> Result<()> {
 pub fn raw_project(
     probe: &TemplateProbe,
     video: &Path,
+    projects_dir: &Path,
     stem: &str,
     logo: Option<(&Path, (u32, u32))>,
 ) -> Result<Value> {
@@ -351,7 +355,7 @@ pub fn raw_project(
         .file_name()
         .and_then(|name| name.to_str())
         .context("nom de vidéo non UTF-8")?;
-    let video_path = video.to_string_lossy().to_string();
+    let video_path = portable_path(projects_dir, video);
     let comp_name = format!("{stem}_9x16");
     let segment_name = format!(
         "Segment 1 (00:00:00,000 - {})",
@@ -411,7 +415,7 @@ pub fn raw_project(
                     .get_mut("kind")
                     .and_then(Value::as_object_mut)
                     .context("logo sans kind")?;
-                kind.insert("path".into(), json!(logo_path.to_string_lossy()));
+                kind.insert("path".into(), json!(portable_path(projects_dir, logo_path)));
                 kind.insert("width".into(), json!(width));
                 kind.insert("height".into(), json!(height));
             }
@@ -459,6 +463,45 @@ fn parse_fraction(value: &str) -> Option<f64> {
     } else {
         value.parse::<f64>().ok()
     }
+}
+
+/// Chemin relatif au dossier du `.ecproj` (`../docs/<nom>`), ou absolu hors
+/// structure partagée. Les projets bruts SDM restent ainsi portables comme
+/// ceux produits par A7.
+fn portable_path(projects_dir: &Path, target: &Path) -> String {
+    relative_path(projects_dir, target)
+        .map(|path| path.to_string_lossy().to_string())
+        .unwrap_or_else(|| target.to_string_lossy().to_string())
+}
+
+fn relative_path(from: &Path, to: &Path) -> Option<PathBuf> {
+    let from_components: Vec<Component<'_>> = from.components().collect();
+    let to_components: Vec<Component<'_>> = to.components().collect();
+    let common = from_components
+        .iter()
+        .zip(to_components.iter())
+        .take_while(|(left, right)| left == right)
+        .count();
+    if common == 0 {
+        return None;
+    }
+    let mut output = PathBuf::new();
+    for _ in common..from_components.len() {
+        output.push("..");
+    }
+    for component in &to_components[common..] {
+        output.push(component.as_os_str());
+    }
+    Some(output)
+}
+
+fn parse_duration_value(value: Option<&Value>) -> Option<f64> {
+    let value = value?;
+    let duration = value
+        .as_str()
+        .and_then(|text| text.trim().parse::<f64>().ok())
+        .or_else(|| value.as_f64())?;
+    (duration.is_finite() && duration > 0.0).then_some(duration)
 }
 
 /// Liste les vidéos d'un dossier `docs` (même surface que le panel).
@@ -530,7 +573,8 @@ mod tests {
         };
         let doc = raw_project(
             &probe,
-            Path::new("/tmp/M6 - SDM - Leslie et Léo.mp4"),
+            Path::new("/tmp/projet/docs/M6 - SDM - Leslie et Léo.mp4"),
+            Path::new("/tmp/projet/projets"),
             "M6 - SDM - Leslie et Léo",
             None,
         )
@@ -538,11 +582,59 @@ mod tests {
         assert_eq!(doc["items"]["2"]["kind"]["duration"], 5395299840000_i64);
         assert_eq!(doc["items"]["2"]["name"], "M6 - SDM - Leslie et Léo_9x16");
         assert_eq!(doc["items"]["1"]["kind"]["has_audio"], true);
+        assert_eq!(
+            doc["items"]["1"]["kind"]["path"],
+            "../docs/M6 - SDM - Leslie et Léo.mp4"
+        );
         assert!(doc["items"].get("28").is_none());
         assert_eq!(
             doc["items"]["2"]["kind"]["layers"][0]["name"],
             "Segment 1 (00:00:00,000 - 00:00:21,240)"
         );
+    }
+
+    #[test]
+    fn raw_project_uses_relative_logo_path() {
+        let probe = TemplateProbe {
+            width: 1920,
+            height: 1080,
+            pixel_aspect: 1.0,
+            fps: 25.0,
+            duration_s: 10.0,
+            frames: 250,
+            has_audio: true,
+            codec: "h264".into(),
+        };
+        let doc = raw_project(
+            &probe,
+            Path::new("/tmp/projet/docs/M6 - SDM - clip.mp4"),
+            Path::new("/tmp/projet/projets"),
+            "M6 - SDM - clip",
+            Some((
+                Path::new("/tmp/projet/docs/sdm.png"),
+                (COMP_WIDTH, COMP_HEIGHT),
+            )),
+        )
+        .unwrap();
+        assert_eq!(doc["items"]["28"]["kind"]["path"], "../docs/sdm.png");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn probe_falls_back_to_format_duration() {
+        let dir = tempfile::tempdir().unwrap();
+        let ffprobe = dir.path().join("ffprobe");
+        crate::test_support::write_executable(
+            &ffprobe,
+            r#"#!/bin/sh
+printf '%s' '{"streams":[{"codec_type":"video","codec_name":"h264","width":1920,"height":1080,"sample_aspect_ratio":"1:1","avg_frame_rate":"25/1","r_frame_rate":"25/1"}],"format":{"duration":"21.240000"}}'
+"#,
+        );
+        let video = dir.path().join("clip.mp4");
+        std::fs::write(&video, b"video").unwrap();
+        let probe = probe(&ffprobe, &video).unwrap();
+        assert!((probe.duration_s - 21.24).abs() < 1e-9);
+        assert_eq!(probe.frames, 531);
     }
 
     #[cfg(unix)]

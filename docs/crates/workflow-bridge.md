@@ -7,7 +7,7 @@
 | Fichier (`crates/workflow-bridge/src/`) | Responsabilité |
 | --- | --- |
 | `main.rs` | Interface `--manifest_path` / `--output_path`, chargement des entrées, mode `analyze_manifest`, format de sortie direct ou `{"error": ...}` |
-| `cuts.rs` | Conversion du CSV de scènes en segments de composition (`mode = "cuts"`) |
+| `cuts.rs` | Conversion du CSV de scènes en segments de composition (`mode = "cuts"`), avec le parseur CSV RFC 4180/BOM partagé de `workflow-core` (timecodes quotés à virgule) |
 
 `workflow-bridge` ne dépend d'aucune bibliothèque spécifique à Linux : il ne lie que `workflow-core` et `workflow-schema`.
 

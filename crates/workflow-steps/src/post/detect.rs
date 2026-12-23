@@ -196,6 +196,12 @@ pub fn cropdetect(ffmpeg: &Path, video: &Path, start: f64, duration: f64) -> Res
         ])
         .output()
         .with_context(|| format!("ffmpeg cropdetect introuvable pour {}", video.display()))?;
+    if !output.status.success() {
+        bail!(
+            "ffmpeg cropdetect: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        );
+    }
     let stderr = String::from_utf8_lossy(&output.stderr);
     let regex = crop_regex();
     Ok(stderr
@@ -239,6 +245,13 @@ pub fn band_candidates_with_options(
     specs: &VideoSpecs,
     decode_threads: usize,
 ) -> Result<Vec<BandCandidate>> {
+    if specs.width == 0 || specs.height == 0 {
+        bail!(
+            "dimensions vidéo invalides pour le scan des bandes: {}x{}",
+            specs.width,
+            specs.height
+        );
+    }
     let width = 480usize;
     let height = ((round_to(
         width as f64 * specs.height as f64 / specs.width as f64 / 2.0,
@@ -254,6 +267,11 @@ pub fn band_candidates_with_options(
         command.args(["-threads", &decode_threads.to_string()]);
     }
     let filter = format!("fps=1,scale={width}:{height}");
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        command.process_group(0);
+    }
     let mut child = command
         .arg("-i")
         .arg(video)
@@ -262,6 +280,7 @@ pub fn band_candidates_with_options(
         .stderr(Stdio::piped())
         .spawn()
         .with_context(|| format!("ffmpeg bandes introuvable pour {}", video.display()))?;
+    let _guard = crate::process::ChildGuard::register(child.id());
     let stderr = child.stderr.take().context("stderr ffmpeg absent")?;
     let stderr_handle = std::thread::spawn(move || {
         let mut buffer = Vec::new();
@@ -280,7 +299,12 @@ pub fn band_candidates_with_options(
         match reader.read_exact(&mut frame) {
             Ok(()) => {}
             Err(error) if error.kind() == std::io::ErrorKind::UnexpectedEof => break,
-            Err(error) => return Err(error).context("lecture des frames ffmpeg"),
+            Err(error) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = stderr_handle.join();
+                return Err(error).context("lecture des frames ffmpeg");
+            }
         }
         frames_data.extend_from_slice(&frame);
         n_frames += 1;
@@ -866,7 +890,8 @@ pub fn native_letterbox(
     let start = start.max(0.0);
     let duration = duration.max(0.2);
     let fps = fps.max(1.0);
-    let mut child = Command::new(ffmpeg)
+    let mut command = Command::new(ffmpeg);
+    command
         .args(["-v", "error", "-ss", &format!("{start:.3}"), "-i"])
         .arg(video)
         .args([
@@ -881,9 +906,16 @@ pub fn native_letterbox(
             "-",
         ])
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
+        .stderr(Stdio::piped());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        command.process_group(0);
+    }
+    let mut child = command
         .spawn()
         .with_context(|| format!("ffmpeg natif introuvable pour {}", video.display()))?;
+    let _guard = crate::process::ChildGuard::register(child.id());
     let stderr = child.stderr.take().context("stderr ffmpeg natif absent")?;
     let stderr_handle = std::thread::spawn(move || {
         let mut buffer = Vec::new();
@@ -900,7 +932,12 @@ pub fn native_letterbox(
         match reader.read_exact(&mut frame) {
             Ok(()) => {}
             Err(error) if error.kind() == std::io::ErrorKind::UnexpectedEof => break,
-            Err(error) => return Err(error).context("lecture des frames natives"),
+            Err(error) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = stderr_handle.join();
+                return Err(error).context("lecture des frames natives");
+            }
         }
         let means = native_row_means(&frame, width, height);
         let top = scan_native_top(&frame, &means, width, height, params);
@@ -1216,5 +1253,38 @@ mod tests {
             native_coverage_threshold(&bright, 10, true, &params),
             NATIVE_REF_COVERAGE
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cropdetect_failure_is_reported_as_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let ffmpeg = dir.path().join("ffmpeg");
+        crate::test_support::write_executable(&ffmpeg, "#!/bin/sh\necho boom >&2\nexit 1\n");
+        let error = cropdetect(&ffmpeg, Path::new("clip.mp4"), 0.0, 1.0).unwrap_err();
+        let message = format!("{error:#}");
+        assert!(message.contains("cropdetect"), "{message}");
+        assert!(message.contains("boom"), "{message}");
+    }
+
+    #[test]
+    fn band_scan_rejects_zero_dimensions_before_division() {
+        let specs = VideoSpecs {
+            width: 0,
+            height: 1080,
+            fps: 25.0,
+            codec: "h264".into(),
+            duration_s: 10.0,
+            bit_rate: 0,
+            size_bytes: 0,
+        };
+        let error = band_candidates_with_options(
+            Path::new("/nonexistent/ffmpeg"),
+            Path::new("clip.mp4"),
+            &specs,
+            0,
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("dimensions"), "{error}");
     }
 }

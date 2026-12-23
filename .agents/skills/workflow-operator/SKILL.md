@@ -34,8 +34,8 @@ Cette skill décrit l'exploitation du pipeline Rust. Elle s'appuie sur
    `/home/kidpixel/workflow_mediapipe.zip` (D-086) : pas de `:5003`, pas de
    synchronisation inter-backends.
 2. **Ne jamais lancer deux étapes matérielles en parallèle** (le verrou
-   `/tmp/workflow-rs-hw.lock` les sérialise).
-3. **Le verrou matériel Rust est `/tmp/workflow-rs-hw.lock`.**
+   `hardware.lock_path` (défaut `$XDG_RUNTIME_DIR/workflow-rs-hw.lock` ou `/run/user/$UID/workflow-rs-hw.lock`) les sérialise).
+3. **Le verrou matériel Rust suit `hardware.lock_path` (défaut `$XDG_RUNTIME_DIR/workflow-rs-hw.lock` ou `/run/user/$UID/workflow-rs-hw.lock`).**
 4. **`runtime/` est la production locale** : pas de test destructif, pas de
    `retention apply` sans plan.
 5. **`/mnt/cache` est une sortie finalisée** : ne pas y écrire depuis un test.

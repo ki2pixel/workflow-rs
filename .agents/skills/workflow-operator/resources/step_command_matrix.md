@@ -2,7 +2,7 @@
 
 > Lancer depuis la racine du dépôt. Toujours passer `--config
 > config/config.toml` si le répertoire courant n'est pas la racine. Les étapes
-> matérielles prennent `/tmp/workflow-rs-hw.lock`.
+> matérielles prennent `hardware.lock_path` (défaut `$XDG_RUNTIME_DIR/workflow-rs-hw.lock` ou `/run/user/$UID/workflow-rs-hw.lock`).
 
 | Étape | Objectif | Commande standard | Logs | Prérequis | Options destructives |
 | --- | --- | --- | --- | --- | --- |

@@ -129,7 +129,7 @@ impl DetEngine {
 
     pub(crate) fn detect(&mut self, image: &BgrFrame) -> Result<Vec<DetBox>> {
         let (det_width, det_height) = det_input_size(image.width, image.height);
-        let resized = resize_bilinear(image, det_width, det_height);
+        let resized = resize_bilinear(image, det_width, det_height)?;
         let input = normalized_chw(&resized);
         let tensor = Tensor::from_array(([1usize, 3, det_height, det_width], input))
             .context("création du tenseur PP-OCR det")?;
@@ -440,7 +440,7 @@ impl RecEngine {
                 let resized_width =
                     ((REC_HEIGHT as f64 * ratios[index]).ceil() as usize).min(target_width);
                 let crop = crop_box(image, det_box.bbox);
-                let resized = resize_bilinear(&crop, resized_width.max(1), REC_HEIGHT);
+                let resized = resize_bilinear(&crop, resized_width.max(1), REC_HEIGHT)?;
                 let plane = REC_HEIGHT * target_width;
                 for y in 0..REC_HEIGHT {
                     for x in 0..resized.width {

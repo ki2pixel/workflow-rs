@@ -217,7 +217,9 @@ fn confirm_generic(
                 continue;
             };
             let region = frame.crop(crop.x0, crop.y0, crop.width, crop.height);
-            let resized = resize_bilinear(&region, width, height);
+            let Ok(resized) = resize_bilinear(&region, width, height) else {
+                continue;
+            };
             gray_samples.push(gray_bgr(&resized));
         }
         if gray_samples.len() < GENERIC_MIN_SAMPLES {

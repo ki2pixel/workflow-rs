@@ -9,15 +9,28 @@ use crate::tracker::{new_download_id, DownloadRecord, DownloadTracker};
 use crate::url::normalize_url;
 use crate::webhook::WebhookClient;
 use anyhow::Context;
-use chrono::{DateTime, Local, NaiveDateTime};
+use chrono::{DateTime, Local, NaiveDateTime, Utc};
+use parking_lot::Mutex;
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::{watch, Semaphore};
 use tokio::task::JoinHandle;
 use workflow_core::{Config, DownloadConfig, WebhookConfig};
+
+/// Exécute une opération SQLite sur le pool bloquant afin qu'un verrou ou un
+/// `busy_timeout` ne bloque jamais un worker Tokio.
+async fn history_task<T, F>(repository: HistoryRepository, action: F) -> anyhow::Result<T>
+where
+    T: Send + 'static,
+    F: FnOnce(&HistoryRepository) -> anyhow::Result<T> + Send + 'static,
+{
+    tokio::task::spawn_blocking(move || action(&repository))
+        .await
+        .map_err(|error| anyhow::anyhow!("accès SQLite interrompu: {error}"))?
+}
 
 #[derive(Debug, Clone, Serialize)]
 pub struct MonitorStatus {
@@ -107,10 +120,7 @@ impl IngestionService {
     }
 
     pub fn monitor_status(&self) -> MonitorStatus {
-        self.monitor
-            .lock()
-            .expect("statut moniteur verrouillé")
-            .clone()
+        self.monitor.lock().clone()
     }
 
     pub fn downloads_status(&self) -> Vec<DownloadRecord> {
@@ -200,7 +210,7 @@ impl IngestionService {
     }
 
     fn set_monitor(&self, status: &str, error: Option<String>) {
-        let mut monitor = self.monitor.lock().expect("statut moniteur verrouillé");
+        let mut monitor = self.monitor.lock();
         monitor.status = status.to_string();
         monitor.last_check = Some(now_local_iso());
         monitor.error = error;
@@ -217,14 +227,12 @@ impl IngestionService {
             records = records.len(),
             "webhook: enregistrements récupérés"
         );
-        let repository = self.history.clone();
-        let (history, failures) = tokio::task::spawn_blocking(move || {
+        let (history, failures) = history_task(self.history.clone(), |repository| {
             let history = repository.get_urls()?;
             let failures = repository.get_failure_map()?;
             Ok::<_, anyhow::Error>((history, failures))
         })
-        .await
-        .map_err(|error| anyhow::anyhow!("lecture SQLite interrompue: {error}"))??;
+        .await?;
         let tracked = self.tracker.tracked_urls();
         let plans = plan_downloads(
             &records,
@@ -232,20 +240,20 @@ impl IngestionService {
                 history: &history,
                 failures: &failures,
                 tracked: &tracked,
-                now: Local::now().naive_local(),
+                now: Utc::now(),
                 interval_s: self.webhook_config.interval_s,
                 cooldown_max_s: self.download_config.cooldown_max_s,
             },
         );
         let count = plans.len();
         tracing::debug!(downloads = count, "webhook: planification terminée");
+        let mut dry_run_entries: Vec<(String, String)> = Vec::new();
         for plan in plans {
             if self.webhook_config.dry_run {
                 let timestamp = effective_timestamp(&plan.timestamp);
-                self.history.upsert(&normalize_url(&plan.url), &timestamp)?;
+                dry_run_entries.push((normalize_url(&plan.url), timestamp.clone()));
                 if !plan.fallback_url.is_empty() {
-                    self.history
-                        .upsert(&normalize_url(&plan.fallback_url), &timestamp)?;
+                    dry_run_entries.push((normalize_url(&plan.fallback_url), timestamp));
                 }
                 tracing::info!(
                     "[DRY RUN] téléchargement évité pour {} (timestamp: {})",
@@ -257,17 +265,31 @@ impl IngestionService {
                 // permis doit déjà être « suivi », sinon le passage suivant du
                 // moniteur le replanifierait et lancerait un doublon.
                 let id = new_download_id();
-                self.tracker.add(DownloadRecord::new(
+                let url_type = if plan.url_type.is_empty() {
+                    "dropbox".to_string()
+                } else {
+                    plan.url_type.clone()
+                };
+                let record = DownloadRecord::new(
                     id.clone(),
                     plan.url.clone(),
-                    "dropbox".into(),
+                    url_type,
                     Some(plan.timestamp.clone()),
-                ));
+                )
+                .with_fallback_url(plan.fallback_url.clone());
+                self.tracker.add(record);
                 let service = self.clone();
                 tokio::spawn(async move {
                     service.execute(plan, id).await;
                 });
             }
+        }
+        if !dry_run_entries.is_empty() {
+            history_task(self.history.clone(), move |repository| {
+                repository.upsert_many(&dry_run_entries)?;
+                Ok(())
+            })
+            .await?;
         }
         Ok(count)
     }
@@ -281,16 +303,23 @@ impl IngestionService {
         if !plan.fallback_url.is_empty() && plan.fallback_url != plan.url {
             urls.push(plan.fallback_url.clone());
         }
-        let mut fallback_first = false;
         if urls.len() == 2 {
-            if let Ok(Some(failure)) = self.history.get_failure(&normalize_url(&plan.url)) {
-                if failure.kind == "not_found" {
+            let primary = normalize_url(&plan.url);
+            match history_task(self.history.clone(), move |history| {
+                history.get_failure(&primary)
+            })
+            .await
+            {
+                Ok(Some(failure)) if failure.kind == "not_found" => {
                     urls.reverse();
-                    fallback_first = true;
                     tracing::info!(
                         "CSV DOWNLOAD: R2 déjà absent pour {} - repli Dropbox en premier",
                         plan.url
                     );
+                }
+                Ok(_) => {}
+                Err(error) => {
+                    tracing::warn!("CSV DOWNLOAD: lecture de l'échec R2 impossible: {error:#}");
                 }
             }
         }
@@ -300,7 +329,6 @@ impl IngestionService {
         } else {
             Some(plan.original_filename.as_str())
         };
-        let mut used_fallback = fallback_first;
         let mut failed: Vec<DownloadResult> = Vec::new();
         let mut last_result: Option<DownloadResult> = None;
 
@@ -327,9 +355,10 @@ impl IngestionService {
                 .await;
 
             if result.success {
-                if attempt_url != &plan.url {
-                    used_fallback = true;
-                }
+                // Un repli tenté en premier (R2 historiquement absent) ne doit
+                // être annoncé que s'il a réellement permis le téléchargement :
+                // si R2 réussit ensuite, aucun repli Dropbox n'a été utilisé.
+                let used_fallback = attempt_url != &plan.url;
                 let message = if used_fallback {
                     format!("{} (R2 absent - repli Dropbox utilisé)", result.message)
                 } else {
@@ -342,41 +371,47 @@ impl IngestionService {
                     Some(&message),
                     Some(&result.filename),
                 );
+                let history_primary = normalize_url(&plan.url);
+                let history_fallback =
+                    (!plan.fallback_url.is_empty()).then(|| normalize_url(&plan.fallback_url));
+                let normalized_attempts: Vec<String> =
+                    urls.iter().map(|url| normalize_url(url)).collect();
                 let timestamp = effective_timestamp(&plan.timestamp);
-                if let Err(error) = self.history.upsert(&normalize_url(&plan.url), &timestamp) {
-                    tracing::warn!("CSV DOWNLOAD: historique non écrit: {error:#}");
-                }
-                if !plan.fallback_url.is_empty() {
-                    if let Err(error) = self
-                        .history
-                        .upsert(&normalize_url(&plan.fallback_url), &timestamp)
-                    {
+                let original = if plan.original_filename.trim().is_empty() {
+                    result.filename.clone()
+                } else {
+                    plan.original_filename.clone()
+                };
+                let primary_for_history = history_primary.clone();
+                let fallback_for_history = history_fallback.clone();
+                let history = self.history.clone();
+                if let Err(error) = history_task(history, move |history| {
+                    if let Err(error) = history.upsert(&history_primary, &timestamp) {
                         tracing::warn!("CSV DOWNLOAD: historique non écrit: {error:#}");
                     }
-                }
-                let original = if plan.original_filename.trim().is_empty() {
-                    result.filename.as_str()
-                } else {
-                    plan.original_filename.as_str()
-                };
-                if let Err(error) = self
-                    .history
-                    .record_origin(&normalize_url(&plan.url), original)
+                    if let Some(fallback) = &history_fallback {
+                        if let Err(error) = history.upsert(fallback, &timestamp) {
+                            tracing::warn!("CSV DOWNLOAD: historique non écrit: {error:#}");
+                        }
+                    }
+                    if let Err(error) = history.record_origin(&primary_for_history, &original) {
+                        tracing::warn!("CSV DOWNLOAD: origine non écrite: {error:#}");
+                    }
+                    if let Some(fallback) = &fallback_for_history {
+                        if let Err(error) = history.record_origin(fallback, &original) {
+                            tracing::warn!("CSV DOWNLOAD: origine de repli non écrite: {error:#}");
+                        }
+                    }
+                    for url in &normalized_attempts {
+                        if let Err(error) = history.clear_failure(url) {
+                            tracing::warn!("CSV DOWNLOAD: échec non effacé: {error:#}");
+                        }
+                    }
+                    Ok(())
+                })
+                .await
                 {
-                    tracing::warn!("CSV DOWNLOAD: origine non écrite: {error:#}");
-                }
-                if !plan.fallback_url.is_empty() {
-                    if let Err(error) = self
-                        .history
-                        .record_origin(&normalize_url(&plan.fallback_url), original)
-                    {
-                        tracing::warn!("CSV DOWNLOAD: origine de repli non écrite: {error:#}");
-                    }
-                }
-                for url in &urls {
-                    if let Err(error) = self.history.clear_failure(&normalize_url(url)) {
-                        tracing::warn!("CSV DOWNLOAD: échec non effacé: {error:#}");
-                    }
+                    tracing::warn!("CSV DOWNLOAD: historique non mis à jour: {error:#}");
                 }
                 tracing::info!(
                     "CSV DOWNLOAD: '{}' téléchargé ({} octets)",
@@ -399,16 +434,34 @@ impl IngestionService {
             failed.push(result);
         }
 
-        for result in &failed {
-            let url = result.url.as_deref().unwrap_or(&plan.url);
-            let kind = result.error_kind.unwrap_or(ErrorKind::Internal);
-            if let Err(error) = self.history.record_failure(
-                &normalize_url(url),
-                kind.as_str(),
-                result.status_code.map(i64::from),
-                &result.message,
-            ) {
-                tracing::warn!("CSV DOWNLOAD: échec d'enregistrement de l'erreur: {error:#}");
+        let failures_to_record: Vec<(String, ErrorKind, Option<i64>, String)> = failed
+            .iter()
+            .map(|result| {
+                let url = result.url.as_deref().unwrap_or(&plan.url);
+                (
+                    normalize_url(url),
+                    result.error_kind.unwrap_or(ErrorKind::Internal),
+                    result.status_code.map(i64::from),
+                    result.message.clone(),
+                )
+            })
+            .collect();
+        if !failures_to_record.is_empty() {
+            if let Err(error) = history_task(self.history.clone(), move |history| {
+                for (url, kind, status_code, message) in failures_to_record {
+                    if let Err(error) =
+                        history.record_failure(&url, kind.as_str(), status_code, &message)
+                    {
+                        tracing::warn!(
+                            "CSV DOWNLOAD: échec d'enregistrement de l'erreur: {error:#}"
+                        );
+                    }
+                }
+                Ok(())
+            })
+            .await
+            {
+                tracing::warn!("CSV DOWNLOAD: échec d'enregistrement des erreurs: {error:#}");
             }
         }
         let message = last_result
@@ -544,9 +597,18 @@ mod tests {
                 .unwrap()
         }
         async fn get_r2(State(state): State<MockState>) -> HttpResponse<Body> {
+            if state.r2_status >= 400 {
+                return HttpResponse::builder()
+                    .status(state.r2_status)
+                    .body(Body::empty())
+                    .unwrap();
+            }
             HttpResponse::builder()
-                .status(state.r2_status)
-                .body(Body::empty())
+                .status(200)
+                .header("content-type", "application/zip")
+                .header("content-length", state.payload.len().to_string())
+                .header("accept-ranges", "bytes")
+                .body(Body::from((*state.payload).clone()))
                 .unwrap()
         }
         let state = MockState {
@@ -706,6 +768,29 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn tracks_the_fallback_url_while_a_download_is_queued() {
+        let dir = tempfile::tempdir().unwrap();
+        let (webhook_url, webhook_handle) = spawn_webhook(json!([{
+            "r2_url": "https://server.kidpixel.workers.dev/dropbox/a/b/file",
+            "source_url": "https://www.dropbox.com/scl/fo/abc?dl=1",
+            "original_filename": "A.zip",
+            "provider": "dropbox"
+        }]))
+        .await;
+        let mut config = test_config(dir.path(), webhook_url);
+        config.download.max_concurrent = 1;
+        let history = HistoryRepository::open(&config.paths.resolve().history_db).unwrap();
+        let service = Arc::new(IngestionService::new(&config, history).unwrap());
+        let permit = service.semaphore.clone().acquire_owned().await.unwrap();
+        assert_eq!(service.check_once().await.unwrap(), 1);
+        let tracked = service.tracker.tracked_urls();
+        assert!(tracked.contains("https://server.kidpixel.workers.dev/dropbox/a/b/file"));
+        assert!(tracked.contains("https://www.dropbox.com/scl/fo/abc?dl=1"));
+        drop(permit);
+        webhook_handle.abort();
+    }
+
+    #[tokio::test]
     async fn dry_run_uses_the_current_time_when_the_webhook_has_no_timestamp() {
         let dir = tempfile::tempdir().unwrap();
         let (webhook_url, webhook_handle) = spawn_webhook(json!([{
@@ -749,6 +834,50 @@ mod tests {
         let statuses = service.downloads_status();
         assert_eq!(statuses[0].filename, "153_Camille.zip");
         assert!(statuses[0].message.contains("repli Dropbox"));
+        let downloaded = config.paths.resolve().downloads.join("153_Camille.zip");
+        assert_eq!(std::fs::read(&downloaded).unwrap(), payload);
+        assert_eq!(history.count().unwrap(), 2);
+        assert_eq!(history.failure_count().unwrap(), 0);
+    }
+
+    #[tokio::test]
+    async fn fallback_first_does_not_report_dropbox_when_r2_succeeds_second() {
+        let dir = tempfile::tempdir().unwrap();
+        let payload = zip_bytes(2048);
+        let (base, downloads_handle) = spawn_downloads(payload.clone(), 200, 404).await;
+        let r2_url = format!("{base}/r2");
+        let source_url = format!("{base}/source");
+        let (webhook_url, webhook_handle) = spawn_webhook(json!([{
+            "r2_url": r2_url,
+            "source_url": source_url,
+            "original_filename": "153 Camille.zip",
+            "provider": "dropbox",
+            "created_at": "2026-09-21T16:47:14+0200"
+        }]))
+        .await;
+        let config = test_config(dir.path(), webhook_url);
+        let history = HistoryRepository::open(&config.paths.resolve().history_db).unwrap();
+        history
+            .record_failure(&normalize_url(&r2_url), "not_found", Some(404), "old")
+            .unwrap();
+        history
+            .with_connection(|connection| {
+                connection.execute(
+                    "UPDATE download_failures SET last_attempt_at = '2020-01-01T00:00:00Z'",
+                    [],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        let service = Arc::new(IngestionService::new(&config, history.clone()).unwrap());
+        assert_eq!(service.check_once().await.unwrap(), 1);
+        wait_for_status(&service, "completed").await;
+        webhook_handle.abort();
+        downloads_handle.abort();
+
+        let statuses = service.downloads_status();
+        assert_eq!(statuses[0].filename, "153_Camille.zip");
+        assert!(!statuses[0].message.contains("repli Dropbox"));
         let downloaded = config.paths.resolve().downloads.join("153_Camille.zip");
         assert_eq!(std::fs::read(&downloaded).unwrap(), payload);
         assert_eq!(history.count().unwrap(), 2);

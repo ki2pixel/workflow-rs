@@ -2,9 +2,34 @@
 
 ## Tâche en cours
 
-**Remédiation de l'audit backend** — P0 livrés (lots A–D), Lot 1 P1 livré (`AUD-BE-02`, `03`, `32` volet CSV, `42`, `44`), Lot 2 P1 livré (`AUD-BE-05`, `06`, `14`), lot serveur & cycle de vie livré (`AUD-BE-17`, `18`), lot 4 étapes amont livré (`AUD-BE-25`, `28`, `34`, `51`), lot 5 parité STEP3 livré (`AUD-BE-30`), lot 6 finalisation/STEP8/post livré (`AUD-BE-38`, `39`, `43`, `45`, `46`), lot 7 TPU & chaîne d'approvisionnement livré (`AUD-BE-21`, `AUD-BE-07`). Tous les lots P1 demandés sont livrés et non commités ; en attente d'un commit ou d'une nouvelle instruction.
+**Remédiation de l'audit backend** — P0 livrés (lots A–D), lots P1 livrés (`AUD-BE-02`, `03`, `05`, `06`, `07`, `14`, `17`, `18`, `21`, `25`, `28`, `30`, `32` volet CSV, `34`, `38`, `39`, `42`, `43`, `44`, `45`, `46`, `51`), Lots P2-1 (`AUD-BE-08`, `09`, `22`, `35`, `36`), P2-2 (`AUD-BE-26`, `27`, `29`, `40`, `48`, `49`, `52`) et P2-3 (`AUD-BE-11`, `15`, `16`, `19`) livrés. Les lots P2 suivants restent à planifier (`10`, `12`, `20`, puis `31`, `33`, `47`, `53` et le reliquat `mouthOpen`). En attente d'une instruction pour le lot suivant.
 
 ## Dernière session
+
+- [2026-12-23] - **Remédiation audit backend — Lot P2-3 ingestion, serveur et persistance async (`AUD-BE-11`, `15`, `16`, `19`)** :
+  - `AUD-BE-11` : `HardwareConfig::default()` place le verrou hors de `/tmp` (`$XDG_RUNTIME_DIR/workflow-rs-hw.lock`, sinon `/run/user/$UID/workflow-rs-hw.lock`, repli `/tmp` documenté avec avertissement au premier usage) ; `HardwareLock::acquire` ouvre avec `O_NOFOLLOW`, refuse les liens symboliques et recommence si le chemin désigne un autre inode que le descripteur verrouillé (tests lien symbolique + PID). `config/config.toml` reste inchangé (`inventaire` non modifié) et un `hardware.lock_path` explicite reste prioritaire. `download.rs::finalize_download` déporte `sync_parent` dans `spawn_blocking`.
+  - `AUD-BE-15` : `url.rs::split_host_port` conserve les crochets des IPv6 littérales (`http://[::1]:8080/...`) et retire toujours les ports par défaut ; `decode_double_encoded` ne percent-décode une URL entière que si celle-ci commence par `http%3A`/`https%3A`, préservant `%3B`/`%26` dans les valeurs de paramètres (tests IPv6, `%26`, URL encodée complète).
+  - `AUD-BE-16` : toutes les opérations SQLite de `service.rs` déclenchées depuis Tokio (`check_once`, `dry_run`, recherche d'échec R2, mises à jour de succès/échec) passent par `history_task`/`spawn_blocking` ; `used_fallback` n'est vrai que si l'URL réussie diffère de `plan.url` (test repli tenté puis R2 réussi) ; `DownloadRecord` suit `fallback_url` (champ `#[serde(skip)]`) pour `tracked_urls()` (tests) ; `history.rs` écrit les échecs/origines en UTC RFC 3339, calcule le cooldown en `DateTime<Utc>` et relit les anciens timestamps naïfs via le fuseau local (tests DST/legacy) ; `service.rs`, `tracker.rs` et `webhook.rs` passent à `parking_lot::Mutex`.
+  - `AUD-BE-19` : `POST /run_custom_sequence` refuse en `400` les listes vides ou en doublon (comparaison après normalisation de casse) et `finish_step` compte chaque fin d'étape sans déduplication par `StepKey` (tests HTTP et état) ; les 18 `Regex` de `ProgressParser` sont compilées une fois via `OnceLock` (test de partage) ; `rotate_log` ajoute le suffixe numérique au nom complet (`<nom>.1`) et conserve cinq archives `.1`..`.5` (tests rotation).
+  - Validation : `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` (864 listés : 862 passés, 2 ignorés, 0 échec), `cargo build --release -p workflow-server -p workflow-cli` et `git diff --check` verts. Documentation `docs/guide/architecture.md`, `docs/crates/{workflow-core-schema,workflow-ingest,workflow-server,workflow-tpu}.md`, `docs/architecture/API-HTTP.md`, `docs/exploitation/{MONITORING,TESTS-ET-PARITE}.md`, `docs/pipeline/00-vue-ensemble.md`, `docs/lots/LOT-5-ORCHESTRATOR.md`, `README.md`, `.agents/` et memory-bank alignés. `runtime/`, `/mnt/cache` et `config/config.toml` non modifiés.
+
+- [2026-12-23] - **Remédiation audit backend — Lot P2-2 archives, verrou/processus, post et vision (`AUD-BE-26`, `27`, `29`, `40`, `48`, `49`, `52`)** :
+  - `AUD-BE-26` : `step1/archive.rs` ignore les dossiers TAR normaux (hors `security_issues`, test dédié) sans toucher à la parité `D-016` (`.7z` refusé, `.tar.gz`/`.bz2`/`.xz` exclus du scan) ; `unrar` tourne dans son propre groupe, est enregistré dans `ChildGuard` et est tué (groupe + PID) avant `wait_with_output` sur `QuotaExceeded`/`Failed` (test de bombe RAR borné en temps).
+  - `AUD-BE-27` : `resize_filter` reste étiré `1920×1080` (`D-088`) ; `run_step1` n'acquiert `HardwareLock` que par archive au moment de la normalisation GPU, nettoie le projet extrait et laisse l'archive non marquée/non supprimée si le verrou échoue (test dédié) ; `sanitize.rs` borne les composants à 255 **octets UTF-8** avec troncature sur frontière de caractère (test accents + extension).
+  - `AUD-BE-29` : `step2/windows.rs::write_scenes_csv` passe par `workflow_core::fsutil::write_atomic` (`sync_all` + publication, test sans résidu `.tmp`) ; l'avertissement FPS de `step2/mod.rs` renvoie vers `workflow-cli step1 normalize-only`.
+  - `AUD-BE-40` : `process.rs` remplace le `_exit` immédiat par un self-pipe + thread dédié qui signale les groupes d'enfants (`SIGTERM`), attend une grâce de 5 s (avec reap des enfants directs pour ne pas confondre zombie et processus vivant), escalade en `SIGKILL`, puis quitte en `128 + signal` ; `ChildGuard::terminate` signale groupe + PID et `process_group(0)` est généralisé aux `ffmpeg`/`unrar` longs (STEP1–4, post detect/overlay) ; tests groupe/petit-enfant, enfant ignorant `SIGTERM`, fin gracieuse rapide. `template.rs::raw_project` écrit des chemins relatifs portables (`../docs/...`) et `probe` accepte `format.duration` en repli ; `retention.rs::is_safe_root` canonicalise `$HOME`/cwd, normalise les `/` finaux, détecte les liens symboliques et refuse `/media` et `/root` (tests dédiés).
+  - `AUD-BE-48` : `post/detect.rs` vérifie `output.status.success()` de `cropdetect` (échec remonté en revue A1), refuse les dimensions nulles avant division, et enregistre `band_candidates_with_options`/`native_letterbox` dans `ChildGuard` avec groupe dédié et arrêt propre sur erreur de lecture.
+  - `AUD-BE-49` : `post/a1.rs` borne la fenêtre `cropdetect`/`native_letterbox` à `[segment.start, segment.end]` via `analysis_window` ; les segments `< 0,2 s` passent en revue, les segments courts ne débordent plus sur le suivant (tests 0,2–0,35 s).
+  - `AUD-BE-52` : `vision/logo_detector.rs` utilise `TensorRef` sans cloner `self.input` par frame ; `source_logo.rs::alias_matches` exige un séparateur après un alias préfixe (`66merde.mp4` rejeté) ; `dino.rs` lit le seuil du probe dans `[0,1]` au lieu de le figer à `0,50` (validation extraite, tests) ; `frame.rs::resize_bilinear` retourne `Result` et refuse les dimensions nulles (appelants QA/OCR adaptés).
+  - Validation : `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` (853 listés : 851 passés, 2 ignorés, 0 échec), `cargo build --release -p workflow-server -p workflow-cli` et `git diff --check` verts. Documentation `docs/pipeline/{01-step1-extraction,02-step2-scenes,09-post-step8,10-qa}.md`, `docs/exploitation/{RETENTION,TESTS-ET-PARITE}.md`, `docs/guide/architecture.md`, `docs/lots/LOT-6-STEP1.md`, `AGENTS.md` et `memory-bank/activeContext.md`. `runtime/`, `/mnt/cache` et `config/config.toml` non modifiés.
+
+- [2026-12-23] - **Remédiation audit backend — Lot P2-1 parsing, encodage et rapports (`AUD-BE-08`, `09`, `22`, `35`, `36`)** :
+  - `AUD-BE-08` : `mission.rs::extract_lot` exige désormais un `lot` isolé (frontières de mot, séparateurs espace/`#`/`_`/`-`/`:`) et conserve le repli « nombre en tête de dossier » (`Pilote Ep 2 - Lot 136` → `136`) ; `decode_encoded_words` décode Q/B en `Vec<u8>` sans slicing UTF-8 puis convertit selon le charset (`utf-8`, `iso-8859-1`/`latin1`, `windows-1252`/`cp1252`). Tests : frontières, faux positifs `complot`/`lotissement`, charsets Latin-1/Windows-1252, `=aé` sans panique.
+  - `AUD-BE-09` : `workflow-bridge/src/cuts.rs` utilise `workflow_core::split_csv_line` (timecodes quotés à virgule + BOM) ; `workflow-ingest/src/email.rs` lit `boundary`/`charset` sans tenir compte de la casse, décode QP/base64 en octets puis convertit selon le charset (UTF-8, Latin-1, Windows-1252). Tests : timecodes `"00:00:02,120"`, `BOUNDARY=`, base64 Latin-1, QP Windows-1252.
+  - `AUD-BE-22` : retrait de la dépendance morte `thiserror` de `workflow-schema` ; `round_to` formate dans un buffer pile de 1536 octets et parse depuis `&str` sans allocation (précision bornée à 1074 décimales utiles, identité au-delà), parité bit à bit vérifiée avec le formatage de référence sur valeurs négatives, extrêmes, sous-normales et précisions variées.
+  - `AUD-BE-35` : `step5/batch.rs::matching_projects` filtre sur `file_name()` ; le statut `Succès:`/`Échec:` est décidé par projet selon l'apparition d'échecs dans `report.failures`.
+  - `AUD-BE-36` : `step6.rs::parse_csv_segments` utilise `split_csv_line` (BOM, guillemets, virgule décimale), `find_docs_dirs` filtre sur `file_name()`, le statut `Succès:`/`Échec:` est conditionné aux échecs du projet, et `load_index` retourne `Result` pour remonter lecture/JSON invalides dans `analyze_manifest_value`.
+  - Validation : `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` (834 passés, 2 ignorés, 0 échec), `cargo build --release -p workflow-server -p workflow-cli` et `git diff --check` verts. Documentation `docs/crates/{workflow-core-schema,workflow-bridge,workflow-ingest}.md`, `docs/pipeline/{05-step5-reduction,06-step6-ae}.md` et `memory-bank/activeContext.md`. `runtime/`, `/mnt/cache` et `config/config.toml` non modifiés.
 
 - [2026-12-23] - **Remédiation audit backend — Lot 7 TPU & chaîne d'approvisionnement (`AUD-BE-21`, `AUD-BE-07`)** :
   - `AUD-BE-21` : `workflow-tpu/src/session.rs` met en cache process-global les bibliothèques (`OnceLock<Mutex<HashMap<PathBuf, &'static Library>>>`, `Box::leak`, aucun `dlclose`), marque `Library::symbol` `unsafe fn` avec contrat ABI documenté et `unsafe impl Send/Sync for Library`. `Session::open` détecte PCIe/USB via `edgetpu_list_devices` (repli PCIe), `Session::open_with_device` force un type, `Session::edgetpu_device_type()` l'expose ; `invoke` destructure `self` sans cloner `self.outputs`. `lib.rs` réexporte `EdgetpuDeviceType`/`EDGETPU_APEX_PCI`/`EDGETPU_APEX_USB` ; le spike accepte `--edgetpu-device auto|pcie|usb` et affiche `edgetpu_device`. Tests : cache de handle, résolution explicite/détectée/repli, API unsafe.
@@ -450,7 +475,7 @@
   natif (D-028, D-085).
 - Webhook Rust activé dans la configuration depuis le 2026-10-23
   (`enabled = true`) ; il ne tourne que si le serveur est démarré.
-- 730 tests unitaires listés (728 exécutés + 2 ignorés) ; pas de CI.
+- 864 tests unitaires listés (862 exécutés + 2 ignorés) ; pas de CI.
 - Audit backend du 2026-10-24 remédié : 33 corrigés, 3 documentés
   (C3 → D-025, C4 → D-015, C8 → D-024).
 - Audit backend du 2026-11-16 : actions P1 (AUD-01, AUD-02, AUD-03) remédiées
@@ -462,7 +487,7 @@
   D-076), 4 (AUD-FE-08, D-077), 5 (AUD-FE-07, AUD-FE-09, AUD-FE-11, D-078) et
   6 (AUD-FE-10, AUD-FE-12, D-079).
 - Dernière validation : STEP1 → STEP8 sur `1720 Camille`, shadow `162/162`.
-- Verrou matériel : `/tmp/workflow-rs-hw.lock`.
+- Verrou matériel : `hardware.lock_path` (défaut `$XDG_RUNTIME_DIR/workflow-rs-hw.lock` ou `/run/user/$UID/workflow-rs-hw.lock`).
 - Runtime : `runtime/` ; sortie finalisée : `/mnt/cache`.
 
 ## Blocages / points ouverts
@@ -503,7 +528,7 @@
 
 - Ne pas modifier l'archive legacy `/home/kidpixel/workflow_mediapipe.zip` (D-086).
 - Ne pas écrire dans `/mnt/cache` depuis un test.
-- Ne pas lancer deux étapes matérielles en parallèle (verrou `/tmp/workflow-rs-hw.lock`).
+- Ne pas lancer deux étapes matérielles en parallèle (verrou `hardware.lock_path`, défaut `/run/user/$UID/workflow-rs-hw.lock`).
 - Ne pas nettoyer les quirks D-001, D-002, D-004, D-016.
 - Ne pas réintroduire de client desktop Tauri/GTK/WebKit/zbus (D-028).
 - Ne pas réintroduire de synchronisation inter-backends ni de second moniteur (D-086).

@@ -281,7 +281,7 @@ impl YunetEngine {
     }
 
     fn infer_frame(&mut self, frame: &BgrFrame, source: FaceSource) -> Result<Vec<RawFace>> {
-        let (letterboxed, scale, offset_x, offset_y) = letterbox(frame);
+        let (letterboxed, scale, offset_x, offset_y) = letterbox(frame)?;
         let mut input = vec![0.0f32; 3 * INPUT_SIZE * INPUT_SIZE];
         for y in 0..INPUT_SIZE {
             for x in 0..INPUT_SIZE {
@@ -663,14 +663,20 @@ fn face_check(evidence: &Stage1FaceEvidence, findings: &[QaFinding]) -> QaCheck 
     }
 }
 
-fn letterbox(source: &BgrFrame) -> (BgrFrame, f32, usize, usize) {
+fn letterbox(source: &BgrFrame) -> Result<(BgrFrame, f32, usize, usize)> {
+    ensure!(
+        source.width > 0 && source.height > 0,
+        "letterbox: image source vide ({}x{})",
+        source.width,
+        source.height
+    );
     let scale =
         (INPUT_SIZE as f32 / source.width as f32).min(INPUT_SIZE as f32 / source.height as f32);
     let width = ((source.width as f32 * scale).round() as usize).clamp(1, INPUT_SIZE);
     let height = ((source.height as f32 * scale).round() as usize).clamp(1, INPUT_SIZE);
     let offset_x = (INPUT_SIZE - width) / 2;
     let offset_y = (INPUT_SIZE - height) / 2;
-    let resized = resize_bilinear(source, width, height);
+    let resized = resize_bilinear(source, width, height)?;
     let mut data = vec![0u8; INPUT_SIZE * INPUT_SIZE * 3];
     for y in 0..height {
         let source_offset = y * width * 3;
@@ -678,7 +684,7 @@ fn letterbox(source: &BgrFrame) -> (BgrFrame, f32, usize, usize) {
         data[target_offset..target_offset + width * 3]
             .copy_from_slice(&resized.data[source_offset..source_offset + width * 3]);
     }
-    (
+    Ok((
         BgrFrame {
             width: INPUT_SIZE,
             height: INPUT_SIZE,
@@ -687,7 +693,7 @@ fn letterbox(source: &BgrFrame) -> (BgrFrame, f32, usize, usize) {
         scale,
         offset_x,
         offset_y,
-    )
+    ))
 }
 
 fn pad_replicate(source: &BgrFrame, pad_x: usize, pad_y: usize) -> BgrFrame {
@@ -818,7 +824,7 @@ mod tests {
     #[test]
     fn letterbox_preserves_aspect_and_centers_the_image() {
         let source = BgrFrame::new(1080, 1920, vec![7; 1080 * 1920 * 3]).unwrap();
-        let (letterboxed, scale, offset_x, offset_y) = letterbox(&source);
+        let (letterboxed, scale, offset_x, offset_y) = letterbox(&source).unwrap();
         assert_eq!(letterboxed.width, 640);
         assert_eq!(letterboxed.height, 640);
         assert!((scale - 1.0 / 3.0).abs() < 1e-6);
@@ -904,7 +910,7 @@ mod tests {
     #[test]
     fn resize_preserves_a_uniform_frame() {
         let source = frame([1, 2, 3]);
-        let resized = resize_bilinear(&source, 8, 8);
+        let resized = resize_bilinear(&source, 8, 8).unwrap();
         assert_eq!(resized.width, 8);
         assert_eq!(resized.height, 8);
         assert_eq!(resized.pixel(0, 0), [1, 2, 3]);

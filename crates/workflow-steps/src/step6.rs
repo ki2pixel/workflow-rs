@@ -17,6 +17,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
+use workflow_core::split_csv_line;
 use workflow_schema::round::round_to;
 
 #[derive(Debug, Clone)]
@@ -273,7 +274,8 @@ pub fn analyze_manifest_value(manifest: &Value) -> Result<Value, StepError> {
             continue;
         };
         if !cache.contains_key(json_path) {
-            cache.insert(json_path.to_string(), load_index(Path::new(json_path)));
+            let loaded = load_index(Path::new(json_path))?;
+            cache.insert(json_path.to_string(), loaded);
         }
         let loaded = cache.get(json_path).expect("index chargé");
         let reference_max_frame = loaded.audio.max_frame.unwrap_or(comp_max_frame);
@@ -323,17 +325,9 @@ fn parse_analyzer_config(manifest: &Map<String, Value>) -> AnalyzerConfig {
     config
 }
 
-fn load_index(path: &Path) -> LoadedIndex {
-    let Some(root) = read_json(path).ok() else {
-        return LoadedIndex {
-            tracking: empty_tracking(),
-            audio: empty_audio(),
-        };
-    };
-    let tracking = parse_tracking(&root)
-        .ok()
-        .flatten()
-        .unwrap_or_else(empty_tracking);
+fn load_index(path: &Path) -> Result<LoadedIndex, StepError> {
+    let root = read_json(path)?;
+    let tracking = parse_tracking(&root)?.unwrap_or_else(empty_tracking);
     let has_embedded_audio = root.get("schema").and_then(Value::as_str) == Some("ae_preprocessed")
         && root
             .get("audioByFrame")
@@ -342,13 +336,12 @@ fn load_index(path: &Path) -> LoadedIndex {
     let audio = if has_embedded_audio {
         parse_embedded_audio(&root)
     } else {
-        default_audio_path(path)
-            .filter(|audio_path| audio_path.exists())
-            .and_then(|audio_path| read_json(&audio_path).ok())
-            .and_then(|audio_root| parse_audio(&audio_root).ok())
-            .unwrap_or_else(empty_audio)
+        match default_audio_path(path).filter(|audio_path| audio_path.exists()) {
+            Some(audio_path) => parse_audio(&read_json(&audio_path)?)?,
+            None => empty_audio(),
+        }
     };
-    LoadedIndex { tracking, audio }
+    Ok(LoadedIndex { tracking, audio })
 }
 
 fn parse_embedded_audio(root: &Value) -> AudioIndex {
@@ -952,27 +945,34 @@ fn parse_csv_segments(csv_path: &Path, fps: f64) -> Vec<Segment> {
         return Vec::new();
     }
 
-    let header: Vec<&str> = lines[0].split(',').map(str::trim).collect();
-    let has_frame_columns = header.contains(&"Frame In") && header.contains(&"Frame Out");
-    let frame_in_index = header.iter().position(|value| *value == "Frame In");
-    let frame_out_index = header.iter().position(|value| *value == "Frame Out");
-    let number_index = header.iter().position(|value| *value == "No").unwrap_or(0);
+    let header: Vec<String> = split_csv_line(lines[0])
+        .into_iter()
+        .map(|value| value.trim().to_string())
+        .collect();
+    let has_frame_columns = header.iter().any(|value| value == "Frame In")
+        && header.iter().any(|value| value == "Frame Out");
+    let frame_in_index = header.iter().position(|value| value == "Frame In");
+    let frame_out_index = header.iter().position(|value| value == "Frame Out");
+    let number_index = header.iter().position(|value| value == "No").unwrap_or(0);
     let tc_in_index = header
         .iter()
-        .position(|value| *value == "Timecode In")
+        .position(|value| value == "Timecode In")
         .unwrap_or(1);
     let tc_out_index = header
         .iter()
-        .position(|value| *value == "Timecode Out")
+        .position(|value| value == "Timecode Out")
         .unwrap_or(2);
 
     let mut segments = Vec::new();
     for line in lines.iter().skip(1) {
-        let parts: Vec<&str> = line.split(',').map(str::trim).collect();
+        let parts: Vec<String> = split_csv_line(line)
+            .into_iter()
+            .map(|value| value.trim().to_string())
+            .collect();
         if parts.len() < 3 {
             continue;
         }
-        let number = parts.get(number_index).copied().unwrap_or("").to_string();
+        let number = parts.get(number_index).cloned().unwrap_or_default();
 
         let mut frame_in = None;
         let mut frame_out = None;
@@ -992,8 +992,14 @@ fn parse_csv_segments(csv_path: &Path, fps: f64) -> Vec<Segment> {
         }
 
         if frame_in.is_none() || frame_out.is_none() {
-            let tc_in = parts.get(tc_in_index).copied().unwrap_or("00:00:00.000");
-            let tc_out = parts.get(tc_out_index).copied().unwrap_or("00:00:00.000");
+            let tc_in = parts
+                .get(tc_in_index)
+                .map(String::as_str)
+                .unwrap_or("00:00:00.000");
+            let tc_out = parts
+                .get(tc_out_index)
+                .map(String::as_str)
+                .unwrap_or("00:00:00.000");
             frame_in = Some(round_to(tc_to_seconds(tc_in) * fps, 0) as i64);
             frame_out = Some(round_to(tc_to_seconds(tc_out) * fps, 0) as i64);
         }
@@ -1355,6 +1361,7 @@ pub fn run_step6_batch(options: &Step6BatchOptions) -> Result<Step6BatchReport, 
     println!("TOTAL_AE_PREPROCESS: {}", docs_dirs.len());
 
     for (project_index, docs) in docs_dirs.iter().enumerate() {
+        let failures_before = report.failures.len();
         let project = docs.parent().unwrap_or(docs);
         println!(
             "PREPROCESS_AE: {}/{}: {}",
@@ -1408,16 +1415,25 @@ pub fn run_step6_batch(options: &Step6BatchOptions) -> Result<Step6BatchReport, 
             }
         }
         report.projects += 1;
+        let project_name = project
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("?");
         println!(
-            "Succès: pré-traitement AE terminé pour {}",
-            project
-                .file_name()
-                .and_then(|name| name.to_str())
-                .unwrap_or("?")
+            "{}",
+            project_status_line(project_name, report.failures.len() > failures_before)
         );
     }
 
     Ok(report)
+}
+
+fn project_status_line(name: &str, failed: bool) -> String {
+    if failed {
+        format!("Échec: pré-traitement AE en échec pour {name}")
+    } else {
+        format!("Succès: pré-traitement AE terminé pour {name}")
+    }
 }
 
 fn find_docs_dirs(work_dir: &Path, keyword: &str, docs_subfolder: &str) -> Vec<PathBuf> {
@@ -1428,7 +1444,12 @@ fn find_docs_dirs(work_dir: &Path, keyword: &str, docs_subfolder: &str) -> Vec<P
         .filter_map(Result::ok)
         .map(|entry| entry.path())
         .filter(|project| project.is_dir())
-        .filter(|project| keyword.is_empty() || project.to_string_lossy().contains(keyword))
+        .filter(|project| {
+            keyword.is_empty()
+                || project
+                    .file_name()
+                    .is_some_and(|name| name.to_string_lossy().contains(keyword))
+        })
         .map(|project| project.join(docs_subfolder))
         .filter(|docs| docs.is_dir())
         .collect();
@@ -1560,6 +1581,67 @@ printf '%s' '{"streams":[{"codec_type":"video","codec_name":"h264","width":1920,
         let segments = parse_csv_segments(&csv, 25.0);
         assert_eq!(segments[0].start_frame, 25);
         assert_eq!(segments[0].end_frame, 50);
+    }
+
+    #[test]
+    fn parses_quoted_csv_with_bom_and_comma_timecodes() {
+        let dir = tempfile::tempdir().unwrap();
+        let csv = dir.path().join("scenes.csv");
+        std::fs::write(
+            &csv,
+            "\u{feff}\"No\",\"Timecode In\",\"Timecode Out\"\n\"1\",\"00:00:00,000\",\"00:00:02,120\"\n",
+        )
+        .unwrap();
+        let segments = parse_csv_segments(&csv, 25.0);
+        assert_eq!(segments.len(), 1);
+        assert_eq!(segments[0].num, "1");
+        assert_eq!(segments[0].start_frame, 0);
+        assert_eq!(segments[0].end_frame, 53);
+    }
+
+    #[test]
+    fn keyword_filters_docs_dir_by_project_file_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let work_dir = dir.path().join("Camille-racine");
+        std::fs::create_dir_all(work_dir.join("100 Alpha").join("docs")).unwrap();
+        std::fs::create_dir_all(work_dir.join("200 Camille").join("docs")).unwrap();
+
+        assert_eq!(
+            find_docs_dirs(&work_dir, "Camille", "docs"),
+            vec![work_dir.join("200 Camille").join("docs")]
+        );
+        assert_eq!(
+            find_docs_dirs(&work_dir, "Alpha", "docs"),
+            vec![work_dir.join("100 Alpha").join("docs")]
+        );
+        assert!(find_docs_dirs(&work_dir, "racine", "docs").is_empty());
+    }
+
+    #[test]
+    fn project_status_line_never_reports_success_after_failure() {
+        assert_eq!(
+            project_status_line("100 Camille", false),
+            "Succès: pré-traitement AE terminé pour 100 Camille"
+        );
+        assert_eq!(
+            project_status_line("100 Camille", true),
+            "Échec: pré-traitement AE en échec pour 100 Camille"
+        );
+    }
+
+    #[test]
+    fn load_index_reports_invalid_json_instead_of_empty_index() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("broken.json");
+        std::fs::write(&path, "{not json").unwrap();
+        assert!(load_index(&path).is_err());
+
+        let manifest = json!({
+            "layers": {
+                "1": {"json_path": path.to_string_lossy()}
+            }
+        });
+        assert!(analyze_manifest_value(&manifest).is_err());
     }
 
     #[test]

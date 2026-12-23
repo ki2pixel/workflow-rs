@@ -1,6 +1,6 @@
 # Architecture de workflow-rs
 
-**TL;DR** : `workflow-rs` est un workspace Cargo de 8 crates. Le serveur Axum (`:5019`) n'embarque aucune logique métier : il sérialise l'état, protège le matériel via `/tmp/workflow-rs-hw.lock` et délègue chaque étape à un sous-processus `workflow-cli`.
+**TL;DR** : `workflow-rs` est un workspace Cargo de 8 crates. Le serveur Axum (`:5019`) n'embarque aucune logique métier : il sérialise l'état, protège le matériel via `hardware.lock_path` et délègue chaque étape à un sous-processus `workflow-cli`.
 
 ## Le problème résolu
 
@@ -24,7 +24,7 @@ flowchart TB
     Bridge["workflow-bridge (After Effects: cuts / analyze_manifest)"] --> Schema
     Bridge --> Core
     Srv --> Core
-    Tpu -. "verrou /tmp/workflow-rs-hw.lock" .-> HW["Coral /dev/apex_0 & GPU CUDA"]
+    Tpu -. "verrou hardware.lock_path" .-> HW["Coral /dev/apex_0 & GPU CUDA"]
     Steps -. "FFmpeg / ONNX Runtime / effectcraft-cli" .-> HW
 ```
 
@@ -49,7 +49,9 @@ Tous les répertoires mutables (`projects`, `archives`, `logs`, `downloads`, `hi
 
 ### 2. Sérialisation matérielle
 
-Le serveur n'autorise qu'une étape ou séquence active à la fois. Les commandes CLI matérielles (STEP2, STEP3, STEP4, OCR CUDA en post-STEP8) acquièrent en plus un verrou exclusif `flock` via `HardwareLock` (`/tmp/workflow-rs-hw.lock`, avec PID inscrit pour diagnostic). Le verrou est automatiquement libéré à la fermeture du descripteur (`Drop`).
+Le serveur n'autorise qu'une étape ou séquence active à la fois. Les commandes CLI matérielles (STEP2, STEP3, STEP4, OCR CUDA en post-STEP8) acquièrent en plus un verrou exclusif `flock` via `HardwareLock` (`hardware.lock_path`, avec PID inscrit pour diagnostic ; défaut `$XDG_RUNTIME_DIR/workflow-rs-hw.lock` ou `/run/user/$UID/workflow-rs-hw.lock` pour rester hors de `/tmp`). L'ouverture refuse les liens symboliques (`O_NOFOLLOW`) et vérifie que le chemin désigne toujours l'inode verrouillé ; le verrou est libéré à la fermeture du descripteur (`Drop`). STEP1 ne le prend que par archive, juste avant la normalisation GPU, jamais pendant l'extraction CPU/disque.
+
+Les longs sous-processus (`ffmpeg`, `unrar`, etc.) sont lancés dans leur propre groupe et enregistrés via `process::ChildGuard`. Le gestionnaire `SIGTERM`/`SIGINT` ne fait qu'écrire dans un self-pipe ; un thread dédié envoie `SIGTERM` aux groupes suivis, attend une grâce de 5 s puis escalade en `SIGKILL` avant de quitter avec `128 + signal`.
 
 ### 3. Contrats déterministes et écritures atomiques
 

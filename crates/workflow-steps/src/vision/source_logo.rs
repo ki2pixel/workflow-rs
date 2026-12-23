@@ -394,7 +394,17 @@ fn alias_matches(source_lower: &str, source_norm: &str, alias: &str) -> bool {
     }
     if alias.ends_with('-') {
         let prefix = alias.trim_end_matches('-').trim_end().to_lowercase();
-        !prefix.is_empty() && source_lower.starts_with(&prefix)
+        if prefix.is_empty() {
+            return false;
+        }
+        let Some(rest) = source_lower.strip_prefix(&prefix) else {
+            return false;
+        };
+        rest.is_empty()
+            || !rest
+                .chars()
+                .next()
+                .is_some_and(|character| character.is_alphanumeric())
     } else {
         let normalized = normalize_text(alias);
         !normalized.is_empty() && source_norm.contains(&normalized)
@@ -501,6 +511,24 @@ channel = "M6"
         assert!(catalog()
             .resolve_source("Son travail empiète sur sa vie de famille.mp4")
             .is_none());
+    }
+
+    #[test]
+    fn prefix_alias_requires_a_separator() {
+        let catalog = catalog();
+        assert!(catalog.resolve_source("66merde.mp4").is_none());
+        assert_eq!(
+            catalog.resolve_source("66m.mp4").unwrap().name,
+            "66 Minutes"
+        );
+        assert_eq!(
+            catalog.resolve_source("66M_ventes.mp4").unwrap().name,
+            "66 Minutes"
+        );
+        assert_eq!(
+            catalog.resolve_source("66M - VENTES.mp4").unwrap().name,
+            "66 Minutes"
+        );
     }
 
     #[test]

@@ -185,7 +185,7 @@ Linux et le panneau CEP continue d'appeler Python.
   mode de test explicite. Détail, performance et limites dans
   `docs/lots/LOT-4-STEP3.md`.
 - Lot 5 terminé : `workflow-server` (axum) expose le contrat de polling sur
-  le port 5019 (initialement 5004, déplacé par D-089), avec base et racine Rust, verrou `/tmp/workflow-rs-hw.lock`,
+  le port 5019 (initialement 5004, déplacé par D-089), avec base et racine Rust, verrou matériel `hardware.lock_path`,
   séquence sérialisée, arrêt SIGTERM, timeout et logs. STEP5/STEP6 disposent
   d'un mode batch ; 12/12 artefacts identiques aux copies de production 244,
   245, 249 et 250. Détail dans `docs/lots/LOT-5-ORCHESTRATOR.md`.

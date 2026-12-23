@@ -398,6 +398,16 @@ fn direct_directories(root: &Path) -> Vec<PathBuf> {
 }
 
 fn is_safe_root(root: &Path) -> bool {
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let cwd = std::env::current_dir().ok();
+    is_safe_root_with_context(root, home.as_deref(), cwd.as_deref())
+}
+
+fn is_safe_root_with_context(root: &Path, home: Option<&Path>, cwd: Option<&Path>) -> bool {
+    // Normalise les séparateurs finaux avant le contrôle de lien symbolique :
+    // `symlink_metadata("lien/")` suit le lien et masquerait la garde.
+    let normalized: PathBuf = root.components().collect();
+    let root = normalized.as_path();
     let Ok(canonical) = fs::canonicalize(root) else {
         return false;
     };
@@ -407,12 +417,14 @@ fn is_safe_root(root: &Path) -> bool {
     if symlink || canonical == Path::new("/") {
         return false;
     }
-    if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
+    if let Some(home) = home {
+        let home = fs::canonicalize(home).unwrap_or_else(|_| home.to_path_buf());
         if canonical == home || home.starts_with(&canonical) {
             return false;
         }
     }
-    if let Ok(cwd) = std::env::current_dir() {
+    if let Some(cwd) = cwd {
+        let cwd = fs::canonicalize(cwd).unwrap_or_else(|_| cwd.to_path_buf());
         if canonical == cwd || cwd.starts_with(&canonical) {
             return false;
         }
@@ -421,27 +433,33 @@ fn is_safe_root(root: &Path) -> bool {
         return false;
     };
     if canonical.parent() == Some(Path::new("/")) {
-        return !matches!(
-            name,
-            "home"
-                | "mnt"
-                | "tmp"
-                | "var"
-                | "usr"
-                | "opt"
-                | "srv"
-                | "run"
-                | "etc"
-                | "proc"
-                | "sys"
-                | "dev"
-                | "boot"
-                | "bin"
-                | "sbin"
-                | "lib"
-        );
+        return !is_forbidden_top_level(name);
     }
     true
+}
+
+fn is_forbidden_top_level(name: &str) -> bool {
+    matches!(
+        name,
+        "home"
+            | "media"
+            | "mnt"
+            | "root"
+            | "tmp"
+            | "var"
+            | "usr"
+            | "opt"
+            | "srv"
+            | "run"
+            | "etc"
+            | "proc"
+            | "sys"
+            | "dev"
+            | "boot"
+            | "bin"
+            | "sbin"
+            | "lib"
+    )
 }
 
 fn is_real_directory(path: &Path) -> bool {
@@ -738,6 +756,54 @@ mod tests {
         assert!(plan_retention(&options).is_err());
         options.projects_dir = std::env::current_dir().unwrap();
         assert!(plan_retention(&options).is_err());
+    }
+
+    #[test]
+    fn forbidden_top_level_roots_include_media_and_root() {
+        assert!(is_forbidden_top_level("home"));
+        assert!(is_forbidden_top_level("media"));
+        assert!(is_forbidden_top_level("root"));
+        assert!(is_forbidden_top_level("tmp"));
+        assert!(!is_forbidden_top_level("runtime"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn safe_root_canonicalizes_context_and_rejects_symlinks() {
+        use std::os::unix::fs::symlink;
+
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().join("real-root");
+        let child = real.join("child");
+        fs::create_dir_all(&child).unwrap();
+        assert!(is_safe_root_with_context(&real, None, None));
+        assert!(is_safe_root_with_context(
+            &PathBuf::from(format!("{}/", real.display())),
+            None,
+            None
+        ));
+
+        let alias = dir.path().join("alias-root");
+        symlink(&real, &alias).unwrap();
+        assert!(!is_safe_root_with_context(&alias, None, None));
+        assert!(!is_safe_root_with_context(
+            &PathBuf::from(format!("{}/", alias.display())),
+            None,
+            None
+        ));
+
+        // HOME et cwd passés via un alias non canonicalisé.
+        assert!(!is_safe_root_with_context(&real, Some(&alias), None));
+        assert!(!is_safe_root_with_context(&real, None, Some(&alias)));
+
+        let home_container = dir.path().join("home-container");
+        let home_dir = home_container.join("user");
+        fs::create_dir_all(&home_dir).unwrap();
+        assert!(!is_safe_root_with_context(
+            &home_container,
+            Some(&home_dir),
+            None
+        ));
     }
 
     #[test]

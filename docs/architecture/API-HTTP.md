@@ -43,7 +43,7 @@ Comparaison en temps constant (`subtle::ConstantTimeEq`) sur `server.worker_toke
 | Méthode | Chemin | Auth | Réponse nominale | Erreurs notables |
 | --- | --- | --- | --- | --- |
 | `POST` | `/run/{step}` | oui | `202 {"status":"initiated","message":"Lancement de: ..."}` | `404` étape inconnue ; conflit si déjà active / séquence en cours |
-| `POST` | `/run_custom_sequence` | oui | `202 {"status":"initiated","message":"Séquence personnalisée lancée avec N étapes."}` | `400` corps ou étape invalide ; `409` conflit |
+| `POST` | `/run_custom_sequence` | oui | `202 {"status":"initiated","message":"Séquence personnalisée lancée avec N étapes."}` | `400` corps invalide, liste vide, doublon ou étape invalide (`{"status":"error","message":"Invalid steps list"}`) ; `409` conflit |
 | `GET` | `/status/{step}` | oui | `200` statut détaillé **avec** `log` (`no-store`) | `404 {"status":"error","message":"Étape inconnue"}` |
 | `GET` | `/api/step_status/{step}` | oui | `200` statut **sans** `log` (`no-store`) | `404 {"error":"Étape inconnue"}` |
 | `POST` | `/stop/{step}` | oui | `200 {"status":"success","message":"Step '...' stopped successfully"}` | `200 {"status":"error","message":"Step '...' is not running"}` si inactive (parité legacy) ; `404` inconnue |
@@ -52,7 +52,7 @@ Comparaison en temps constant (`subtle::ConstantTimeEq`) sur `server.worker_toke
 | `POST` | `/sequence/stop` | oui | `200 {"status":"success","message":"Sequence stopped. Stopped steps: current"}` | erreur serveur si aucune séquence active |
 | `GET` | `/get_specific_log/{step}/{index}` | oui | `200 {"content","error","path","type","lines_requested"}` | `404` étape ou index invalide ; chemins confinés sous `paths.logs` |
 
-`{step}` accepte `STEP1` à `STEP8` (insensible à la casse). Le corps attendu par `POST /run_custom_sequence` est `{"steps": ["STEP1", "STEP2", ...]}`.
+`{step}` accepte `STEP1` à `STEP8` (insensible à la casse). Le corps attendu par `POST /run_custom_sequence` est `{"steps": ["STEP1", "STEP2", ...]}`. La liste doit être non vide et sans doublon (après normalisation de casse) ; sinon la requête est refusée en `400` avant toute mutation de l'état.
 
 ### Santé, monitoring et ingestion
 

@@ -5,10 +5,10 @@
 
 use crate::url::normalize_url;
 use chrono::{DateTime, Local, SecondsFormat, Utc};
+use parking_lot::Mutex;
 use serde::Serialize;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const KEPT_LIMIT: usize = 20;
@@ -39,6 +39,10 @@ pub struct DownloadRecord {
     pub start_time: String,
     #[serde(skip)]
     created_at: DateTime<Local>,
+    /// URL de repli suivie pour empêcher un doublon pendant le téléchargement
+    /// sans modifier le contrat JSON de `/api/csv_downloads_status`.
+    #[serde(skip)]
+    fallback_url: String,
 }
 
 impl DownloadRecord {
@@ -62,7 +66,13 @@ impl DownloadRecord {
             csv_timestamp,
             start_time: Utc::now().to_rfc3339_opts(SecondsFormat::Micros, false),
             created_at: now,
+            fallback_url: String::new(),
         }
+    }
+
+    pub fn with_fallback_url(mut self, fallback_url: String) -> Self {
+        self.fallback_url = fallback_url;
+        self
     }
 }
 
@@ -92,11 +102,7 @@ impl DownloadTracker {
     }
 
     pub fn add(&self, record: DownloadRecord) {
-        self.inner
-            .lock()
-            .expect("tracker verrouillé")
-            .active
-            .insert(record.id.clone(), record);
+        self.inner.lock().active.insert(record.id.clone(), record);
     }
 
     pub fn update(
@@ -107,7 +113,7 @@ impl DownloadTracker {
         message: Option<&str>,
         filename: Option<&str>,
     ) {
-        let mut inner = self.inner.lock().expect("tracker verrouillé");
+        let mut inner = self.inner.lock();
         let Some(record) = inner.active.get_mut(id) else {
             return;
         };
@@ -136,7 +142,7 @@ impl DownloadTracker {
 
     /// Liste triée comme la route Python : plus récent d'abord.
     pub fn status_list(&self) -> Vec<DownloadRecord> {
-        let inner = self.inner.lock().expect("tracker verrouillé");
+        let inner = self.inner.lock();
         let mut records: Vec<DownloadRecord> = inner
             .active
             .values()
@@ -149,28 +155,32 @@ impl DownloadTracker {
 
     /// URL normalisées déjà actives ou récemment terminées avec succès.
     pub fn tracked_urls(&self) -> HashSet<String> {
-        let inner = self.inner.lock().expect("tracker verrouillé");
+        let inner = self.inner.lock();
         let mut urls = HashSet::new();
         for record in inner.active.values().chain(inner.kept.iter()) {
             let status = record.status.to_ascii_lowercase();
             if matches!(status.as_str(), "failed" | "cancelled" | "unknown_error") {
                 continue;
             }
-            let raw = if !record.original_url.is_empty() {
-                &record.original_url
-            } else {
-                &record.url
-            };
-            let normalized = normalize_url(raw);
-            if !normalized.is_empty() {
-                urls.insert(normalized);
+            for raw in [
+                record.original_url.as_str(),
+                record.url.as_str(),
+                record.fallback_url.as_str(),
+            ] {
+                if raw.is_empty() {
+                    continue;
+                }
+                let normalized = normalize_url(raw);
+                if !normalized.is_empty() {
+                    urls.insert(normalized);
+                }
             }
         }
         urls
     }
 
     pub fn active_count(&self) -> usize {
-        self.inner.lock().expect("tracker verrouillé").active.len()
+        self.inner.lock().active.len()
     }
 }
 
@@ -204,6 +214,23 @@ mod tests {
         assert!(tracker
             .tracked_urls()
             .contains("https://www.dropbox.com/scl/fo/abc?dl=1"));
+    }
+
+    #[test]
+    fn fallback_url_is_tracked_while_download_is_active() {
+        let tracker = DownloadTracker::new();
+        tracker.add(
+            DownloadRecord::new(
+                "csv_00000003".into(),
+                "https://server.kidpixel.workers.dev/dropbox/a/b/file".into(),
+                "dropbox".into(),
+                None,
+            )
+            .with_fallback_url("https://www.dropbox.com/scl/fo/abc?dl=1".into()),
+        );
+        let tracked = tracker.tracked_urls();
+        assert!(tracked.contains("https://server.kidpixel.workers.dev/dropbox/a/b/file"));
+        assert!(tracked.contains("https://www.dropbox.com/scl/fo/abc?dl=1"));
     }
 
     #[test]

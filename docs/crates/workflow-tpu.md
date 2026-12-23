@@ -1,6 +1,6 @@
 # `workflow-tpu` — Pont Coral Edge TPU et verrouillage
 
-**TL;DR** : `workflow-tpu` charge dynamiquement `libtensorflowlite_c.so` et `libedgetpu.so.1` via FFI (`#![deny(unsafe_op_in_unsafe_fn)]`), réutilise les handles par un cache process-global sans `dlclose`, détecte le type Coral PCIe/USB (ou l'impose explicitement), vérifie la signature `edgetpu-custom-op` avant toute inférence, et s'appuie sur `HardwareLock` (`/tmp/workflow-rs-hw.lock`) pour interdire tout accès concurrent à `/dev/apex_0`.
+**TL;DR** : `workflow-tpu` charge dynamiquement `libtensorflowlite_c.so` et `libedgetpu.so.1` via FFI (`#![deny(unsafe_op_in_unsafe_fn)]`), réutilise les handles par un cache process-global sans `dlclose`, détecte le type Coral PCIe/USB (ou l'impose explicitement), vérifie la signature `edgetpu-custom-op` avant toute inférence, et s'appuie sur `HardwareLock` (`hardware.lock_path`) pour interdire tout accès concurrent à `/dev/apex_0`.
 
 ## Le problème matériel
 
@@ -25,8 +25,8 @@ Le Google Coral Edge TPU ne dispose que d'une SRAM restreinte et ne tolère pas 
 
 ## Verrou matériel (`workflow-core::lock::HardwareLock`)
 
-- Emplacement en production : `hardware.lock_path = "/tmp/workflow-rs-hw.lock"`.
-- Sémantique : verrou exclusif `flock` via `fs2`, libéré automatiquement dans `Drop`.
+- Emplacement : `hardware.lock_path` reste prioritaire ; le défaut est `$XDG_RUNTIME_DIR/workflow-rs-hw.lock` (ou `/run/user/$UID/workflow-rs-hw.lock`) pour éviter les nettoyages de `/tmp`.
+- Sémantique : verrou exclusif `flock` via `fs2`, libéré automatiquement dans `Drop` ; ouverture sans suivre les liens symboliques (`O_NOFOLLOW`) et contrôle que le chemin pointe toujours sur l'inode verrouillé.
 - Diagnostic : le détenteur inscrit son PID dans le fichier (après acquisition exclusive, avec `sync_all`) pour inspection manuelle (`cat`, `fuser`).
 - Consommateurs : STEP2 (GPU CUDA), STEP3 (Coral), STEP4 (Coral) et OCR CUDA en post-STEP8 (D-087).
 

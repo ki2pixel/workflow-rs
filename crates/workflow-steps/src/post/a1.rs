@@ -24,6 +24,9 @@ const ACTIVE_NOOP: u32 = 1072;
 const INTERMITTENT_DELTA: i64 = 24;
 const OUTLIER_FRAC: f64 = 0.10;
 const COVERAGE_TOL: f64 = 0.5;
+/// Durée minimale imposée par `cropdetect` et `native_letterbox` (0,2 s).
+const MIN_ANALYSIS_DURATION: f64 = 0.2;
+const WINDOW_EPSILON: f64 = 1e-9;
 /// Marge A1 validée par D-056 (médiane humaine 1,0125).
 const DEFAULT_A1_MARGIN: f64 = 1.015;
 /// Seuil latéral D-063 à 1080p : 32 px ≈ 3 % de la hauteur. Il couvre les
@@ -185,6 +188,37 @@ fn assemble_a1_decisions(results: Vec<(Decision, Option<f64>)>) -> Vec<Decision>
     decisions
 }
 
+/// Fenêtre d'analyse média bornée au segment.
+///
+/// Le calcul historique (`(durée - 0,1).clamp(0,3, 4,0)` à `start + 0,05`)
+/// reste inchangé pour un segment ≥ 0,35 s. En dessous, la fenêtre est
+/// réduite pour ne jamais dépasser `segment.end` ; si le segment est plus
+/// court que la durée minimale des détecteurs (0,2 s), aucune frame n'est
+/// analysée.
+fn analysis_window(segment: &Segment) -> Option<(f64, f64)> {
+    let total = segment.end - segment.start;
+    if !total.is_finite() || total + WINDOW_EPSILON < MIN_ANALYSIS_DURATION {
+        return None;
+    }
+    let start_offset = 0.05;
+    let desired = (total - 0.1).clamp(0.3, 4.0);
+    let mut start = segment.start + start_offset;
+    let available = (segment.end - start).max(0.0);
+    let mut duration = desired.min(available);
+    if duration + WINDOW_EPSILON < MIN_ANALYSIS_DURATION {
+        // Segment entre 0,2 et 0,25 s : décaler le début pour conserver la
+        // durée minimale des détecteurs sans déborder sur le segment suivant.
+        duration = MIN_ANALYSIS_DURATION.min(total);
+        start = (segment.end - duration).max(segment.start);
+    }
+    start = start.max(segment.start);
+    duration = duration.min((segment.end - start).max(0.0));
+    if !duration.is_finite() || duration <= 0.0 {
+        return None;
+    }
+    Some((start, duration))
+}
+
 #[allow(clippy::too_many_arguments)]
 fn decide_segment_media(
     segment: &Segment,
@@ -195,8 +229,19 @@ fn decide_segment_media(
     source_height: u32,
     options: &A1Options,
 ) -> (Decision, Option<f64>) {
-    let duration = (segment.duration() - 0.1).clamp(0.3, 4.0);
-    let crops = match cropdetect(ffmpeg, video, segment.start + 0.05, duration) {
+    let Some((start, duration)) = analysis_window(segment) else {
+        return (
+            Decision::review(
+                "A1",
+                segment.name.clone(),
+                "segment trop court pour l'analyse cropdetect",
+                0.2,
+                json!({"start": round_to(segment.start, 3), "end": round_to(segment.end, 3)}),
+            ),
+            None,
+        );
+    };
+    let crops = match cropdetect(ffmpeg, video, start, duration) {
         Ok(crops) => crops,
         Err(error) => {
             return (
@@ -668,13 +713,15 @@ fn refine_native(
     source_height: u32,
     options: &A1Options,
 ) -> Result<Option<(Decision, Option<f64>)>> {
-    let duration = (segment.duration() - 0.1).clamp(0.3, 4.0);
+    let Some((start, duration)) = analysis_window(segment) else {
+        return Ok(None);
+    };
     let fps = round_to((2.0 / duration).max(2.0), 3);
     let params = NativeParams::default();
     let Some(native) = native_letterbox(
         ffmpeg,
         video,
-        segment.start + 0.05,
+        start,
         duration,
         fps,
         source_width as usize,
@@ -1453,5 +1500,45 @@ mod tests {
         assert!(!is_66_minutes("M6 - Capital - 66 minutes de reportage"));
         assert!(!is_66_minutes("66merde sans delimiter"));
         assert!(!is_66_minutes("Les Marseillais"));
+    }
+
+    fn assert_window(segment: &Segment, expected_start: f64, expected_duration: f64) {
+        let (start, duration) = analysis_window(segment).expect("fenêtre attendue");
+        assert!(
+            (start - expected_start).abs() < 1e-9,
+            "début {start} au lieu de {expected_start}"
+        );
+        assert!(
+            (duration - expected_duration).abs() < 1e-9,
+            "durée {duration} au lieu de {expected_duration}"
+        );
+        assert!(start >= segment.start - 1e-9);
+        assert!(start + duration <= segment.end + 1e-9);
+    }
+
+    #[test]
+    fn analysis_window_is_bounded_to_the_segment() {
+        let mut current = segment();
+        current.end = 10.0;
+        assert_window(&current, 0.05, 4.0);
+
+        current.start = 2.0;
+        current.end = 2.35;
+        assert_window(&current, 2.05, 0.3);
+
+        current.start = 2.0;
+        current.end = 2.32;
+        assert_window(&current, 2.05, 0.27);
+
+        current.start = 2.0;
+        current.end = 2.25;
+        assert_window(&current, 2.05, 0.2);
+
+        current.start = 2.0;
+        current.end = 2.2;
+        assert_window(&current, 2.0, 0.2);
+
+        current.end = 2.15;
+        assert!(analysis_window(&current).is_none());
     }
 }

@@ -210,14 +210,8 @@ pub fn write_scenes_csv(path: &Path, scenes: &[Scene], fps: f64) -> Result<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).with_context(|| format!("création de {}", parent.display()))?;
     }
-    let temp = path.with_extension("csv.tmp");
-    fs::write(&temp, text).with_context(|| format!("écriture de {}", temp.display()))?;
-    // `rename` remplace la cible sous Unix, mais pas sous Windows.
-    #[cfg(windows)]
-    if path.exists() {
-        fs::remove_file(path).with_context(|| format!("remplacement de {}", path.display()))?;
-    }
-    fs::rename(&temp, path).with_context(|| format!("publication de {}", path.display()))?;
+    workflow_core::fsutil::write_atomic(path, text.as_bytes())
+        .with_context(|| format!("publication de {}", path.display()))?;
     Ok(())
 }
 
@@ -293,9 +287,15 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("clip.csv");
         write_scenes_csv(&path, &[(0, 53), (54, 55)], FPS_TARGET).unwrap();
-        let text = fs::read_to_string(path).unwrap();
+        let text = fs::read_to_string(&path).unwrap();
         assert!(text.starts_with("No,Timecode In,Timecode Out,Frame In,Frame Out\r\n"));
         assert!(text.contains("1,00:00:00.000,00:00:02.120,1,54\r\n"));
         assert!(text.contains("2,00:00:02.160,00:00:02.200,55,56\r\n"));
+        let leftovers = fs::read_dir(dir.path())
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|entry| entry.file_name().to_string_lossy().contains(".tmp."))
+            .count();
+        assert_eq!(leftovers, 0);
     }
 }

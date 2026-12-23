@@ -608,6 +608,8 @@ fn ffmpeg_command(video: &Path, options: &Step2Options) -> Command {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
+    #[cfg(unix)]
+    command.process_group(0);
     command
 }
 
@@ -639,7 +641,7 @@ fn check_fps_conformance(video: &Path, options: &Step2Options, logger: &Step2Log
     match probe_frame_rate(video, &options.ffprobe) {
         Ok(Some(fps)) if (fps - FPS_TARGET).abs() > FPS_TOLERANCE => {
             logger.line(format_args!(
-                "WARNING: Fichier non normalisé détecté: {name} ({fps:.2} fps au lieu de {FPS_TARGET:.2}). Risque de désynchronisation frame/timecode en aval — lancer `extract_archives.py --normalize-only`."
+                "WARNING: Fichier non normalisé détecté: {name} ({fps:.2} fps au lieu de {FPS_TARGET:.2}). Risque de désynchronisation frame/timecode en aval — lancer `workflow-cli step1 normalize-only`."
             ));
         }
         Ok(_) => {}

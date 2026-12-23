@@ -160,9 +160,16 @@ fn encode_input(spec: &TensorSpec, image: &RgbImage) -> Result<Vec<u8>> {
         TFLITE_FLOAT32 => normalize_float_input(image, &mut bytes),
         TFLITE_UINT8 => bytes.extend_from_slice(&image.data),
         TFLITE_INT8 => {
-            let scale = if spec.scale == 0.0 { 1.0 } else { spec.scale };
+            if !spec.scale.is_finite() || spec.scale <= 0.0 {
+                bail!(
+                    "échelle de quantification INT8 invalide pour {}: {}",
+                    spec.name,
+                    spec.scale
+                );
+            }
             for value in &image.data {
-                let quantized = (*value as f32 / scale + spec.zero_point as f32)
+                let normalized = (*value as f32 / 127.5) - 1.0;
+                let quantized = (normalized / spec.scale + spec.zero_point as f32)
                     .round()
                     .clamp(-128.0, 127.0);
                 bytes.push(quantized as i8 as u8);
@@ -241,4 +248,38 @@ pub fn f32_output(session: &Session, index: usize) -> Result<Vec<f32>> {
         bail!("sortie TFLite {index} absente");
     }
     Ok(outputs.swap_remove(index))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn int8_input_is_normalized_to_minus_one_one_before_quantization() {
+        let spec = TensorSpec {
+            name: "input".into(),
+            dims: vec![1, 1, 1, 3],
+            ty: TFLITE_INT8,
+            bytes: 3,
+            scale: 0.01,
+            zero_point: 10,
+        };
+        let image = RgbImage::new(1, 1, vec![0, 127, 255]);
+        let encoded = encode_input(&spec, &image).unwrap();
+        assert_eq!(encoded, vec![(-90_i8) as u8, 10, 110]);
+    }
+
+    #[test]
+    fn int8_input_rejects_invalid_scale() {
+        let spec = TensorSpec {
+            name: "input".into(),
+            dims: vec![1, 1, 1, 1],
+            ty: TFLITE_INT8,
+            bytes: 3,
+            scale: 0.0,
+            zero_point: 0,
+        };
+        let image = RgbImage::new(1, 1, vec![128, 128, 128]);
+        assert!(encode_input(&spec, &image).is_err());
+    }
 }

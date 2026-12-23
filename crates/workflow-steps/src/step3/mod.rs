@@ -34,7 +34,7 @@ use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::fs::{self, File, OpenOptions};
-use std::io::{BufWriter, Write};
+use std::io::{BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Mutex;
@@ -45,7 +45,7 @@ use workflow_schema::round::round_to;
 
 use crate::template;
 
-const FPS: f64 = 25.0;
+const DEFAULT_FPS: f64 = 25.0;
 const VIDEO_EXTENSIONS: [&str; 5] = ["mp4", "avi", "mov", "mkv", "webm"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -353,10 +353,13 @@ pub fn run_step3(options: &Step3Options) -> Result<Step3Report> {
             &mut ecapa,
         ) {
             Ok(Some(result)) => {
+                let output_name = audio_output_path(video)
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned();
                 logger.line(format_args!(
-                    "Succès: {}.{} créé ({} segments, {} frames, {:.2} s)",
-                    video.file_stem().unwrap_or_default().to_string_lossy(),
-                    "json",
+                    "Succès: {output_name} créé ({} segments, {} frames, {:.2} s)",
                     result.segments,
                     result.frames,
                     result.elapsed.as_secs_f64()
@@ -577,10 +580,11 @@ fn process_video(
             .as_ref(),
         &diarization,
         duration,
+        audio.fps,
         logger,
     )?;
     log_stage(logger, "json_write", json_started, video);
-    let total_frames = total_frames_for(duration, &diarization);
+    let total_frames = total_frames_for(duration, audio.fps, &diarization);
     Ok(Some(VideoOutcome {
         segments: diarization.len(),
         frames: total_frames,
@@ -724,13 +728,22 @@ fn extract_segment(samples: &[i16], center_sample: usize) -> Vec<i16> {
     output
 }
 
+#[derive(Debug)]
 struct AudioData {
     samples: Vec<i16>,
     duration: f64,
+    fps: f64,
+}
+
+struct AudioProbe {
+    has_audio: bool,
+    duration: Option<f64>,
+    fps: f64,
 }
 
 fn extract_audio(video: &Path, options: &Step3Options) -> Result<Option<AudioData>> {
-    if !has_audio_stream(video, &options.ffprobe)? {
+    let probe = probe_audio_media(video, &options.ffprobe)?;
+    if !probe.has_audio {
         return Ok(None);
     }
     let mut command = Command::new(&options.ffmpeg);
@@ -748,7 +761,7 @@ fn extract_audio(video: &Path, options: &Step3Options) -> Result<Option<AudioDat
         use std::os::unix::process::CommandExt;
         command.process_group(0);
     }
-    let output = command
+    let mut child = command
         .arg("-i")
         .arg(video)
         .args([
@@ -764,13 +777,68 @@ fn extract_audio(video: &Path, options: &Step3Options) -> Result<Option<AudioDat
             "pipe:1",
         ])
         .spawn()
-        .and_then(|child| {
-            let _guard = crate::process::ChildGuard::register(child.id());
-            child.wait_with_output()
-        })
         .with_context(|| format!("lancement de FFmpeg pour {}", video.display()))?;
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
+    let _guard = crate::process::ChildGuard::register(child.id());
+    let mut stdout = child.stdout.take().context(format!(
+        "stdout FFmpeg indisponible pour {}",
+        video.display()
+    ))?;
+    let stderr = child.stderr.take().context(format!(
+        "stderr FFmpeg indisponible pour {}",
+        video.display()
+    ))?;
+    let stderr_handle = std::thread::spawn(move || {
+        let mut stderr = stderr;
+        let mut output = Vec::new();
+        let _ = stderr.read_to_end(&mut output);
+        output
+    });
+
+    let mut samples = Vec::new();
+    let mut buffer = [0u8; 64 * 1024];
+    let mut pending: Option<u8> = None;
+    let mut total_bytes = 0usize;
+    let mut read_error = None;
+    loop {
+        match stdout.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(read) => {
+                total_bytes += read;
+                let mut index = 0usize;
+                if let Some(byte) = pending.take() {
+                    let sample = i16::from_le_bytes([byte, buffer[0]]);
+                    samples.push(sample);
+                    index = 1;
+                }
+                while index + 1 < read {
+                    samples.push(i16::from_le_bytes([buffer[index], buffer[index + 1]]));
+                    index += 2;
+                }
+                if index < read {
+                    pending = Some(buffer[index]);
+                }
+            }
+            Err(error) => {
+                read_error = Some(error);
+                break;
+            }
+        }
+    }
+    drop(stdout);
+    if read_error.is_some() {
+        let _ = child.kill();
+    }
+    let status = child.wait();
+    let stderr = stderr_handle.join().unwrap_or_default();
+    if let Some(error) = read_error {
+        return Err(anyhow::anyhow!(
+            "lecture du flux PCM FFmpeg pour {}: {error}",
+            video.display()
+        ));
+    }
+    let status = status.with_context(|| format!("attente de FFmpeg pour {}", video.display()))?;
+    if !status.success() {
+        let stderr = String::from_utf8_lossy(&stderr);
         if stderr.contains("does not contain any stream")
             || stderr.contains("Output file does not contain any stream")
             || stderr.contains("matches no streams")
@@ -780,35 +848,33 @@ fn extract_audio(video: &Path, options: &Step3Options) -> Result<Option<AudioDat
         bail!(
             "FFmpeg a échoué pour {} (code {}): {}",
             video.display(),
-            output.status.code().unwrap_or(-1),
+            status.code().unwrap_or(-1),
             stderr.trim()
         );
     }
-    if output.stdout.len() < 2 {
+    if total_bytes < 2 {
         return Ok(None);
     }
-    if output.stdout.len() % 2 != 0 {
+    if total_bytes % 2 != 0 {
         bail!("flux PCM16 tronqué pour {}", video.display());
     }
-    let samples: Vec<i16> = output
-        .stdout
-        .chunks_exact(2)
-        .map(|chunk| i16::from_le_bytes([chunk[0], chunk[1]]))
-        .collect();
-    let duration = probe_duration(video, &options.ffprobe)
+    let duration = probe
+        .duration
         .unwrap_or_else(|| samples.len() as f64 / SAMPLE_RATE as f64);
-    Ok(Some(AudioData { samples, duration }))
+    Ok(Some(AudioData {
+        samples,
+        duration,
+        fps: probe.fps,
+    }))
 }
 
-fn has_audio_stream(video: &Path, ffprobe: &Path) -> Result<bool> {
+fn probe_audio_media(video: &Path, ffprobe: &Path) -> Result<AudioProbe> {
     let output = Command::new(ffprobe)
         .args([
             "-v",
             "error",
-            "-select_streams",
-            "a:0",
             "-show_entries",
-            "stream=codec_type",
+            "format=duration:stream=codec_type,r_frame_rate",
             "-of",
             "json",
         ])
@@ -817,47 +883,74 @@ fn has_audio_stream(video: &Path, ffprobe: &Path) -> Result<bool> {
         .with_context(|| format!("ffprobe audio pour {}", video.display()))?;
     if !output.status.success() {
         // Laisser FFmpeg produire le diagnostic final.
-        return Ok(true);
+        return Ok(AudioProbe {
+            has_audio: true,
+            duration: None,
+            fps: DEFAULT_FPS,
+        });
     }
     let payload: Value = serde_json::from_slice(&output.stdout).context("JSON ffprobe audio")?;
-    Ok(payload
+    let streams = payload
         .get("streams")
         .and_then(Value::as_array)
-        .is_some_and(|streams| !streams.is_empty()))
+        .cloned()
+        .unwrap_or_default();
+    let has_audio = streams.iter().any(|stream| {
+        stream
+            .get("codec_type")
+            .and_then(Value::as_str)
+            .is_some_and(|kind| kind == "audio")
+    });
+    let fps = streams
+        .iter()
+        .find(|stream| {
+            stream
+                .get("codec_type")
+                .and_then(Value::as_str)
+                .is_some_and(|kind| kind == "video")
+        })
+        .and_then(|stream| stream.get("r_frame_rate").and_then(Value::as_str))
+        .and_then(parse_frame_rate)
+        .filter(|value| *value > 0.0 && value.is_finite())
+        .unwrap_or(DEFAULT_FPS);
+    let duration = payload
+        .get("format")
+        .and_then(|format| format.get("duration"))
+        .and_then(Value::as_str)
+        .and_then(|raw| raw.trim().parse::<f64>().ok())
+        .filter(|value| value.is_finite() && *value >= 0.0);
+    Ok(AudioProbe {
+        has_audio,
+        duration,
+        fps,
+    })
 }
 
-fn probe_duration(video: &Path, ffprobe: &Path) -> Option<f64> {
-    let output = Command::new(ffprobe)
-        .args([
-            "-v",
-            "error",
-            "-show_entries",
-            "format=duration",
-            "-of",
-            "default=nw=1:nk=1",
-        ])
-        .arg(video)
-        .output()
-        .ok()?;
-    if !output.status.success() {
+fn parse_frame_rate(raw: &str) -> Option<f64> {
+    let (numerator, denominator) = raw.split_once('/')?;
+    let numerator: f64 = numerator.trim().parse().ok()?;
+    let denominator: f64 = denominator.trim().parse().ok()?;
+    if numerator <= 0.0 || denominator <= 0.0 {
         return None;
     }
-    String::from_utf8_lossy(&output.stdout)
-        .trim()
-        .parse::<f64>()
-        .ok()
+    Some(numerator / denominator)
 }
 
-fn total_frames_for(duration: f64, diarization: &[DiarizationSegment]) -> i64 {
+fn total_frames_for(duration: f64, fps: f64, diarization: &[DiarizationSegment]) -> i64 {
+    let fps = if fps.is_finite() && fps > 0.0 {
+        fps
+    } else {
+        DEFAULT_FPS
+    };
     let mut total = if duration > 0.0 {
-        (duration * FPS).round_ties_even() as i64
+        (duration * fps).round_ties_even() as i64
     } else {
         -1
     };
     if total < 0 {
         let max_frame = diarization
             .iter()
-            .map(|segment| (segment.end * FPS) as i64)
+            .map(|segment| (segment.end * fps) as i64)
             .max()
             .unwrap_or(0);
         total = max_frame;
@@ -865,19 +958,26 @@ fn total_frames_for(duration: f64, diarization: &[DiarizationSegment]) -> i64 {
     total.max(1)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn write_audio_json(
     output: &Path,
     video_filename: &str,
     diarization: &[DiarizationSegment],
     duration: f64,
+    fps: f64,
     logger: &Step3Logger,
 ) -> Result<()> {
-    let total_frames = total_frames_for(duration, diarization);
+    let fps = if fps.is_finite() && fps > 0.0 {
+        fps
+    } else {
+        DEFAULT_FPS
+    };
+    let total_frames = total_frames_for(duration, fps, diarization);
     let total_frames_usize = usize::try_from(total_frames).context("total_frames négatif")?;
     let mut timeline: Vec<BTreeSet<String>> = vec![BTreeSet::new(); total_frames_usize];
     for segment in diarization {
-        let start_frame = ((segment.start * FPS) as i64).max(1);
-        let end_frame = (segment.end * FPS) as i64;
+        let start_frame = ((segment.start * fps) as i64).max(1);
+        let end_frame = (segment.end * fps) as i64;
         if end_frame < 1 || end_frame < start_frame {
             continue;
         }
@@ -900,7 +1000,7 @@ fn write_audio_json(
             writer,
             ",\n  \"total_frames\": {total_frames},\n  \"fps\": "
         )?;
-        serde_json::to_writer(&mut writer, &json!(FPS))?;
+        serde_json::to_writer(&mut writer, &json!(fps))?;
         if !speaker_stats.is_empty() {
             write!(writer, ",\n  \"speaker_stats\": ")?;
             serde_json::to_writer(&mut writer, &speaker_stats)?;
@@ -911,7 +1011,7 @@ fn write_audio_json(
                 writeln!(writer, ",")?;
             }
             let labels: Vec<&str> = timeline[frame - 1].iter().map(String::as_str).collect();
-            let timecode = round_to((frame - 1) as f64 / FPS, 3);
+            let timecode = round_to((frame - 1) as f64 / fps, 3);
             let payload = json!({
                 "frame": frame,
                 "audio_info": {
@@ -975,8 +1075,9 @@ mod tests {
 
     #[test]
     fn total_frames_uses_duration_rounding() {
-        assert_eq!(total_frames_for(196.84, &[]), 4921);
-        assert_eq!(total_frames_for(0.0, &[]), 1);
+        assert_eq!(total_frames_for(196.84, 25.0, &[]), 4921);
+        assert_eq!(total_frames_for(0.0, 25.0, &[]), 1);
+        assert_eq!(total_frames_for(1.0, 30.0, &[]), 30);
     }
 
     #[test]
@@ -988,7 +1089,7 @@ mod tests {
             start: 0.0,
             end: 0.08,
         }];
-        write_audio_json(&output, "x.mp4", &diarization, 0.12, &test_logger()).unwrap();
+        write_audio_json(&output, "x.mp4", &diarization, 0.12, 25.0, &test_logger()).unwrap();
         let value: Value = serde_json::from_slice(&std::fs::read(&output).unwrap()).unwrap();
         let frames = value["frames_analysis"].as_array().unwrap();
         assert_eq!(frames.len(), 3);
@@ -1083,6 +1184,164 @@ mod tests {
         assert!(!content.contains("1/120 patches"));
         assert!(content.contains("YAMNET_PROGRESS: 50/120 patches (41%) - clip.mp4"));
         assert!(content.contains("YAMNET_PROGRESS: 120/120 patches (100%) - clip.mp4"));
+    }
+
+    #[test]
+    fn non_default_fps_drives_timeline_and_header() {
+        let dir = tempfile::tempdir().unwrap();
+        let output = dir.path().join("x_audio.json");
+        let diarization = vec![DiarizationSegment {
+            speaker: "SPEAKER_00".into(),
+            start: 0.0,
+            end: 0.2,
+        }];
+        write_audio_json(&output, "x.mp4", &diarization, 0.5, 30.0, &test_logger()).unwrap();
+        let value: Value = serde_json::from_slice(&std::fs::read(&output).unwrap()).unwrap();
+        assert_eq!(value["fps"], json!(30.0));
+        assert_eq!(value["total_frames"], json!(15));
+        let frames = value["frames_analysis"].as_array().unwrap();
+        assert_eq!(frames.len(), 15);
+        assert_eq!(
+            frames[0]["audio_info"]["active_speaker_labels"],
+            json!(["SPEAKER_00"])
+        );
+        assert_eq!(frames[0]["audio_info"]["timecode_sec"], json!(0.0));
+        assert_eq!(frames[1]["audio_info"]["timecode_sec"], json!(0.033));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn probe_reads_audio_fps_and_duration_in_a_single_call() {
+        let dir = tempfile::tempdir().unwrap();
+        let counter = dir.path().join("ffprobe.count");
+        let ffprobe = dir.path().join("ffprobe");
+        let script = format!(
+            r#"#!/bin/sh
+printf '1\n' >> '{}'
+printf '%s' '{{"streams":[{{"codec_type":"audio","r_frame_rate":"0/0"}},{{"codec_type":"video","r_frame_rate":"30000/1001"}}],"format":{{"duration":"12.500000"}}}}'
+"#,
+            counter.display()
+        );
+        crate::test_support::write_executable(&ffprobe, &script);
+        let probe = probe_audio_media(Path::new("clip.mp4"), &ffprobe).unwrap();
+        assert!(probe.has_audio);
+        assert!((probe.fps - 30000.0 / 1001.0).abs() < 1e-9);
+        assert_eq!(probe.duration, Some(12.5));
+        let calls = std::fs::read_to_string(&counter).unwrap();
+        assert_eq!(calls.lines().count(), 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn probe_detects_missing_audio_stream() {
+        let dir = tempfile::tempdir().unwrap();
+        let ffprobe = dir.path().join("ffprobe");
+        crate::test_support::write_executable(
+            &ffprobe,
+            r#"#!/bin/sh
+printf '%s' '{"streams":[{"codec_type":"video","r_frame_rate":"25/1"}],"format":{"duration":"4.0"}}'
+"#,
+        );
+        let probe = probe_audio_media(Path::new("clip.mp4"), &ffprobe).unwrap();
+        assert!(!probe.has_audio);
+        assert_eq!(probe.fps, 25.0);
+        assert_eq!(probe.duration, Some(4.0));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn extract_audio_streams_pcm_and_probes_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let counter = dir.path().join("ffprobe.count");
+        let ffprobe = dir.path().join("ffprobe");
+        let script = format!(
+            r#"#!/bin/sh
+printf '1\n' >> '{}'
+printf '%s' '{{"streams":[{{"codec_type":"audio"}},{{"codec_type":"video","r_frame_rate":"30/1"}}],"format":{{"duration":"0.5"}}}}'
+"#,
+            counter.display()
+        );
+        crate::test_support::write_executable(&ffprobe, &script);
+        let ffmpeg = dir.path().join("ffmpeg");
+        crate::test_support::write_executable(
+            &ffmpeg,
+            r#"#!/usr/bin/env bash
+printf '\x00\x00\xff\x7f\x01\x80\x02\x00'
+"#,
+        );
+        let mut options = base_options(dir.path());
+        options.ffprobe = ffprobe;
+        options.ffmpeg = ffmpeg;
+        let audio = extract_audio(Path::new("clip.mp4"), &options)
+            .unwrap()
+            .unwrap();
+        assert_eq!(audio.samples, vec![0, 32767, -32767, 2]);
+        assert_eq!(audio.fps, 30.0);
+        assert_eq!(audio.duration, 0.5);
+        let calls = std::fs::read_to_string(&counter).unwrap();
+        assert_eq!(calls.lines().count(), 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn extract_audio_reports_ffmpeg_stderr() {
+        let dir = tempfile::tempdir().unwrap();
+        let ffprobe = dir.path().join("ffprobe");
+        crate::test_support::write_executable(
+            &ffprobe,
+            r#"#!/bin/sh
+printf '%s' '{"streams":[{"codec_type":"audio"}],"format":{"duration":"1.0"}}'
+"#,
+        );
+        let ffmpeg = dir.path().join("ffmpeg");
+        crate::test_support::write_executable(
+            &ffmpeg,
+            r#"#!/bin/sh
+echo "decodeur en panne" >&2
+exit 1
+"#,
+        );
+        let mut options = base_options(dir.path());
+        options.ffprobe = ffprobe;
+        options.ffmpeg = ffmpeg;
+        let error = extract_audio(Path::new("clip.mp4"), &options).unwrap_err();
+        assert!(format!("{error:#}").contains("decodeur en panne"));
+    }
+
+    fn base_options(input_dir: &Path) -> Step3Options {
+        Step3Options {
+            input_dir: input_dir.to_path_buf(),
+            force: false,
+            device: Step3Device::Cpu,
+            require_edgetpu: false,
+            yamnet_split: true,
+            yamnet: PathBuf::new(),
+            yamnet_fallback: PathBuf::new(),
+            mel_matrix: PathBuf::new(),
+            ecapa: PathBuf::new(),
+            tflite: PathBuf::new(),
+            edgetpu: PathBuf::new(),
+            onnxruntime: None,
+            ffmpeg: PathBuf::from("ffmpeg"),
+            ffprobe: PathBuf::from("ffprobe"),
+            ffmpeg_threads: 0,
+            cpu_threads: 1,
+            vad_threshold: 0.2,
+            hop_overlap: 0.5,
+            median_filter_size: 5,
+            hangover_sec: 1.0,
+            embedding_stride: 1,
+            adaptive_stride: false,
+            adaptive_threshold: 100,
+            clustering_threshold: 0.32,
+            min_speaker_speech_duration: 7.0,
+            ecapa_batch_size: 32,
+            lock_path: None,
+            logs_dir: None,
+            skip_preserved_mov: true,
+            preserved_mov_names: vec!["m6+.mov".into()],
+            bypass: template::Bypass::default(),
+        }
     }
 
     fn test_logger() -> Step3Logger {

@@ -96,10 +96,14 @@ impl SpeakingDetector {
                     let mut mouth_activity = 0.0;
                     if jaw_open > self.jaw_threshold {
                         visual_confidence = (jaw_open / self.jaw_threshold * 0.7).min(1.0);
-                        let mouth_open = lookup(values, "mouthOpen").unwrap_or(0.0);
+                        // Le schéma exporté ARKIT_52_BLENDSHAPE_NAMES ne
+                        // contient pas `mouthOpen` : la formule historique
+                        // (`(mouthOpen + shrugUpper + shrugLower) / 3` avec
+                        // `mouthOpen` absent donc nul) est conservée pour la
+                        // parité contractuelle (parity/DRIFT.md, D-092).
                         let mouth_shrug_upper = lookup(values, "mouthShrugUpper").unwrap_or(0.0);
                         let mouth_shrug_lower = lookup(values, "mouthShrugLower").unwrap_or(0.0);
-                        mouth_activity = (mouth_open + mouth_shrug_upper + mouth_shrug_lower) / 3.0;
+                        mouth_activity = (mouth_shrug_upper + mouth_shrug_lower) / 3.0;
                         visual_confidence = (visual_confidence + mouth_activity * 0.2).min(1.0);
                     }
                     let mut visual = Map::new();
@@ -299,6 +303,19 @@ mod tests {
         assert!((result.confidence - 0.35).abs() < 1e-12);
         assert!(result.is_speaking);
         assert_eq!(result.method, "visual_primary");
+    }
+
+    #[test]
+    fn mouth_activity_matches_legacy_fixture_without_mouth_open_key() {
+        let detector = detector(Vec::new(), None);
+        let values = vec![
+            ("jawOpen".to_string(), 0.5082431435585022),
+            ("mouthShrugLower".to_string(), 0.501190721988678),
+            ("mouthShrugUpper".to_string(), 0.51814866065979),
+        ];
+        let result = detector.detect(1, Some(&values), "face_landmarker");
+        let activity = result.sources["visual"]["mouth_activity"].as_f64().unwrap();
+        assert!((activity - 0.339779794216156).abs() < 1e-15);
     }
 
     #[test]

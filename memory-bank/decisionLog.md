@@ -25,6 +25,14 @@ workflow-rs. Les écarts de comportement legacy sont détaillés dans
 | Bootstrap, migration et audits | 2026-10-22 → 2026-10-24 | archive |
 | Brouillons D-058 | calibration v2, proposition | archive |
 
+## 2026-12-23 — D-092 : parité STEP4 `mouthOpen` et durcissement STEP3/STEP4 (AUD-BE-31, 32, 33)
+
+- **Décision** : `mouthOpen` reste absent du schéma exporté et de la sortie ; `SpeakingDetector::detect` calcule `mouth_activity = (mouthShrugUpper + mouthShrugLower) / 3` comme la fixture legacy `face_pan.json`. Ne pas introduire de nouvelle clé sans décision de dérive explicite.
+- **STEP3 (AUD-BE-31)** : une sonde `ffprobe` unique fournit présence audio, durée et FPS réel (`r_frame_rate` du flux vidéo, repli `25.0`) ; l'extraction PCM16 lit `stdout` par blocs et draine `stderr` en thread dédié ; le log de succès nomme `<stem>_audio.json`.
+- **STEP4 (AUD-BE-33)** : `-fps_mode passthrough` remplace `-r <fps>` et `stderr` est capturé/drainé ; `StreamingJson` réserve `total_frames_processed`, le complète avec le compte réel avant `fsutil::publish` (`sync_parent`) ; l'entrée `TFLITE_INT8` normalise `[-1, 1]` avant quantification ; les dimensions nulles sont neutres ; le `Tracker` apparie globalement toutes les paires par distance croissante.
+- **Tests** : sonde unique/FPS réel/streaming PCM (STEP3) ; arguments ffmpeg, patch de fin JSON, quantification INT8, dimensions nulles, appariement du second voisin, valeur exacte `mouthOpen` (STEP4).
+- **Références** : `crates/workflow-steps/src/step3/mod.rs`, `crates/workflow-steps/src/step4/{mod,json,engine,image,tracking,speaking}.rs`, `parity/DRIFT.md`, `docs/pipeline/{03-step3-audio,04-step4-tracking}.md`.
+
 ## 2026-12-23 — D-091 : manifeste des bibliothèques natives et gouvernance CI/`ort`
 
 - **Contexte** : l'audit `AUD-BE-07` a confirmé le couplage au venv TransNet

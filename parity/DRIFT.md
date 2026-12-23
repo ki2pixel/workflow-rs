@@ -35,8 +35,24 @@ a été mis à jour à chaque mesure de parité.
 | D-022 | info | Validation | La compilation Windows de `workflow-bridge.exe`, le basculement du JSX After Effects et la validation STEP8 sur la machine Windows étaient listés comme restant. | Abandonnés : la production cible Linux, STEP8 est validé en headless avec `effectcraft-cli`, et le JSX/CEP continue d'appeler Python. Aucun chemin Rust ne dépend de cette validation. |
 | D-023 | haute | Migration | Python et Rust gardent des racines séparées (`download_history`, `processed_archives.txt`, téléchargements, archives STEP7). Une bascule sans fusion fait retélécharger les archives traitées par l'autre backend et perd la liste STEP1. | Synchronisation explicite `workflow-cli sync` avant chaque bascule : union de l'historique (timestamp minimal), fusion de `processed_archives.txt` par nom de fichier avec remappage, copie/déplacement des archives non traitées et copie/hardlink des analyses STEP7 par `(projet, hash)`. Les échecs ne sont pas fusionnés. |
 | D-024 | moyenne | Validation | Le STEP4 Python relancé sur `153 Camille` le 2026-10-24 ne reproduit pas le `_tracking.json` archivé : 4 977 objets contre 11 853 sur une vidéo, et le shadow `--prefer-raw` tombe à 5/15. | Le corpus par défaut utilise le `_tracking.json` de production et reste à 15/15. Les fichiers bruts régénérés sont conservés pour diagnostic. Ne pas utiliser `--prefer-raw` sur 153 tant que la configuration STEP4 d'origine n'est pas retrouvée. |
+| D-092 | basse | STEP4 | Le schéma exporté `ARKIT_52_BLENDSHAPE_NAMES` ne contient pas `mouthOpen` ; la fixture `face_pan.json` attend `mouth_activity = (mouthShrugUpper + mouthShrugLower) / 3` (terme `mouthOpen` nul). | Conserver la parité contractuelle : ne pas inventer de clé ni modifier la formule ; le code lit seulement les clés exportées et documente le terme nul. Test dédié sur la valeur exacte de la fixture. |
 
 ## Détails
+
+### D-092 — `mouthOpen` absent du schéma ARKit 52
+
+La sortie blendshapes du modèle MediaPipe/FaceMesh expose exactement les 52 clés
+de `ARKIT_52_BLENDSHAPE_NAMES`, sans `mouthOpen`. La fixture de parité
+`parity/fixtures/face_step4/expected/face_pan.json` confirme que la formule
+legacy ajoutait un terme nul : pour la trame 1,
+`(0.51814866065979 + 0.501190721988678) / 3 = 0.339779794216156`, soit
+exactement la valeur attendue. Remplacer `mouthOpen` par une autre clé ou
+changer les poids constituerait une dérive métier non arbitrée. Le code Rust
+ne fait donc plus de lookup sur une clé inexistante et calcule directement la
+moyenne des deux composants disponibles ; le test
+`mouth_activity_matches_legacy_fixture_without_mouth_open_key` fige cette
+valeur.
+
 
 ### D-001 — Deux noms pour le CSV de scènes
 

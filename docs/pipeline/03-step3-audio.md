@@ -1,17 +1,18 @@
 # STEP3 — Analyse et diarisation audio
 
-**TL;DR** : STEP3 extrait l'audio PCM16 16 kHz mono via FFmpeg, détecte la parole avec YAMNet Split sur **Coral Edge TPU**, calcule les embeddings ECAPA-TDNN via ONNX Runtime CPU, regroupe les locuteurs par AHC (chaîne de plus proches voisins) et écrit `<stem>_audio.json` de façon atomique.
+**TL;DR** : STEP3 extrait l'audio PCM16 16 kHz mono via FFmpeg en flux, détecte la parole avec YAMNet Split sur **Coral Edge TPU**, calcule les embeddings ECAPA-TDNN via ONNX Runtime CPU, regroupe les locuteurs par AHC (chaîne de plus proches voisins) et écrit `<stem>_audio.json` au FPS réel de la vidéo, de façon atomique.
 
 ## Rôle et invariants
 
 1. **VAD YAMNet Split (Coral)** : fenêtres 15 360 échantillons (0,96 s), hop 7 680 (0,48 s), frontend log-mel CPU (400/160, FFT 512, 64 mel), quantification INT8, filtre médian 5, seuil strict `0.2`, hangover `1.0 s`.
 2. **Embeddings ECAPA-TDNN (ONNX CPU)** : segments de 3 s centrés sur chaque fenêtre de parole, log-mel `80 × 300`, CMN, batch 32, vecteurs 192D.
 3. **Clustering AHC** : distance cosinus, liaison moyenne (`average`), seuil strict `0.32`, chaîne de plus proches voisins en `O(N²)` sur matrice condensée (même linkage que SciPy/fastcluster), puis réassignation des clusters sous `7.0 s` vers le centroïde majeur le plus proche. Le nombre de locuteurs n'est pas plafonné par une clé de configuration : `real_245` produit 6 locuteurs avec la référence legacy.
-4. **Écriture atomique** : fusion des segments adjacents, génération des frames `1..=total_frames` à 25 fps, écriture dans un temporaire voisin puis `rename`.
-5. **Verrou et garde TPU** : prend `hardware.lock_path`, exige `require_edgetpu = true` en production et vérifie la signature `edgetpu-custom-op`.
-6. **Quirk vidéo sans audio (D-002)** : en l'absence de piste audio, émet `SKIP_NO_AUDIO: <vidéo>`, n'écrit aucun JSON et sort avec le code `0`.
-7. **Unix uniquement** : `step3` n'est compilé que sous `#[cfg(unix)]`.
-8. **Bypass direct** : ignore les vidéos SDM/LPHDF éligibles quand `steps.step8.post.direct = true`.
+4. **Écriture atomique et FPS réel** : une seule sonde `ffprobe` lit la présence audio, la durée du format et le `r_frame_rate` du flux vidéo (repli `25.0` s'il manque) ; les frames `1..=total_frames`, `fps` et `timecode_sec` suivent ce FPS réel. Fusion des segments adjacents, écriture dans un temporaire voisin unique puis `rename` et synchronisation du parent.
+5. **Extraction en flux** : FFmpeg écrit le PCM16 sur `stdout` par blocs de 64 Kio convertis en `i16` au fil de l'eau, tandis que `stderr` est drainé dans un thread dédié et restitué en cas d'échec ; le succès journalise `<stem>_audio.json` (et non `<stem>.json`).
+6. **Verrou et garde TPU** : prend `hardware.lock_path`, exige `require_edgetpu = true` en production et vérifie la signature `edgetpu-custom-op`.
+7. **Quirk vidéo sans audio (D-002)** : en l'absence de piste audio, émet `SKIP_NO_AUDIO: <vidéo>`, n'écrit aucun JSON et sort avec le code `0`.
+8. **Unix uniquement** : `step3` n'est compilé que sous `#[cfg(unix)]`.
+9. **Bypass direct** : ignore les vidéos SDM/LPHDF éligibles quand `steps.step8.post.direct = true`.
 
 ## Progression temps réel
 
@@ -31,7 +32,7 @@ STEP3 émet quatre marqueurs parsés de manière monotone par `crates/workflow-s
 | Entrée | `--input-dir` (en prod : `runtime/projets_extraits/`) | Scan récursif ; ignore `<stem>_audio.json` existant sauf `--force` |
 | Modèles | `paths.models/step3/` | `yamnet_split_edgetpu_compiled.tflite`, `yamnet_mel_matrix.npy`, `ecapa_tdnn_speaker_float.onnx` (et `yamnet_split_quantized.tflite` en test CPU) |
 | Bibliothèques | `vendor/` | `libtensorflowlite_c.so`, `libedgetpu.so.1`, `libonnxruntime.so.1.23.2` |
-| Sortie | `<stem>_audio.json` | Contient `video_filename`, `total_frames`, `fps`, `speaker_stats`, `frames_analysis` |
+| Sortie | `<stem>_audio.json` | Contient `video_filename`, `total_frames`, `fps` (FPS réel de la vidéo), `speaker_stats`, `frames_analysis` |
 | Logs | `runtime/logs/step3/` | Surchargeable par `--logs-dir` |
 
 ## Configuration TOML (`[steps.step3]`)

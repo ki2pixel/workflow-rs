@@ -510,7 +510,7 @@ fn process_video(
     };
     let mut stream = StreamingJson::create(&output, &json_metadata)?;
 
-    let mut child = ffmpeg_command(video, width, height, metadata.fps, options)
+    let mut child = ffmpeg_command(video, width, height, options)
         .spawn()
         .with_context(|| format!("lancement de ffmpeg pour {}", video.display()))?;
     let stdout = match child.stdout.take() {
@@ -520,6 +520,19 @@ fn process_video(
             bail!("stdout ffmpeg indisponible pour {}", video.display());
         }
     };
+    let stderr = match child.stderr.take() {
+        Some(stderr) => stderr,
+        None => {
+            kill_child(&mut child);
+            bail!("stderr ffmpeg indisponible pour {}", video.display());
+        }
+    };
+    let stderr_reader = std::thread::spawn(move || {
+        let mut stderr = stderr;
+        let mut output = Vec::new();
+        let _ = stderr.read_to_end(&mut output);
+        output
+    });
 
     enum DecodedFrame {
         Frame(Vec<u8>),
@@ -727,8 +740,14 @@ fn process_video(
             video.display()
         ));
     }
+    let stderr_bytes = stderr_reader.join().unwrap_or_default();
+    let stderr_text = String::from_utf8_lossy(&stderr_bytes).trim().to_string();
     if result.is_ok() {
-        if let Some(error) = decoder_error {
+        if let Some(mut error) = decoder_error {
+            if !stderr_text.is_empty() {
+                error.push_str(": ");
+                error.push_str(&stderr_text);
+            }
             result = Err(anyhow::anyhow!(error));
         }
     }
@@ -752,7 +771,7 @@ fn process_video(
             ));
         }
     }
-    stream.finish(&output)?;
+    stream.finish(&output, frame_index)?;
     logger.line(format_args!(
         "STEP4 terminé pour {} en {:.2} s ({} frames)",
         video_name,
@@ -841,13 +860,7 @@ fn parse_frame_rate(raw: &str) -> Option<f64> {
     Some(numerator / denominator)
 }
 
-fn ffmpeg_command(
-    video: &Path,
-    width: usize,
-    height: usize,
-    fps: f64,
-    options: &Step4Options,
-) -> Command {
+fn ffmpeg_command(video: &Path, width: usize, height: usize, options: &Step4Options) -> Command {
     let mut command = Command::new(&options.ffmpeg);
     command
         .arg("-nostdin")
@@ -855,20 +868,22 @@ fn ffmpeg_command(
         .arg("error")
         .arg("-i")
         .arg(video)
+        // Chaque frame décodée est émise une seule fois : pas de duplication
+        // ni de saut pour harmoniser une source VFR sur un `-r` forcé.
+        .arg("-fps_mode")
+        .arg("passthrough")
         .arg("-f")
         .arg("image2pipe")
         .arg("-pix_fmt")
         .arg("rgb24")
         .arg("-s")
         .arg(format!("{width}x{height}"))
-        .arg("-r")
-        .arg(format!("{fps}"))
         .arg("-vcodec")
         .arg("rawvideo")
         .arg("pipe:1")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null());
+        .stderr(Stdio::piped());
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
@@ -911,6 +926,58 @@ mod tests {
         assert!(!pix_fmt_has_alpha("gray"));
         assert!(!pix_fmt_has_alpha("pal8"));
         assert!(!pix_fmt_has_alpha(""));
+    }
+
+    #[test]
+    fn ffmpeg_command_preserves_source_frame_timing() {
+        let options = base_options_for_test();
+        let command = ffmpeg_command(Path::new("clip.mp4"), 640, 360, &options);
+        let args: Vec<String> = command
+            .get_args()
+            .map(|value| value.to_string_lossy().into_owned())
+            .collect();
+        assert!(args
+            .windows(2)
+            .any(|pair| pair == ["-fps_mode", "passthrough"]));
+        assert!(!args.iter().any(|arg| arg == "-r"));
+        assert!(args.windows(2).any(|pair| pair == ["-s", "640x360"]));
+    }
+
+    fn base_options_for_test() -> Step4Options {
+        Step4Options {
+            input_dir: PathBuf::new(),
+            models: ModelPaths {
+                tflite: PathBuf::new(),
+                edgetpu: PathBuf::new(),
+                blazeface: PathBuf::new(),
+                facemesh: PathBuf::new(),
+                blendshapes: PathBuf::new(),
+                object_detector: None,
+            },
+            device: ExecutionDevice::Cpu,
+            cpu_threads: 1,
+            object_detection: false,
+            object_min_missing: 25,
+            face_reset_frames: 1,
+            object_score_threshold: 0.3,
+            object_max: 5,
+            blend_filter: BlendFilter {
+                profile: "full".into(),
+                export_keys: Vec::new(),
+                include_tongue: false,
+            },
+            jaw_open_threshold: 0.08,
+            ffmpeg: PathBuf::from("ffmpeg"),
+            ffprobe: PathBuf::from("ffprobe"),
+            decode_width: 0,
+            decode_height: 0,
+            lock_path: None,
+            logs_dir: None,
+            skip_preserved_mov: true,
+            preserved_mov_names: vec!["m6+.mov".into()],
+            allow_partial_speaking: false,
+            bypass: template::Bypass::default(),
+        }
     }
 
     #[test]

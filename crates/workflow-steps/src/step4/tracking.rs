@@ -108,27 +108,19 @@ impl Tracker {
                 .map(|detection| (detection.centroid.0 as f64, detection.centroid.1 as f64))
                 .collect();
 
-            let mut distances = vec![0.0f64; detections.len()];
-            let mut nearest = vec![0usize; detections.len()];
+            // Appariement glouton global : toutes les paires détection/objet
+            // sont classées par distance, pas seulement le premier voisin de
+            // chaque détection. Une détection qui partageait son plus proche
+            // voisin avec une autre peut ainsi récupérer le second objet
+            // disponible au lieu de fragmenter les identifiants.
+            let mut potential_matches: Vec<(f64, usize, usize)> =
+                Vec::with_capacity(detections.len() * self.active_objects.len());
             for (det_index, (dx, dy)) in detection_centroids.iter().enumerate() {
-                let mut best_distance = f64::INFINITY;
-                let mut best_index = 0usize;
                 for (tracked_index, (tx, ty)) in tracked_centroids.iter().enumerate() {
                     let squared = (dx - tx) * (dx - tx) + (dy - ty) * (dy - ty);
-                    if squared < best_distance {
-                        best_distance = squared;
-                        best_index = tracked_index;
-                    }
+                    potential_matches.push((squared.sqrt(), tracked_index, det_index));
                 }
-                distances[det_index] = best_distance.sqrt();
-                nearest[det_index] = best_index;
             }
-
-            let mut potential_matches: Vec<(f64, usize, usize)> = distances
-                .iter()
-                .enumerate()
-                .map(|(det_index, distance)| (*distance, nearest[det_index], det_index))
-                .collect();
             potential_matches.sort_by(|left, right| {
                 left.0
                     .partial_cmp(&right.0)
@@ -313,6 +305,61 @@ mod tests {
         assert_eq!(output.len(), 52);
         assert_eq!(output[0].0, "eyeBlinkLeft");
         assert_eq!(output[51].0, "tongueOut");
+    }
+
+    fn detection(x: i64, y: i64) -> Detection {
+        Detection {
+            centroid: (x, y),
+            bbox: (x - 5, y - 5, 10, 10),
+            blendshapes: None,
+            source_detector: "face_landmarker".into(),
+            label: "face".into(),
+            confidence: 1.0,
+        }
+    }
+
+    fn speaking_detector() -> SpeakingDetector {
+        SpeakingDetector {
+            segments: Vec::new(),
+            audio: None,
+            jaw_threshold: 0.08,
+        }
+    }
+
+    #[test]
+    fn tracker_matches_unavailable_second_nearest_track() {
+        let mut tracker = Tracker::new();
+        let first = tracker.update(
+            &[detection(0, 0), detection(30, 0)],
+            1,
+            &speaking_detector(),
+        );
+        assert_eq!(first.len(), 2);
+        let ids: Vec<&str> = first.iter().map(|object| object.id.as_str()).collect();
+        assert_eq!(ids, vec!["obj_1", "obj_2"]);
+
+        // Les deux nouvelles détections sont plus proches d'obj_1 que
+        // d'obj_2 (10 px contre 20 px pour l'une, 15 px contre 45 px pour
+        // l'autre). L'appariement global doit réutiliser obj_2 au lieu de
+        // créer un troisième identifiant.
+        let second = tracker.update(
+            &[detection(-15, 0), detection(10, 0)],
+            2,
+            &speaking_detector(),
+        );
+        assert_eq!(second.len(), 2);
+        let mut ids: Vec<&str> = second.iter().map(|object| object.id.as_str()).collect();
+        ids.sort();
+        assert_eq!(ids, vec!["obj_1", "obj_2"]);
+    }
+
+    #[test]
+    fn tracker_creates_new_id_beyond_threshold() {
+        let mut tracker = Tracker::new();
+        tracker.update(&[detection(0, 0)], 1, &speaking_detector());
+        let next = tracker.update(&[detection(500, 500)], 2, &speaking_detector());
+        assert_eq!(next.len(), 1);
+        assert_eq!(next[0].id, "obj_2");
     }
 
     #[test]

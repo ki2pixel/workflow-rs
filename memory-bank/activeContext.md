@@ -1,10 +1,21 @@
 # Contexte actif
 
 ## Tâche en cours
-
-**Remédiation de l'audit backend** — P0 livrés (lots A–D), lots P1 livrés (`AUD-BE-02`, `03`, `05`, `06`, `07`, `14`, `17`, `18`, `21`, `25`, `28`, `30`, `32` volet CSV, `34`, `38`, `39`, `42`, `43`, `44`, `45`, `46`, `51`), Lots P2-1 (`AUD-BE-08`, `09`, `22`, `35`, `36`), P2-2 (`AUD-BE-26`, `27`, `29`, `40`, `48`, `49`, `52`) et P2-3 (`AUD-BE-11`, `15`, `16`, `19`) livrés. Les lots P2 suivants restent à planifier (`10`, `12`, `20`, puis `31`, `33`, `47`, `53` et le reliquat `mouthOpen`). En attente d'une instruction pour le lot suivant.
+**Remédiation de l'audit backend** — P0 livrés (lots A–D), lots P1 livrés (`AUD-BE-02`, `03`, `05`, `06`, `07`, `14`, `17`, `18`, `21`, `25`, `28`, `30`, `32` volet CSV, `34`, `38`, `39`, `42`, `43`, `44`, `45`, `46`, `51`), Lots P2-1 (`AUD-BE-08`, `09`, `22`, `35`, `36`), P2-2 (`AUD-BE-26`, `27`, `29`, `40`, `48`, `49`, `52`), P2-3 (`AUD-BE-11`, `15`, `16`, `19`) et Lot 1 (`AUD-BE-10`, `12`, `20`) livrés. Lot 2 5a (`AUD-BE-31`, `33` et volet `mouthOpen` de `AUD-BE-32`) en cours de validation. Reste Lot 2 5b (`AUD-BE-47`, `53`).
 
 ## Dernière session
+
+- [2026-12-23] - **Remédiation audit backend — Lot 1 (`AUD-BE-10`, `12`, `20`)** :
+  - `AUD-BE-10` : `run()` retourne `Result<ExitCode>` borné dans `1..=255` sans `std::process::exit` ; `normalized_path` canonicalise le plus long ancêtre existant puis normalise lexicalement.
+  - `AUD-BE-12` : validation `a1_margin`/`a2_margin`, `default_timeout_s`, `a2_ocr_threads`, `confidence_weight` ; CLI découpé en `cli.rs` + `commands/*` avec tests de garde-fous ; `start-rust.sh` dérive l'URL de `WORKFLOW_SERVER_PORT`.
+  - `AUD-BE-20` : secrets absents de `cmdline` (`curl -K -`, assignations shell), nettoyage PID/processus au timeout, vérification d'identité avant signal, parsing `workflow-server --check`.
+  - Validation : `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` (testés), build release `workflow-server`/`workflow-cli`, `git diff --check` verts.
+
+- [2026-12-23] - **Remédiation audit backend — Lot 2 5a (`AUD-BE-31`, `33`, volet `mouthOpen` de `AUD-BE-32`)** :
+  - `AUD-BE-31` : STEP3 utilise une sonde `ffprobe` unique (audio + durée + `r_frame_rate`), écrit `fps`/frames au FPS réel, stream le PCM16 par blocs avec `stderr` drainé en thread et journalise `<stem>_audio.json`.
+  - `AUD-BE-33` : STEP4 utilise `-fps_mode passthrough` sans `-r`, capture/draine `stderr` dans les erreurs FFmpeg, complète `total_frames_processed` en fin d'écriture avant `fsutil::publish` (`sync_parent`), normalise l'entrée `TFLITE_INT8` en `[-1, 1]`, neutralise les dimensions nulles et apparie globalement les paires détection/objet dans `Tracker`.
+  - `AUD-BE-32` (`mouthOpen`) : décision de parité D-092 documentée dans `parity/DRIFT.md` — le schéma ARKit 52 exporté n'a pas `mouthOpen` ; `mouth_activity = (mouthShrugUpper + mouthShrugLower) / 3` reste exactement la valeur de la fixture `face_pan.json`, test dédié.
+  - Tests : `cargo test -p workflow-steps step3/step4 --lib` verts (probe unique, PCM stream, FPS non standard, args ffmpeg, patch JSON, INT8, dimensions nulles, appariement, `mouthOpen`).
 
 - [2026-12-23] - **Remédiation audit backend — Lot P2-3 ingestion, serveur et persistance async (`AUD-BE-11`, `15`, `16`, `19`)** :
   - `AUD-BE-11` : `HardwareConfig::default()` place le verrou hors de `/tmp` (`$XDG_RUNTIME_DIR/workflow-rs-hw.lock`, sinon `/run/user/$UID/workflow-rs-hw.lock`, repli `/tmp` documenté avec avertissement au premier usage) ; `HardwareLock::acquire` ouvre avec `O_NOFOLLOW`, refuse les liens symboliques et recommence si le chemin désigne un autre inode que le descripteur verrouillé (tests lien symbolique + PID). `config/config.toml` reste inchangé (`inventaire` non modifié) et un `hardware.lock_path` explicite reste prioritaire. `download.rs::finalize_download` déporte `sync_parent` dans `spawn_blocking`.

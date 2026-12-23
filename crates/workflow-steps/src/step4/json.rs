@@ -1,8 +1,10 @@
 use anyhow::{Context, Result};
 use serde::Serialize;
-use std::fs::{self, File, OpenOptions};
-use std::io::{BufWriter, Write};
+use std::fs::{self, File};
+use std::io::{BufWriter, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+
+const TOTAL_FRAMES_WIDTH: usize = 20;
 
 use super::tracking::OutputObject;
 
@@ -33,6 +35,7 @@ pub struct StreamingJson {
     writer: BufWriter<File>,
     temp: TempPath,
     first: bool,
+    total_frames_offset: u64,
 }
 
 struct TempPath {
@@ -50,24 +53,43 @@ impl Drop for TempPath {
 
 impl StreamingJson {
     pub fn create(path: &Path, metadata: &Metadata) -> Result<Self> {
+        let (temp_path, file) = workflow_core::fsutil::create_hidden_temp(path)
+            .with_context(|| format!("création du JSON STEP4 près de {}", path.display()))?;
         let temp = TempPath {
-            path: temp_path(path),
+            path: temp_path,
             published: false,
         };
-        let file = OpenOptions::new()
-            .create(true)
-            .truncate(true)
-            .write(true)
-            .open(&temp.path)
-            .with_context(|| format!("création de {}", temp.path.display()))?;
         let mut writer = BufWriter::with_capacity(256 * 1024, file);
-        writer.write_all(b"{\n  \"metadata\": ")?;
-        serde_json::to_writer_pretty(&mut writer, metadata).context("sérialisation metadata")?;
+        let mut header_metadata = metadata.clone();
+        // Le nombre réel de frames n'est connu qu'en fin de décodage : on
+        // réserve un champ de largeur fixe dans le JSON streaming puis on le
+        // complète avant publication.
+        header_metadata.total_frames_processed = Some(0);
+        let mut serialized = Vec::new();
+        serde_json::to_writer_pretty(&mut serialized, &header_metadata)
+            .context("sérialisation metadata")?;
+        let marker = b"\"total_frames_processed\": 0";
+        let marker_start = serialized
+            .windows(marker.len())
+            .position(|window| window == marker)
+            .context("champ total_frames_processed absent de la metadata STEP4")?;
+        let value_offset = marker_start + marker.len() - 1;
+        let placeholder = format!("{:>width$}", 0, width = TOTAL_FRAMES_WIDTH);
+        let mut adjusted =
+            Vec::with_capacity(serialized.len() + placeholder.len().saturating_sub(1));
+        adjusted.extend_from_slice(&serialized[..value_offset]);
+        adjusted.extend_from_slice(placeholder.as_bytes());
+        adjusted.extend_from_slice(&serialized[value_offset + 1..]);
+        let prefix = b"{\n  \"metadata\": ";
+        writer.write_all(prefix)?;
+        let total_frames_offset = (prefix.len() + value_offset) as u64;
+        writer.write_all(&adjusted)?;
         writer.write_all(b",\n  \"frames\": [\n")?;
         Ok(Self {
             writer,
             temp,
             first: true,
+            total_frames_offset,
         })
     }
 
@@ -88,17 +110,30 @@ impl StreamingJson {
         Ok(())
     }
 
-    pub fn finish(mut self, destination: &Path) -> Result<()> {
+    pub fn finish(mut self, destination: &Path, total_frames_processed: u64) -> Result<()> {
         self.writer.write_all(b"\n  ]\n}\n")?;
         self.writer.flush()?;
-        let file = self
+        let mut file = self
             .writer
             .into_inner()
             .map_err(|error| error.into_error())
             .context("fermeture du JSON STEP4")?;
+        let value = format!(
+            "{:>width$}",
+            total_frames_processed,
+            width = TOTAL_FRAMES_WIDTH
+        );
+        if value.len() != TOTAL_FRAMES_WIDTH {
+            anyhow::bail!("total_frames_processed dépasse {TOTAL_FRAMES_WIDTH} chiffres");
+        }
+        file.seek(SeekFrom::Start(self.total_frames_offset))
+            .context("positionnement du champ total_frames_processed")?;
+        file.write_all(value.as_bytes())?;
+        file.seek(SeekFrom::End(0))?;
         file.sync_all().context("synchronisation du JSON STEP4")?;
         drop(file);
-        replace_file(&self.temp.path, destination)?;
+        workflow_core::fsutil::publish(&self.temp.path, destination)
+            .with_context(|| format!("publication de {}", destination.display()))?;
         self.temp.published = true;
         Ok(())
     }
@@ -106,25 +141,6 @@ impl StreamingJson {
     pub fn path(&self) -> &Path {
         &self.temp.path
     }
-}
-
-fn temp_path(path: &Path) -> PathBuf {
-    let name = path
-        .file_name()
-        .and_then(|value| value.to_str())
-        .unwrap_or("tracking.json");
-    path.with_file_name(format!(".{name}.tmp"))
-}
-
-fn replace_file(source: &Path, destination: &Path) -> Result<()> {
-    #[cfg(windows)]
-    if destination.exists() {
-        fs::remove_file(destination)
-            .with_context(|| format!("remplacement de {}", destination.display()))?;
-    }
-    fs::rename(source, destination)
-        .with_context(|| format!("publication de {}", destination.display()))?;
-    Ok(())
 }
 
 #[cfg(test)]
@@ -147,11 +163,41 @@ mod tests {
             tracking_method: "kdtree_tpu".into(),
         };
         let writer = StreamingJson::create(&path, &metadata).unwrap();
-        writer.finish(&path).unwrap();
+        writer.finish(&path, 0).unwrap();
         let value: serde_json::Value =
             serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         assert_eq!(value["metadata"]["engine"], "blazeface_tpu");
         assert!(value["frames"].as_array().unwrap().is_empty());
+    }
+
+    #[test]
+    fn finish_patches_total_frames_processed_after_decoding() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("tracking.json");
+        let metadata = Metadata {
+            video_path: "video.mp4".into(),
+            original_fps: 25.0,
+            resolution: Resolution {
+                width: 1280,
+                height: 720,
+            },
+            total_frames_processed: Some(999),
+            engine: "blazeface_tpu".into(),
+            tracking_method: "kdtree_tpu".into(),
+        };
+        let mut writer = StreamingJson::create(&path, &metadata).unwrap();
+        writer.push(1, &[]).unwrap();
+        writer.finish(&path, 1).unwrap();
+        let value: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(value["metadata"]["total_frames_processed"], 1);
+        assert_eq!(value["frames"].as_array().unwrap().len(), 1);
+        let leftovers = fs::read_dir(directory.path())
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|entry| entry.file_name().to_string_lossy().contains(".tmp."))
+            .count();
+        assert_eq!(leftovers, 0);
     }
 
     #[test]

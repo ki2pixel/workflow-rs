@@ -61,11 +61,11 @@ fn saturate_short(value: f32) -> i16 {
 /// plutôt qu'un bilinéaire flottant, afin que les entrées modèles restent
 /// identiques au pipeline Python.
 pub fn resize_linear(src: &RgbImage, dst_width: usize, dst_height: usize) -> RgbImage {
+    if src.width == 0 || src.height == 0 || dst_width == 0 || dst_height == 0 {
+        return RgbImage::new(dst_width, dst_height, vec![0; dst_width * dst_height * 3]);
+    }
     if src.width == dst_width && src.height == dst_height {
         return src.clone();
-    }
-    if dst_width == 0 || dst_height == 0 {
-        return RgbImage::new(dst_width, dst_height, vec![0; dst_width * dst_height * 3]);
     }
     if src.width == dst_width * 2 && src.height == dst_height * 2 {
         return resize_area_2x(src, dst_width, dst_height);
@@ -243,6 +243,9 @@ fn resize_area_2x(src: &RgbImage, dst_width: usize, dst_height: usize) -> RgbIma
 
 /// Redimensionnement au plus proche voisin, sémantique `cv2.resize(INTER_NEAREST)`.
 pub fn resize_nearest(src: &RgbImage, dst_width: usize, dst_height: usize) -> RgbImage {
+    if src.width == 0 || src.height == 0 || dst_width == 0 || dst_height == 0 {
+        return RgbImage::new(dst_width, dst_height, vec![0; dst_width * dst_height * 3]);
+    }
     if src.width == dst_width && src.height == dst_height {
         return src.clone();
     }
@@ -464,6 +467,18 @@ mod tests {
         let image = RgbImage::new(2, 2, vec![0, 0, 0, 4, 4, 4, 8, 8, 8, 16, 16, 16]);
         let resized = resize_linear(&image, 1, 1);
         assert_eq!(resized.pixel(0, 0), [7, 7, 7]);
+    }
+
+    #[test]
+    fn zero_dimension_images_are_handled_without_panicking() {
+        let empty = RgbImage::new(0, 3, Vec::new());
+        let linear = resize_linear(&empty, 2, 2);
+        assert_eq!(linear.data, vec![0; 12]);
+        let nearest = resize_nearest(&empty, 2, 2);
+        assert_eq!(nearest.data, vec![0; 12]);
+        let image = RgbImage::new(2, 2, vec![1; 12]);
+        let zero_target = resize_nearest(&image, 0, 2);
+        assert!(zero_target.data.is_empty());
     }
 
     #[test]

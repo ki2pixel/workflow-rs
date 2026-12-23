@@ -229,6 +229,7 @@ impl PostOptions {
 
     pub fn from_config(config: &workflow_core::config::Config, docs_subfolder: &str) -> Self {
         let post = &config.steps.step8.post;
+        let resolved = config.resolved_paths();
         Self {
             enabled: post.enabled,
             direct: post.direct,
@@ -263,8 +264,8 @@ impl PostOptions {
                 .collect(),
             a3_relaxed_gap: post.a3_relaxed_gap,
             a2_ocr: post.a2_ocr,
-            a2_ocr_det: resolve_models_path(&config.paths.models, &post.a2_ocr_det),
-            a2_ocr_rec: resolve_models_path(&config.paths.models, &post.a2_ocr_rec),
+            a2_ocr_det: resolve_models_path(&resolved.models, &post.a2_ocr_det),
+            a2_ocr_rec: resolve_models_path(&resolved.models, &post.a2_ocr_rec),
             a2_ocr_onnxruntime: post.a2_ocr_onnxruntime.clone(),
             a2_ocr_threads: post.a2_ocr_threads.max(1),
             a2_ocr_device: ExecutionDevice::parse(&post.a2_ocr_device)
@@ -277,10 +278,10 @@ impl PostOptions {
             project_concurrency: post.project_concurrency.max(1),
             overlap_stages: post.overlap_stages,
             a2_logo_prior: post.a2_logo_prior,
-            a2_logo_catalog: resolve_models_path(&config.paths.models, &post.a2_logo_catalog),
+            a2_logo_catalog: resolve_models_path(&resolved.models, &post.a2_logo_catalog),
             a2_logo_detector: post.a2_logo_detector,
             a2_logo_detector_model: resolve_models_path(
-                &config.paths.models,
+                &resolved.models,
                 &post.a2_logo_detector_model,
             ),
             a2_logo_detector_onnxruntime: post
@@ -298,7 +299,7 @@ impl PostOptions {
             report_only: false,
             emit_progress: false,
             mission_overlay: post.mission_overlay,
-            mission_overlays: config.paths.resolve().mission_overlays,
+            mission_overlays: resolved.mission_overlays,
             mission_end_card_max_s: post.mission_end_card_max_s,
             a2_mission_mask: post.a2_mission_mask,
             a7_global_fallback: post.a7_global_fallback,
@@ -556,11 +557,6 @@ fn run_post_jobs_with_runtime(
     if projects.is_empty() {
         return;
     }
-    // Marqueurs lus par le serveur pour prolonger la barre STEP8 après
-    // EffectCraft. Dans le hook STEP8 ils partagent `stdout` avec
-    // `MS_BATCH_*` pour conserver l'ordre ; `post run` les garde sur `stderr`
-    // afin que son JSON `stdout` reste parsable.
-    emit_post_marker(options, format!("POST_TOTAL: {}", projects.len()));
     let template_index = &runtime.template_index;
     let ocr_runtime = &runtime.ocr_runtime;
     let workers = if options.a2_logo_detector {
@@ -570,22 +566,75 @@ fn run_post_jobs_with_runtime(
     } else {
         options.project_concurrency.max(1).min(projects.len())
     };
-    if workers <= 1 {
+    let run_one = |project: &Path| {
         let mut logo = LogoAnnotation::new(options);
+        run_post_project_inner(
+            options,
+            project,
+            None,
+            &mut logo,
+            ocr_runtime,
+            template_index,
+        )
+    };
+    execute_post_jobs(options, projects, summary, workers, run_one);
+}
+
+/// Panique d'un projet convertie en échec local : le lot continue et
+/// `POST_DONE` est toujours émis.
+fn run_post_project_guarded<F>(project: &Path, run: F) -> PostProjectOutcome
+where
+    F: FnOnce() -> PostProjectOutcome,
+{
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)) {
+        Ok(outcome) => outcome,
+        Err(payload) => {
+            let message = if let Some(message) = payload.downcast_ref::<&str>() {
+                (*message).to_string()
+            } else if let Some(message) = payload.downcast_ref::<String>() {
+                message.clone()
+            } else {
+                "panique inconnue".into()
+            };
+            tracing::error!(
+                project = %project.display(),
+                %message,
+                "panique pendant le post-traitement"
+            );
+            PostProjectOutcome {
+                project: project.to_string_lossy().to_string(),
+                assist_project: None,
+                artifacts_dir: None,
+                summary: PostSummary::default(),
+                audit_verdict: "fail".into(),
+                error: Some(format!("panique du worker: {message}")),
+            }
+        }
+    }
+}
+
+fn execute_post_jobs<F>(
+    options: &PostOptions,
+    projects: &[PathBuf],
+    summary: &mut PostRunSummary,
+    workers: usize,
+    run_one: F,
+) where
+    F: Fn(&Path) -> PostProjectOutcome + Sync,
+{
+    // Marqueurs lus par le serveur pour prolonger la barre STEP8 après
+    // EffectCraft. Dans le hook STEP8 ils partagent `stdout` avec
+    // `MS_BATCH_*` pour conserver l'ordre ; `post run` les garde sur `stderr`
+    // afin que son JSON `stdout` reste parsable.
+    emit_post_marker(options, format!("POST_TOTAL: {}", projects.len()));
+    if workers <= 1 {
         for (index, project) in projects.iter().enumerate() {
             let name = project_label(project);
             emit_post_marker(
                 options,
                 format!("POST_CURRENT: {}/{} - {}", index + 1, projects.len(), name),
             );
-            let outcome = run_post_project_inner(
-                options,
-                project,
-                None,
-                &mut logo,
-                ocr_runtime,
-                template_index,
-            );
+            let outcome = run_post_project_guarded(project, || run_one(project));
             log_post_outcome(project, &outcome);
             emit_post_marker(
                 options,
@@ -607,20 +656,13 @@ fn run_post_jobs_with_runtime(
         for _ in 0..workers {
             let sender = sender.clone();
             let queue = &queue;
+            let run_one = &run_one;
             scope.spawn(move || loop {
                 let index = queue.fetch_add(1, Ordering::Relaxed);
                 let Some(project) = projects.get(index) else {
                     break;
                 };
-                let mut logo = LogoAnnotation::new(options);
-                let outcome = run_post_project_inner(
-                    options,
-                    project,
-                    None,
-                    &mut logo,
-                    ocr_runtime,
-                    template_index,
-                );
+                let outcome = run_post_project_guarded(project, || run_one(project));
                 let _ = sender.send((index, outcome));
             });
         }
@@ -1759,14 +1801,17 @@ fn append_mission_checks(
             "mission résolue, insertion A7 désactivée",
         ));
     }
-    let sum: f64 = segments.iter().map(Segment::duration).sum();
+    let main_s = segments
+        .iter()
+        .map(|segment| segment.end)
+        .fold(0.0_f64, f64::max);
     let coherent = meta.duration <= 0.0
-        || (sum + tail_s - meta.duration).abs() <= 1.0_f64.max(0.01 * meta.duration);
+        || (main_s + tail_s - meta.duration).abs() <= 1.0_f64.max(0.01 * meta.duration);
     checks.push(if coherent {
         AuditCheck::pass(
             "mission_tail",
             format!(
-                "segments {sum:.2}s + queue {tail_s:.2}s = comp {:.2}s",
+                "segments {main_s:.2}s + queue {tail_s:.2}s = comp {:.2}s",
                 meta.duration
             ),
         )
@@ -1774,7 +1819,7 @@ fn append_mission_checks(
         AuditCheck::warn(
             "mission_tail",
             format!(
-                "segments {sum:.2}s + queue {tail_s:.2}s != comp {:.2}s",
+                "segments {main_s:.2}s + queue {tail_s:.2}s != comp {:.2}s",
                 meta.duration
             ),
         )
@@ -1875,11 +1920,9 @@ fn find_docs_file(docs: &Path, stem: &str, suffix: &str) -> Option<PathBuf> {
             return Some(path.clone());
         }
     }
-    entries.into_iter().find(|path| {
-        path.file_name()
-            .and_then(|name| name.to_str())
-            .is_some_and(|name| name.starts_with(stem))
-    })
+    // Aucun repli par préfixe : `Extrait 1` ne doit jamais hériter de
+    // `Extrait 10.csv` ou `Extrait 10_ae.json`.
+    None
 }
 
 fn apply_a1(doc: &mut Value, decisions: &[Decision]) -> Result<()> {
@@ -2038,7 +2081,13 @@ fn audit_checks(
             format!("{} segments", segments.len()),
         ));
     }
-    let duration: f64 = segments.iter().map(Segment::duration).sum();
+    // La composition couvre la fin du dernier segment (`main_s = max(end)`),
+    // pas la somme des durées : des segments qui se chevauchent ne doivent pas
+    // produire un faux avertissement de dépassement.
+    let duration: f64 = segments
+        .iter()
+        .map(|segment| segment.end)
+        .fold(0.0_f64, f64::max);
     let total_duration = duration + tail_s;
     if meta.duration > 0.0
         && (total_duration - meta.duration).abs() > 1.0_f64.max(0.01 * meta.duration)
@@ -2046,7 +2095,7 @@ fn audit_checks(
         checks.push(AuditCheck::warn(
             "duration_coherent",
             format!(
-                "somme segments {duration:.2}s + queue {tail_s:.2}s vs comp {:.2}s",
+                "segments {duration:.2}s + queue {tail_s:.2}s vs comp {:.2}s",
                 meta.duration
             ),
         ));
@@ -2572,6 +2621,7 @@ mod tests {
             source: Some("clip.mp4".into()),
             anchor: [anchor_x, 0.0, 0.0],
             scale,
+            scale_y: scale,
             position: [position_x, 0.0, 0.0],
             position_keys: Vec::new(),
             scale_keys: Vec::new(),
@@ -2985,6 +3035,136 @@ bbox = [0, 0, 100, 100]
 aliases = ["C'est la famille"]
 sources = []
 "#;
+
+    #[test]
+    fn find_docs_file_requires_exact_stem() {
+        let dir = tempfile::tempdir().unwrap();
+        let docs = dir.path().join("docs");
+        fs::create_dir_all(&docs).unwrap();
+        fs::write(docs.join("Extrait 10.csv"), b"csv").unwrap();
+        fs::write(docs.join("Extrait 10_ae.json"), b"ae").unwrap();
+        assert!(find_docs_file(&docs, "Extrait 1", ".csv").is_none());
+        assert!(find_docs_file(&docs, "Extrait 1", "_ae.json").is_none());
+        fs::write(docs.join("Extrait 1.csv"), b"csv1").unwrap();
+        assert_eq!(
+            find_docs_file(&docs, "Extrait 1", ".csv"),
+            Some(docs.join("Extrait 1.csv"))
+        );
+    }
+
+    #[test]
+    fn duration_audit_uses_last_segment_end_not_sum() {
+        let meta = CompMeta {
+            id: "2".into(),
+            width: 1080,
+            height: 1920,
+            fps: 25.0,
+            duration: 10.0,
+            n_layers: 2,
+            n_segments: 2,
+        };
+        let first = segment_for_coverage(180.0, 960.0, 540.0);
+        let second = Segment {
+            start: 5.0,
+            ..first.clone()
+        };
+        let segments = vec![first, second];
+        let template = a6::TemplateInfo {
+            name: "sdm_v1",
+            prefix: String::new(),
+            stem: "clip".into(),
+            matched: false,
+            eligible: None,
+            executor: "none",
+            profile: json!({}),
+            details: json!({}),
+            trigger: "none",
+            mission: None,
+        };
+        let checks = audit_checks(
+            &segments,
+            &meta,
+            0.0,
+            None,
+            &[],
+            &template,
+            true,
+            true,
+            false,
+            None,
+            false,
+        );
+        let duration = checks
+            .iter()
+            .find(|check| check.id == "duration_coherent")
+            .unwrap();
+        assert_eq!(duration.status, "pass");
+
+        let mut mission_checks = Vec::new();
+        append_mission_checks(
+            &mut mission_checks,
+            &json!({
+                "id": "recadrage_lot_1",
+                "missing": [],
+                "known_absent": [],
+                "added": [],
+                "skipped": [],
+                "reasons": []
+            }),
+            &segments,
+            &meta,
+            0.0,
+            true,
+            false,
+        );
+        let mission_tail = mission_checks
+            .iter()
+            .find(|check| check.id == "mission_tail")
+            .unwrap();
+        assert_eq!(mission_tail.status, "pass");
+    }
+
+    #[test]
+    fn worker_panic_does_not_abort_the_batch() {
+        let options = PostOptions::default();
+        let projects = vec![PathBuf::from("/tmp/a"), PathBuf::from("/tmp/b")];
+        let run_one = |project: &Path| -> PostProjectOutcome {
+            if project.ends_with("a") {
+                panic!("boom worker");
+            }
+            PostProjectOutcome {
+                project: project.to_string_lossy().to_string(),
+                assist_project: None,
+                artifacts_dir: None,
+                summary: PostSummary::default(),
+                audit_verdict: "pass".into(),
+                error: None,
+            }
+        };
+        for workers in [1, 2] {
+            let mut summary = PostRunSummary::default();
+            execute_post_jobs(&options, &projects, &mut summary, workers, run_one);
+            assert_eq!(summary.projects, 2);
+            assert_eq!(summary.failures.len(), 1);
+            let failed = summary
+                .items
+                .iter()
+                .find(|outcome| outcome.project.ends_with('a'))
+                .unwrap();
+            assert_eq!(failed.audit_verdict, "fail");
+            assert!(failed
+                .error
+                .as_deref()
+                .unwrap_or_default()
+                .contains("boom worker"));
+            let succeeded = summary
+                .items
+                .iter()
+                .find(|outcome| outcome.project.ends_with('b'))
+                .unwrap();
+            assert_eq!(succeeded.audit_verdict, "pass");
+        }
+    }
 
     #[test]
     fn emission_resolution_prefers_source_then_stem_then_mission_then_docs() {

@@ -11,9 +11,9 @@ use chrono::Local;
 use regex::Regex;
 use serde::Serialize;
 use serde_json::{json, Value};
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::fs;
-use std::io::Write;
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
@@ -282,11 +282,13 @@ pub fn run_step8(options: &Step8Options) -> Result<Step8Outcome> {
     let mut return_code;
     let result;
     let timed_out;
+    let mut interrupted;
     let mut success;
     if panel_skipped {
         duration = started.elapsed().as_secs_f64();
         return_code = i32::from(direct_summary.failed > 0);
         timed_out = false;
+        interrupted = false;
         success = direct_summary.failed == 0;
         if !success {
             tracing::error!(
@@ -314,8 +316,11 @@ pub fn run_step8(options: &Step8Options) -> Result<Step8Outcome> {
         return_code = cli_outcome.return_code;
         result = cli_outcome.result;
         timed_out = cli_outcome.timed_out;
-        success = !timed_out && evaluate_result(result.as_ref());
-        if timed_out {
+        interrupted = cli_outcome.interrupted;
+        success = !interrupted && !timed_out && evaluate_result(result.as_ref());
+        if interrupted {
+            tracing::warn!("Batch interrompu par un signal (code 143).");
+        } else if timed_out {
             tracing::error!(
                 "Batch interrompu après le timeout interne de {} s.",
                 options.timeout_s
@@ -353,6 +358,12 @@ pub fn run_step8(options: &Step8Options) -> Result<Step8Outcome> {
         }
     }
 
+    if INTERRUPTED.load(Ordering::SeqCst) && !interrupted {
+        interrupted = true;
+        success = false;
+        return_code = 143;
+        tracing::warn!("Interruption reçue avant le post-traitement.");
+    }
     let post_summary = if success && post.enabled {
         let summary = run_post_for_folders(&folders, &post);
         tracing::info!(
@@ -373,6 +384,13 @@ pub fn run_step8(options: &Step8Options) -> Result<Step8Outcome> {
     } else {
         None
     };
+    if INTERRUPTED.load(Ordering::SeqCst) {
+        interrupted = true;
+    }
+    if interrupted {
+        success = false;
+        return_code = 143;
+    }
     let timestamp = Local::now().format("%Y-%m-%dT%H:%M:%S").to_string();
     let report = Step8Report {
         schema: 1,
@@ -437,6 +455,8 @@ pub fn run_step8(options: &Step8Options) -> Result<Step8Outcome> {
         timed_out,
         exit_code: if success {
             0
+        } else if interrupted {
+            143
         } else if timed_out {
             124
         } else {
@@ -806,6 +826,7 @@ struct CliOutcome {
     return_code: i32,
     result: Option<Value>,
     timed_out: bool,
+    interrupted: bool,
 }
 
 fn run_cli(
@@ -851,6 +872,16 @@ fn run_cli(
         .with_context(|| format!("lancement de {}", cli.display()))?;
     let child_pid = i32::try_from(child.id()).unwrap_or(i32::MAX);
     CURRENT_CHILD_PID.store(child_pid, Ordering::SeqCst);
+    // Un signal reçu entre `spawn()` et le `store` n'a pas vu le PID : le
+    // thread principal termine le groupe tout en lançant l'attente, ce qui
+    // laisse le temps à `wait_with_output` de récolter l'enfant.
+    let interrupt_escalation = if INTERRUPTED.load(Ordering::SeqCst) {
+        Some(std::thread::spawn(move || {
+            terminate_group_with_grace(child_pid);
+        }))
+    } else {
+        None
+    };
 
     let finished = Arc::new(AtomicBool::new(false));
     let timed_out = Arc::new(AtomicBool::new(false));
@@ -870,7 +901,7 @@ fn run_cli(
         (done_tx, handle)
     });
 
-    let seen = Arc::new(Mutex::new(HashSet::new()));
+    let seen = Arc::new(Mutex::new(HashMap::new()));
     let tail_result = Arc::new(Mutex::new(None));
     let (stop_tail, tail_handle) = spawn_progress_tail(
         progress.to_path_buf(),
@@ -884,6 +915,9 @@ fn run_cli(
         let _ = done_tx.send(());
         let _ = handle.join();
     }
+    if let Some(handle) = interrupt_escalation {
+        let _ = handle.join();
+    }
     stop_tail.store(true, Ordering::Relaxed);
     let _ = tail_handle.join();
     let output = output.context("attente d'effectcraft-cli")?;
@@ -891,7 +925,14 @@ fn run_cli(
         while !SIGNAL_DONE.load(Ordering::SeqCst) {
             std::thread::sleep(Duration::from_millis(50));
         }
-        std::process::exit(143);
+        // Le rapport STEP8 reste écrit par l'appelant avec le code 143 ;
+        // aucune sortie brutale ne masque un post-traitement en cours.
+        return Ok(CliOutcome {
+            return_code: 143,
+            result: None,
+            timed_out: false,
+            interrupted: true,
+        });
     }
 
     let stderr = String::from_utf8_lossy(&output.stderr);
@@ -913,6 +954,7 @@ fn run_cli(
             return_code: 124,
             result,
             timed_out: true,
+            interrupted: false,
         });
     }
 
@@ -936,6 +978,7 @@ fn run_cli(
             return_code: output.status.code().unwrap_or(1),
             result,
             timed_out: false,
+            interrupted: false,
         });
     }
     let prefs_ok = command_result(&payload, "prefs.set")
@@ -956,6 +999,7 @@ fn run_cli(
         return_code: output.status.code().unwrap_or(1),
         result,
         timed_out: false,
+        interrupted: false,
     })
 }
 
@@ -967,17 +1011,17 @@ fn command_result<'a>(payload: &'a Value, command: &str) -> Option<&'a Value> {
         .get("result")
 }
 
-fn consume_payload_output(payload: &Value, seen: &Arc<Mutex<HashSet<String>>>) -> Option<Value> {
+fn consume_payload_output(
+    payload: &Value,
+    seen: &Arc<Mutex<HashMap<String, usize>>>,
+) -> Option<Value> {
     let script_output = command_result(payload, "file.runScript")
         .and_then(|result| result.get("output"))
         .and_then(Value::as_str)?;
     let mut result = None;
     for line in script_output.lines() {
-        let inserted = {
-            let mut seen = seen.lock().expect("verrou lignes");
-            seen.insert(line.to_string())
-        };
-        if inserted {
+        let already_tailed = take_tailed_line(seen, line);
+        if !already_tailed {
             println!("{line}");
             for normalized in parse_panel_line(line) {
                 println!("{normalized}");
@@ -991,6 +1035,49 @@ fn consume_payload_output(payload: &Value, seen: &Arc<Mutex<HashSet<String>>>) -
     result
 }
 
+/// Plafond du nombre de lignes distinctes mémorisées pour la déduplication
+/// tail/payload : au-delà, les lignes non mémorisées pourront être réaffichées
+/// par le payload, sans croissance mémoire illimitée.
+const MAX_TAILED_LINES: usize = 8_192;
+
+/// Mémorise une ligne déjà émise par le tail pour ne pas la réimprimer quand
+/// `effectcraft-cli` renvoie la sortie complète du script dans son JSON.
+fn record_tailed_line(seen: &Mutex<HashMap<String, usize>>, line: &str) {
+    record_tailed_line_with_limit(seen, line, MAX_TAILED_LINES);
+}
+
+fn record_tailed_line_with_limit(
+    seen: &Mutex<HashMap<String, usize>>,
+    line: &str,
+    max_lines: usize,
+) {
+    let mut seen = seen.lock().expect("verrou lignes");
+    if let Some(count) = seen.get_mut(line) {
+        *count = count.saturating_add(1);
+        return;
+    }
+    if seen.len() < max_lines {
+        seen.insert(line.to_string(), 1);
+    }
+}
+
+/// Consomme une occurrence exacte : une ligne légitime répétée dans le lot est
+/// conservée si le payload en contient plus d'occurrences que le tail.
+fn take_tailed_line(seen: &Mutex<HashMap<String, usize>>, line: &str) -> bool {
+    let mut seen = seen.lock().expect("verrou lignes");
+    match seen.get_mut(line) {
+        Some(count) if *count > 1 => {
+            *count -= 1;
+            true
+        }
+        Some(_) => {
+            seen.remove(line);
+            true
+        }
+        None => false,
+    }
+}
+
 #[cfg(unix)]
 fn install_signal_handler() {
     static ONCE: OnceLock<()> = OnceLock::new();
@@ -999,19 +1086,12 @@ fn install_signal_handler() {
             INTERRUPTED.store(true, Ordering::SeqCst);
             let pid = CURRENT_CHILD_PID.load(Ordering::SeqCst);
             if pid > 0 {
-                terminate_process_group(pid, false);
-                for _ in 0..50 {
-                    if !process_group_exists(pid) {
-                        break;
-                    }
-                    std::thread::sleep(Duration::from_millis(100));
-                }
-                terminate_process_group(pid, true);
+                terminate_group_with_grace(pid);
             }
+            // Pas de sortie brutale ici : un signal reçu avant l'enregistrement
+            // du PID ou pendant le post-traitement laisserait un sous-processus
+            // orphelin et court-circuiterait l'écriture du rapport.
             SIGNAL_DONE.store(true, Ordering::SeqCst);
-            if pid == 0 {
-                std::process::exit(143);
-            }
         }) {
             tracing::warn!("Installation du gestionnaire SIGTERM/SIGINT impossible: {error}");
         }
@@ -1034,6 +1114,23 @@ fn terminate_process_group(pid: i32, force: bool) {
     }
 }
 
+#[cfg(unix)]
+fn terminate_group_with_grace(pid: i32) {
+    terminate_process_group(pid, false);
+    for _ in 0..50 {
+        if !process_group_exists(pid) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    terminate_process_group(pid, true);
+}
+
+#[cfg(not(unix))]
+fn terminate_group_with_grace(pid: i32) {
+    terminate_process_group(pid, false);
+}
+
 #[cfg(windows)]
 fn terminate_process_group(pid: i32, _force: bool) {
     let _ = Command::new("taskkill")
@@ -1044,45 +1141,55 @@ fn terminate_process_group(pid: i32, _force: bool) {
 #[cfg(not(any(unix, windows)))]
 fn terminate_process_group(_pid: i32, _force: bool) {}
 
+/// Lit uniquement les octets ajoutés depuis `offset`. Retourne aussi un
+/// drapeau `truncated` si le fichier a été tronqué/recréé (remise à zéro).
+fn read_appended(path: &Path, offset: &mut u64) -> std::io::Result<(Vec<u8>, bool)> {
+    let mut file = fs::File::open(path)?;
+    let length = file.metadata()?.len();
+    let mut truncated = false;
+    if length < *offset {
+        *offset = 0;
+        truncated = true;
+    }
+    file.seek(SeekFrom::Start(*offset))?;
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes)?;
+    *offset += bytes.len() as u64;
+    Ok((bytes, truncated))
+}
+
 fn spawn_progress_tail(
     path: PathBuf,
-    seen: Arc<Mutex<HashSet<String>>>,
+    seen: Arc<Mutex<HashMap<String, usize>>>,
     result: Arc<Mutex<Option<Value>>>,
 ) -> (Arc<AtomicBool>, std::thread::JoinHandle<()>) {
     let stop = Arc::new(AtomicBool::new(false));
     let stop_thread = Arc::clone(&stop);
     let handle = std::thread::spawn(move || {
-        let mut offset = 0_usize;
-        let mut pending = String::new();
+        let mut offset = 0_u64;
+        let mut pending: Vec<u8> = Vec::new();
         let emit = |line: &str| {
             if line.is_empty() {
                 return;
             }
-            let inserted = {
-                let mut seen = seen.lock().expect("verrou lignes");
-                seen.insert(line.to_string())
-            };
-            if inserted {
-                println!("{line}");
-                for normalized in parse_panel_line(line) {
-                    println!("{normalized}");
-                }
-                let _ = std::io::stdout().flush();
+            record_tailed_line(&seen, line);
+            println!("{line}");
+            for normalized in parse_panel_line(line) {
+                println!("{normalized}");
             }
+            let _ = std::io::stdout().flush();
             if let Some(value) = parse_result_line(line) {
                 *result.lock().expect("verrou résultat") = Some(value);
             }
         };
         loop {
-            match fs::read(&path) {
-                Ok(bytes) => {
-                    if bytes.len() < offset {
-                        offset = 0;
+            match read_appended(&path, &mut offset) {
+                Ok((bytes, truncated)) => {
+                    if truncated {
                         pending.clear();
                     }
-                    if bytes.len() > offset {
-                        pending.push_str(&String::from_utf8_lossy(&bytes[offset..]));
-                        offset = bytes.len();
+                    if !bytes.is_empty() {
+                        pending.extend_from_slice(&bytes);
                     }
                 }
                 Err(_) => {
@@ -1093,8 +1200,9 @@ fn spawn_progress_tail(
                     continue;
                 }
             }
-            while let Some(position) = pending.find('\n') {
-                let line: String = pending.drain(..=position).collect();
+            while let Some(position) = pending.iter().position(|byte| *byte == b'\n') {
+                let line_bytes: Vec<u8> = pending.drain(..=position).collect();
+                let line = String::from_utf8_lossy(&line_bytes);
                 emit(line.trim_end_matches(['\n', '\r']));
             }
             if stop_thread.load(Ordering::Relaxed) {
@@ -1102,8 +1210,12 @@ fn spawn_progress_tail(
             }
             std::thread::sleep(Duration::from_millis(100));
         }
-        if !pending.trim().is_empty() {
-            emit(pending.trim_end_matches(['\n', '\r']));
+        if !pending.is_empty() {
+            let line = String::from_utf8_lossy(&pending);
+            let trimmed = line.trim_end_matches(['\n', '\r']);
+            if !trimmed.trim().is_empty() {
+                emit(trimmed);
+            }
         }
     });
     (stop, handle)
@@ -1129,28 +1241,36 @@ fn cleanup_drivers(drivers_dir: &Path, keep: usize) {
     let Ok(entries) = fs::read_dir(drivers_dir) else {
         return;
     };
-    let mut drivers: Vec<(SystemTime, PathBuf)> = entries
+    let mut drivers = Vec::new();
+    let mut progress_logs = Vec::new();
+    for path in entries
         .filter_map(|entry| entry.ok())
         .map(|entry| entry.path())
-        .filter(|path| {
-            path.is_file()
-                && path
-                    .file_name()
-                    .and_then(|name| name.to_str())
-                    .is_some_and(|name| {
-                        (name.starts_with("step8_driver_") && name.ends_with(".jsx"))
-                            || (name.starts_with("step8_progress_") && name.ends_with(".log"))
-                    })
-        })
-        .map(|path| {
-            let modified = fs::metadata(&path)
-                .and_then(|metadata| metadata.modified())
-                .unwrap_or(SystemTime::UNIX_EPOCH);
-            (modified, path)
-        })
-        .collect();
-    drivers.sort_by_key(|(modified, _)| *modified);
-    for (_, stale) in drivers.into_iter().rev().skip(keep) {
+        .filter(|path| path.is_file())
+    {
+        let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+            continue;
+        };
+        let modified = fs::metadata(&path)
+            .and_then(|metadata| metadata.modified())
+            .unwrap_or(SystemTime::UNIX_EPOCH);
+        if name.starts_with("step8_driver_") && name.ends_with(".jsx") {
+            drivers.push((modified, path));
+        } else if name.starts_with("step8_progress_") && name.ends_with(".log") {
+            progress_logs.push((modified, path));
+        }
+    }
+    prune_old_files(drivers, keep);
+    prune_old_files(progress_logs, keep);
+}
+
+fn prune_old_files(mut files: Vec<(SystemTime, PathBuf)>, keep: usize) {
+    files.sort_by(|(left_time, left_path), (right_time, right_path)| {
+        left_time
+            .cmp(right_time)
+            .then_with(|| left_path.cmp(right_path))
+    });
+    for (_, stale) in files.into_iter().rev().skip(keep) {
         if let Err(error) = fs::remove_file(&stale) {
             tracing::warn!(
                 "Nettoyage du driver {} impossible: {error}",
@@ -1851,5 +1971,92 @@ printf '%s' '{"streams":[{"codec_type":"video","codec_name":"h264","width":1920,
         let value: Value = serde_json::from_str(&injected).unwrap();
         assert_eq!(value["videoSkipNames"][0], "m6+.mp4");
         assert_eq!(value["videoSkipNames"][1], "clip.mp4");
+    }
+
+    #[test]
+    fn read_appended_tracks_offset_and_truncation() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("progress.log");
+        fs::write(&path, b"first\nsecond\n").unwrap();
+        let mut offset = 0_u64;
+        let (bytes, truncated) = read_appended(&path, &mut offset).unwrap();
+        assert_eq!(bytes, b"first\nsecond\n");
+        assert!(!truncated);
+        assert_eq!(offset, 13);
+
+        let mut file = fs::OpenOptions::new().append(true).open(&path).unwrap();
+        file.write_all(b"third\n").unwrap();
+        let (bytes, truncated) = read_appended(&path, &mut offset).unwrap();
+        assert_eq!(bytes, b"third\n");
+        assert!(!truncated);
+        assert_eq!(offset, 19);
+
+        fs::write(&path, b"reset\n").unwrap();
+        let (bytes, truncated) = read_appended(&path, &mut offset).unwrap();
+        assert_eq!(bytes, b"reset\n");
+        assert!(truncated);
+        assert_eq!(offset, 6);
+    }
+
+    #[test]
+    fn tailed_line_dedup_is_bounded_but_keeps_occurrences() {
+        let seen = Mutex::new(HashMap::new());
+        record_tailed_line_with_limit(&seen, "a", 2);
+        record_tailed_line_with_limit(&seen, "b", 2);
+        record_tailed_line_with_limit(&seen, "c", 2);
+        record_tailed_line_with_limit(&seen, "a", 2);
+        let guard = seen.lock().unwrap();
+        assert_eq!(guard.len(), 2);
+        assert_eq!(guard.get("a"), Some(&2));
+        assert!(!guard.contains_key("c"));
+    }
+
+    #[test]
+    fn tailed_line_dedup_consumes_one_occurrence_per_payload_line() {
+        let seen = Mutex::new(HashMap::new());
+        record_tailed_line(&seen, "Projet enregistré : a");
+        record_tailed_line(&seen, "Projet enregistré : a");
+        assert!(take_tailed_line(&seen, "Projet enregistré : a"));
+        assert!(take_tailed_line(&seen, "Projet enregistré : a"));
+        assert!(!take_tailed_line(&seen, "Projet enregistré : a"));
+        assert!(!take_tailed_line(&seen, "ligne jamais vue"));
+        assert!(!take_tailed_line(&seen, "ligne jamais vue"));
+    }
+
+    #[test]
+    fn cleanup_drivers_keeps_jsx_and_progress_logs_separately() {
+        let dir = tempfile::tempdir().unwrap();
+        let drivers_dir = dir.path().join("drivers");
+        fs::create_dir_all(&drivers_dir).unwrap();
+        for index in 0..4 {
+            fs::write(
+                drivers_dir.join(format!("step8_driver_{index}.jsx")),
+                b"driver",
+            )
+            .unwrap();
+            fs::write(
+                drivers_dir.join(format!("step8_progress_{index}.log")),
+                b"log",
+            )
+            .unwrap();
+        }
+        fs::write(drivers_dir.join("autre.txt"), b"keep").unwrap();
+        cleanup_drivers(&drivers_dir, 2);
+        let mut jsx = 0;
+        let mut logs = 0;
+        let mut others = 0;
+        for entry in fs::read_dir(&drivers_dir).unwrap().flatten() {
+            let name = entry.file_name().to_string_lossy().to_string();
+            if name.ends_with(".jsx") {
+                jsx += 1;
+            } else if name.ends_with(".log") {
+                logs += 1;
+            } else {
+                others += 1;
+            }
+        }
+        assert_eq!(jsx, 2);
+        assert_eq!(logs, 2);
+        assert_eq!(others, 1);
     }
 }

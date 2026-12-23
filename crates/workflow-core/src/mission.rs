@@ -854,7 +854,9 @@ fn strip_chars(input: &str, count: usize) -> &str {
 
 /// Extrait le nom de fichier vidéo et le reste de la ligne.
 fn split_video_filename(line: &str) -> Option<(String, String)> {
-    let lower = line.to_lowercase();
+    // `to_ascii_lowercase` conserve exactement les longueurs d'octets : les
+    // index du filigrane restent valides même avec `İ`, `ẞ` ou `K`.
+    let lower = line.to_ascii_lowercase();
     let mut best: Option<(usize, usize)> = None;
     for extension in VIDEO_EXTENSIONS {
         let needle = format!(".{extension}");
@@ -1593,7 +1595,7 @@ pub fn filename_key(input: &str) -> String {
 }
 
 pub fn strip_video_extension(key: &str) -> &str {
-    let lower = key.to_lowercase();
+    let lower = key.to_ascii_lowercase();
     for extension in VIDEO_EXTENSIONS {
         let suffix = format!(".{extension}");
         if lower.ends_with(&suffix) {
@@ -1736,7 +1738,9 @@ fn decode_base64_text(input: &str) -> Option<String> {
 pub fn html_to_text(html: &str) -> String {
     let mut output = String::with_capacity(html.len());
     let mut index = 0;
-    let lower = html.to_lowercase();
+    // Contrairement à `to_lowercase`, le repli ASCII ne change jamais la
+    // longueur en octets : `lower[index..]` reste aligné sur `html`.
+    let lower = html.to_ascii_lowercase();
     while index < html.len() {
         let rest = &lower[index..];
         if rest.starts_with("<br") || rest.starts_with("</div") || rest.starts_with("</p") {
@@ -1956,6 +1960,20 @@ mod tests {
             html_to_text("<div>Voici&nbsp;le lot 136.<br>- A&nbsp;– B.mp4 (Pas de logo)</div>");
         assert!(text.contains("Voici le lot 136."));
         assert!(normalize_text(&text).contains("- A - B.mp4 (Pas de logo)"));
+    }
+
+    #[test]
+    fn html_and_filename_helpers_do_not_slice_in_the_middle_of_utf8() {
+        // `İ` (2→3 octets en minuscules), `ẞ` (3→2) et `K` (3→1) changeaient
+        // la longueur de `.to_lowercase()` et faisaient paniquer le slicing.
+        let text = html_to_text("<p>İ ẞ K &amp; suite</p>");
+        assert!(text.contains("İ ẞ K & suite"));
+
+        let (filename, rest) =
+            split_video_filename("İ ẞ K – CLIP.MP4 (Pas de logo)").expect("vidéo reconnue");
+        assert_eq!(filename, "İ ẞ K – CLIP.MP4");
+        assert_eq!(rest, "(Pas de logo)");
+        assert_eq!(strip_video_extension(&filename), "İ ẞ K – CLIP");
     }
 
     #[test]

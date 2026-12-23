@@ -10,6 +10,7 @@
 //! - durée <= seuil et au moins un PNG : end-card après `main`, comp prolongée ;
 //! - sinon : revue explicite, aucun `.mov` inséré.
 
+use crate::media::pix_fmt_has_alpha;
 use crate::post::ecproj::{
     self, comp, comp_mut, find_item_by_name, max_layer_id, max_uid, offset_uids, CompMeta,
     TICKS_PER_SECOND,
@@ -1097,14 +1098,14 @@ fn probe_png(path: &Path) -> Result<Asset> {
 }
 
 fn probe_mov(path: &Path, ffprobe: &Path) -> Result<Asset> {
+    // Une seule sonde sans `-select_streams` fournit le flux vidéo et la
+    // présence éventuelle d'un flux audio.
     let output = Command::new(ffprobe)
         .args([
             "-v",
             "error",
-            "-select_streams",
-            "v:0",
             "-show_entries",
-            "stream=width,height,pix_fmt,codec_name,codec_long_name,duration:format=duration",
+            "stream=codec_type,width,height,pix_fmt,codec_name,codec_long_name,duration:format=duration",
             "-of",
             "json",
         ])
@@ -1118,10 +1119,13 @@ fn probe_mov(path: &Path, ffprobe: &Path) -> Result<Asset> {
         );
     }
     let value: Value = serde_json::from_slice(&output.stdout).context("JSON ffprobe")?;
-    let stream = value
+    let streams = value
         .get("streams")
         .and_then(Value::as_array)
-        .and_then(|streams| streams.first())
+        .context("flux ffprobe absents")?;
+    let stream = streams
+        .iter()
+        .find(|stream| stream.get("codec_type").and_then(Value::as_str) == Some("video"))
         .context("aucun flux vidéo")?;
     let width = stream.get("width").and_then(Value::as_u64).unwrap_or(0) as u32;
     let height = stream.get("height").and_then(Value::as_u64).unwrap_or(0) as u32;
@@ -1134,21 +1138,20 @@ fn probe_mov(path: &Path, ffprobe: &Path) -> Result<Asset> {
     }
     let duration = stream
         .get("duration")
-        .and_then(Value::as_str)
-        .and_then(|value| value.parse::<f64>().ok())
+        .and_then(parse_f64)
         .or_else(|| {
             value
                 .get("format")
                 .and_then(|format| format.get("duration"))
-                .and_then(Value::as_str)
-                .and_then(|value| value.parse::<f64>().ok())
+                .and_then(parse_f64)
         })
         .context("durée MOV inconnue")?;
     if !duration.is_finite() || duration <= 0.0 {
         anyhow::bail!("durée MOV invalide: {duration}");
     }
-    // `-select_streams v:0` masque l'audio : on refait une sonde légère.
-    let has_audio = audio_stream_present(path, ffprobe);
+    let has_audio = streams
+        .iter()
+        .any(|stream| stream.get("codec_type").and_then(Value::as_str) == Some("audio"));
     Ok(Asset {
         name: path
             .file_name()
@@ -1172,31 +1175,10 @@ fn probe_mov(path: &Path, ffprobe: &Path) -> Result<Asset> {
     })
 }
 
-fn audio_stream_present(path: &Path, ffprobe: &Path) -> bool {
-    Command::new(ffprobe)
-        .args([
-            "-v",
-            "error",
-            "-select_streams",
-            "a:0",
-            "-show_entries",
-            "stream=index",
-            "-of",
-            "csv=p=0",
-        ])
-        .arg(path)
-        .output()
-        .map(|output| output.status.success() && !output.stdout.is_empty())
-        .unwrap_or(false)
-}
-
-fn pix_fmt_has_alpha(pix_fmt: &str) -> bool {
-    pix_fmt.starts_with("yuva")
-        || pix_fmt.starts_with("rgba")
-        || pix_fmt.starts_with("bgra")
-        || pix_fmt.starts_with("argb")
-        || pix_fmt.starts_with("abgr")
-        || pix_fmt.starts_with("ya")
+fn parse_f64(value: &Value) -> Option<f64> {
+    value
+        .as_f64()
+        .or_else(|| value.as_str().and_then(|text| text.parse::<f64>().ok()))
 }
 
 #[derive(Debug, Clone)]
@@ -1478,6 +1460,7 @@ fn insert_assets(
     let max_layer = max_layer_id(comp(doc)?);
     let uid_base = max_uid(doc) + 1000;
     let mut index = 0usize;
+    let mut inserted_tail = 0.0_f64;
 
     for addition in additions {
         let asset_key = filename_key(&addition.asset.name);
@@ -1525,6 +1508,9 @@ fn insert_assets(
         );
         layer["props"]["name"] = json!(addition.asset.name);
         layer_names.push(asset_key);
+        if addition.mode == PlacementMode::EndCard {
+            inserted_tail = inserted_tail.max(addition.end_s - addition.start_s);
+        }
         added.push(A7Added {
             name: addition.asset.name.clone(),
             requested: addition.requested.clone(),
@@ -1542,8 +1528,23 @@ fn insert_assets(
     }
 
     let comp = comp_mut(&mut output)?;
-    let duration = (options.main_s + plan_tail(additions)).max(0.0);
-    comp["duration"] = json!(seconds_to_ticks(duration));
+    // Seule une end-card réellement insérée prolonge la composition ; une
+    // end-card déjà présente (skipped) ne doit pas ajouter sa durée.
+    let duration = (options.main_s + inserted_tail).max(0.0);
+    let duration_ticks = seconds_to_ticks(duration);
+    comp["duration"] = json!(duration_ticks);
+    if inserted_tail > 0.0 {
+        let work_area = comp.get("work_area").and_then(Value::as_array);
+        let work_start = work_area
+            .and_then(|area| area.first())
+            .and_then(ecproj::as_i64)
+            .unwrap_or(0);
+        let work_end = work_area
+            .and_then(|area| area.get(1))
+            .and_then(ecproj::as_i64)
+            .unwrap_or(0);
+        comp["work_area"] = json!([work_start, work_end.max(duration_ticks)]);
+    }
     let target = comp
         .get_mut("layers")
         .and_then(Value::as_array_mut)
@@ -1553,16 +1554,9 @@ fn insert_assets(
     *target = all;
     let max_id = ecproj::max_layer_id(comp);
     let max_uid_value = max_uid(&output);
-    output["next_id"] = json!(max_id.max(max_uid_value) + 1);
+    let max_item = max_item_id(&output);
+    output["next_id"] = json!(max_id.max(max_uid_value).max(max_item) + 1);
     Ok((output, added, skipped))
-}
-
-fn plan_tail(additions: &[Addition]) -> f64 {
-    additions
-        .iter()
-        .filter(|addition| addition.mode == PlacementMode::EndCard)
-        .map(|addition| addition.end_s - addition.start_s)
-        .fold(0.0, f64::max)
 }
 
 fn seconds_to_ticks(seconds: f64) -> i64 {
@@ -3004,6 +2998,155 @@ mod tests {
             .unwrap()
             .iter()
             .any(|value| value.as_str() == Some("lphdf.png")));
+    }
+
+    #[test]
+    fn end_card_updates_duration_and_work_area_only_when_inserted() {
+        let dir = tempfile::tempdir().unwrap();
+        let docs = dir.path().join("docs");
+        std::fs::create_dir_all(&docs).unwrap();
+        let project = dir.path().join("projets/clip_assist.ecproj");
+        let png = Asset {
+            name: "a.png".into(),
+            requested: "a.png".into(),
+            path: docs.join("a.png"),
+            provenance: LogoProvenance::LocalDocs,
+            kind: AssetKind::Png,
+            width: 1080,
+            height: 1920,
+            duration_s: None,
+            has_audio: false,
+            codec: "PNG".into(),
+        };
+        let mov = Asset {
+            name: "a.mov".into(),
+            requested: "a.mov".into(),
+            path: docs.join("a.mov"),
+            provenance: LogoProvenance::LocalDocs,
+            kind: AssetKind::Mov,
+            width: 1080,
+            height: 1920,
+            duration_s: Some(3.0),
+            has_audio: true,
+            codec: "ProRes".into(),
+        };
+        let additions = vec![
+            Addition {
+                asset: mov.clone(),
+                mode: PlacementMode::EndCard,
+                start_s: 10.0,
+                end_s: 13.0,
+                requested: "a.mov".into(),
+            },
+            Addition {
+                asset: png.clone(),
+                mode: PlacementMode::Static,
+                start_s: 0.0,
+                end_s: 10.0,
+                requested: "a.png".into(),
+            },
+        ];
+
+        let mut doc = minimal_doc();
+        doc["items"]["2"]["kind"]["work_area"] = json!([0, seconds_to_ticks(10.0)]);
+        let meta = comp_meta(&doc).unwrap();
+        let base_options = options(&project, &docs, &meta, &[]);
+        let (output, added, skipped) = insert_assets(&doc, &additions, &base_options).unwrap();
+        assert_eq!(added.len(), 2);
+        assert!(skipped.is_empty());
+        let composition = comp(&output).unwrap();
+        assert_eq!(composition["duration"], json!(seconds_to_ticks(13.0)));
+        assert_eq!(composition["work_area"], json!([0, seconds_to_ticks(13.0)]));
+
+        let mut skipped_doc = minimal_doc();
+        skipped_doc["items"]["2"]["kind"]["work_area"] = json!([0, seconds_to_ticks(10.0)]);
+        skipped_doc["items"]["2"]["kind"]["layers"]
+            .as_array_mut()
+            .unwrap()
+            .insert(
+                0,
+                json!({
+                    "id": 21,
+                    "name": "a.mov",
+                    "source": {"type": "Footage", "item": 1},
+                    "start_time": 0,
+                    "in_point": 0,
+                    "out_point": seconds_to_ticks(10.0),
+                    "props": {"children": []}
+                }),
+            );
+        let meta = comp_meta(&skipped_doc).unwrap();
+        let options = options(&project, &docs, &meta, &[]);
+        let (output, added, skipped) = insert_assets(&skipped_doc, &additions, &options).unwrap();
+        assert_eq!(added.len(), 1);
+        assert_eq!(skipped, vec!["a.mov".to_string()]);
+        let comp = comp(&output).unwrap();
+        assert_eq!(comp["duration"], json!(seconds_to_ticks(10.0)));
+        assert_eq!(comp["work_area"], json!([0, seconds_to_ticks(10.0)]));
+    }
+
+    #[test]
+    fn next_id_accounts_for_highest_item_id() {
+        let dir = tempfile::tempdir().unwrap();
+        let docs = dir.path().join("docs");
+        std::fs::create_dir_all(&docs).unwrap();
+        let project = dir.path().join("projets/clip_assist.ecproj");
+        let mut doc = minimal_doc();
+        doc["items"]["5000"] = json!({
+            "id": 5000,
+            "name": "autre.mp4",
+            "kind": {"type": "Footage", "width": 1920, "height": 1080}
+        });
+        let meta = comp_meta(&doc).unwrap();
+        let options = options(&project, &docs, &meta, &[]);
+        let additions = vec![Addition {
+            asset: Asset {
+                name: "a.png".into(),
+                requested: "a.png".into(),
+                path: docs.join("a.png"),
+                provenance: LogoProvenance::LocalDocs,
+                kind: AssetKind::Png,
+                width: 1080,
+                height: 1920,
+                duration_s: None,
+                has_audio: false,
+                codec: "PNG".into(),
+            },
+            mode: PlacementMode::Static,
+            start_s: 0.0,
+            end_s: 10.0,
+            requested: "a.png".into(),
+        }];
+        let (output, added, _) = insert_assets(&doc, &additions, &options).unwrap();
+        assert_eq!(added.len(), 1);
+        assert_eq!(output["next_id"], json!(5002));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn probe_mov_uses_single_call_and_shared_alpha() {
+        let dir = tempfile::tempdir().unwrap();
+        let movie = dir.path().join("clip.mov");
+        std::fs::write(&movie, b"video").unwrap();
+        let counter = dir.path().join("calls.txt");
+        let ffprobe = dir.path().join("ffprobe");
+        let script = format!(
+            r#"#!/bin/sh
+printf 'x
+' >> "{counter}"
+printf '%s' '{{"streams":[{{"codec_type":"video","width":1080,"height":1920,"pix_fmt":"gbrap10le","codec_name":"ap4h","codec_long_name":"Apple ProRes 4444","duration":"12.0"}},{{"codec_type":"audio","index":1}}],"format":{{"duration":"12.0"}}}}'
+"#,
+            counter = counter.display()
+        );
+        crate::test_support::write_executable(&ffprobe, &script);
+        let asset = probe_mov(&movie, &ffprobe).unwrap();
+        assert_eq!(asset.kind, AssetKind::Mov);
+        assert_eq!((asset.width, asset.height), (1080, 1920));
+        assert_eq!(asset.duration_s, Some(12.0));
+        assert!(asset.has_audio);
+        assert_eq!(asset.codec, "Apple ProRes 4444");
+        let calls = std::fs::read_to_string(&counter).unwrap().lines().count();
+        assert_eq!(calls, 1, "ffprobe doit être appelé une seule fois");
     }
 
     fn comp_meta(doc: &Value) -> Result<CompMeta> {

@@ -70,6 +70,7 @@ case "${1:-}" in
         cli_path="$(sed -n 's/^workflow_cli = "\(.*\)"/\1/p' "$CONFIG" | head -n 1)"
         if [[ -n "$cli_path" && -x "$cli_path" ]]; then
             echo "workflow-cli: $cli_path"
+            "$cli_path" --config "$CONFIG" config verify-native
         else
             echo "workflow-cli absent ou non exécutable: ${cli_path:-non configuré}" >&2
         fi

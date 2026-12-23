@@ -105,7 +105,7 @@ impl StepKey {
     }
 
     pub fn specific_logs(self, config: &Config) -> Vec<SpecificLog> {
-        let logs = config.paths.resolve().logs;
+        let logs = config.resolved_paths().logs;
         let mut entries = Vec::new();
         let (name, pattern, lines) = match self {
             Self::Step1 => ("Log Extraction", "*.log", 150),
@@ -146,7 +146,7 @@ impl StepKey {
         if let Some(reason) = self.unavailable_reason() {
             return Err(reason.to_string());
         }
-        let resolved = config.paths.resolve();
+        let resolved = config.resolved_paths();
         let mut command: Vec<OsString> = Vec::new();
         command.push(cli.as_os_str().to_os_string());
         command.push("--config".into());

@@ -97,7 +97,7 @@ impl Step1Options {
         config: &Config,
         source_override: Option<PathBuf>,
     ) -> Result<Self, StepError> {
-        let resolved = config.paths.resolve();
+        let resolved = config.resolved_paths();
         let source_dir = source_override.unwrap_or_else(|| config.step1_source_dir());
         if source_dir.as_os_str().is_empty() {
             return Err(StepError::Schema(

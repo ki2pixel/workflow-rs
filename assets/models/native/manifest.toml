@@ -1,0 +1,277 @@
+# Manifeste des bibliothèques natives ONNX Runtime / CUDA / cuDNN.
+# Les binaires restent locaux (vendor/ ou runtime machine) ; ce manifeste est
+# versionné et vérifié avant chargement par vision::native_runtime.
+# Les hashs couvrent le runtime GPU 1.23.2 et les paquets nvidia du venv TransNet
+# (D-087), ainsi que le runtime CPU vendor/libonnxruntime.so.1.23.2.
+
+version = 1
+
+[[library]]
+role = "onnxruntime.cpu"
+group = "onnxruntime_cpu"
+file = "libonnxruntime.so.1.23.2"
+origin = "vendor/libonnxruntime.so.1.23.2"
+size = 22326072
+sha256 = "718c3fb0785d5ea06061b92c32ce4ad35be1bd4c71ae6192efe06f1ab21f0f8a"
+purpose = "ONNX Runtime CPU 1.23.2 (ECAPA, QA, repli OCR A2)"
+
+[[library]]
+role = "onnxruntime.gpu"
+group = "onnxruntime_gpu"
+file = "libonnxruntime.so.1.23.2"
+origin = "onnxruntime/capi/libonnxruntime.so.1.23.2"
+size = 21152312
+sha256 = "c7111c65636e247bb31d922af77ce77c47b4f902b670c13f635a9912f1b39845"
+purpose = "ONNX Runtime GPU 1.23.2 (STEP2 TransNetV2, OCR A2 CUDA)"
+
+[[library]]
+role = "onnxruntime.gpu.providers_cuda"
+group = "onnxruntime_gpu_provider"
+file = "libonnxruntime_providers_cuda.so"
+origin = "onnxruntime/capi/libonnxruntime_providers_cuda.so"
+size = 435854600
+sha256 = "6499069f1a4c2decd4c7281f39939151cb119f3014e8c11e1aa484729ba28603"
+purpose = "Provider ONNX Runtime CUDA"
+
+[[library]]
+role = "onnxruntime.gpu.providers_shared"
+group = "onnxruntime_gpu_provider"
+file = "libonnxruntime_providers_shared.so"
+origin = "onnxruntime/capi/libonnxruntime_providers_shared.so"
+size = 14632
+sha256 = "ee7bf6d4d32f523dbdebf9dec70a1b3287a1a60d019192490732750dc385f98c"
+purpose = "Provider ONNX Runtime partagé"
+
+[[library]]
+role = "onnxruntime.gpu.providers_tensorrt"
+group = "onnxruntime_gpu_provider"
+file = "libonnxruntime_providers_tensorrt.so"
+origin = "onnxruntime/capi/libonnxruntime_providers_tensorrt.so"
+size = 760488
+sha256 = "130243507df6b6f432a9722a5aeeafb184da20811efd629584ef46477caec172"
+purpose = "Provider ONNX Runtime TensorRT (chargé avec le runtime GPU)"
+
+[[library]]
+role = "cuda.cublas.libcublas"
+group = "cuda"
+file = "libcublas.so.12"
+origin = "nvidia/cublas/lib/libcublas.so.12"
+size = 105140976
+sha256 = "5757ab5839fb4f203ca47ecb336110d10f4a5606b1e097f195fbca89774569e2"
+purpose = "Bibliothèque CUDA/cuDNN cublas"
+
+[[library]]
+role = "cuda.cublas.libcublasLt"
+group = "cuda"
+file = "libcublasLt.so.12"
+origin = "nvidia/cublas/lib/libcublasLt.so.12"
+size = 749210000
+sha256 = "2c9006a75c74b3bea2dc7ae2ec38ab038b0e45ea02cb4b717a915e8a5796acb1"
+purpose = "Bibliothèque CUDA/cuDNN cublas"
+
+[[library]]
+role = "cuda.cublas.libnvblas"
+group = "cuda"
+file = "libnvblas.so.12"
+origin = "nvidia/cublas/lib/libnvblas.so.12"
+size = 753824
+sha256 = "188c9ff9a2814220ef99ae8d2ebc2b77614c1e5fb527f93bae66d011ad518fc8"
+purpose = "Bibliothèque CUDA/cuDNN cublas"
+
+[[library]]
+role = "cuda.cuda_nvrtc.libnvrtc-builtins.alt"
+group = "cuda"
+file = "libnvrtc-builtins.alt.so.12.9"
+origin = "nvidia/cuda_nvrtc/lib/libnvrtc-builtins.alt.so.12.9"
+size = 7169992
+sha256 = "5246bbfb25da49f7107b6a3ae9bb337fb45bce0178f97a431ce8a88113b2283c"
+purpose = "Bibliothèque CUDA/cuDNN cuda_nvrtc"
+
+[[library]]
+role = "cuda.cuda_nvrtc.libnvrtc-builtins"
+group = "cuda"
+file = "libnvrtc-builtins.so.12.9"
+origin = "nvidia/cuda_nvrtc/lib/libnvrtc-builtins.so.12.9"
+size = 7202760
+sha256 = "6507cf33450cfb22970c2c1e7aa8e7c0a33e39d864720277b05f61a92791e2e8"
+purpose = "Bibliothèque CUDA/cuDNN cuda_nvrtc"
+
+[[library]]
+role = "cuda.cuda_nvrtc.libnvrtc.alt"
+group = "cuda"
+file = "libnvrtc.alt.so.12"
+origin = "nvidia/cuda_nvrtc/lib/libnvrtc.alt.so.12"
+size = 106723760
+sha256 = "0da838ec1266d7d12409927a8b5f00aecea29bf97b359f4462877bf6ecb5997e"
+purpose = "Bibliothèque CUDA/cuDNN cuda_nvrtc"
+
+[[library]]
+role = "cuda.cuda_nvrtc.libnvrtc"
+group = "cuda"
+file = "libnvrtc.so.12"
+origin = "nvidia/cuda_nvrtc/lib/libnvrtc.so.12"
+size = 106244480
+sha256 = "7c67c6b51ea0e0279634cebd676ff7efda1674806444520c84430ad5c35fe625"
+purpose = "Bibliothèque CUDA/cuDNN cuda_nvrtc"
+
+[[library]]
+role = "cuda.cuda_runtime.libcudart"
+group = "cuda"
+file = "libcudart.so.12"
+origin = "nvidia/cuda_runtime/lib/libcudart.so.12"
+size = 741088
+sha256 = "256e6409e4f06f618e1fb53d4844a6b81cdded1013afa8ade40c22f99eb133b7"
+purpose = "Bibliothèque CUDA/cuDNN cuda_runtime"
+
+[[library]]
+role = "cuda.cudnn.libcudnn"
+group = "cuda"
+file = "libcudnn.so.9"
+origin = "nvidia/cudnn/lib/libcudnn.so.9"
+size = 129240
+sha256 = "573761f4ada38eb5e7074bec55c62080e2017341af673fa181451b78a6dc20e9"
+purpose = "Bibliothèque CUDA/cuDNN cudnn"
+
+[[library]]
+role = "cuda.cudnn.libcudnn_adv"
+group = "cuda"
+file = "libcudnn_adv.so.9"
+origin = "nvidia/cudnn/lib/libcudnn_adv.so.9"
+size = 272749720
+sha256 = "1ba42fc99b1ca2fd7c8e5285c438ca0ef58d562e97a2e38cb29bcd522232ad79"
+purpose = "Bibliothèque CUDA/cuDNN cudnn"
+
+[[library]]
+role = "cuda.cudnn.libcudnn_cnn"
+group = "cuda"
+file = "libcudnn_cnn.so.9"
+origin = "nvidia/cudnn/lib/libcudnn_cnn.so.9"
+size = 4203840
+sha256 = "5e3c6fba297b2fb64e059d7ad192d57b7d0fc6fd79e7f470a6d40c834ae65545"
+purpose = "Bibliothèque CUDA/cuDNN cudnn"
+
+[[library]]
+role = "cuda.cudnn.libcudnn_engines_precompiled"
+group = "cuda"
+file = "libcudnn_engines_precompiled.so.9"
+origin = "nvidia/cudnn/lib/libcudnn_engines_precompiled.so.9"
+size = 518022032
+sha256 = "672b77b6d4f98bd68a1e4914a392e57f1446575a784b53d1ace9e8f438d4dd9f"
+purpose = "Bibliothèque CUDA/cuDNN cudnn"
+
+[[library]]
+role = "cuda.cudnn.libcudnn_engines_runtime_compiled"
+group = "cuda"
+file = "libcudnn_engines_runtime_compiled.so.9"
+origin = "nvidia/cudnn/lib/libcudnn_engines_runtime_compiled.so.9"
+size = 39878080
+sha256 = "b385945f3d882ce5a8e9ef0c309d9c699478e5b49b1ceaaeef0a6f8a79210944"
+purpose = "Bibliothèque CUDA/cuDNN cudnn"
+
+[[library]]
+role = "cuda.cudnn.libcudnn_engines_tensor_ir"
+group = "cuda"
+file = "libcudnn_engines_tensor_ir.so.9"
+origin = "nvidia/cudnn/lib/libcudnn_engines_tensor_ir.so.9"
+size = 2099032
+sha256 = "695069f3d71bce616de42bd0ee912c85197b5cc527fce8aac977e7b763b4ce9d"
+purpose = "Bibliothèque CUDA/cuDNN cudnn"
+
+[[library]]
+role = "cuda.cudnn.libcudnn_ext"
+group = "cuda"
+file = "libcudnn_ext.so.9"
+origin = "nvidia/cudnn/lib/libcudnn_ext.so.9"
+size = 20977696
+sha256 = "38530b70d9c7bb4efd1fbd410f32f389247cc2ca84dc5ec69df976d40764498e"
+purpose = "Bibliothèque CUDA/cuDNN cudnn"
+
+[[library]]
+role = "cuda.cudnn.libcudnn_graph"
+group = "cuda"
+file = "libcudnn_graph.so.9"
+origin = "nvidia/cudnn/lib/libcudnn_graph.so.9"
+size = 115565936
+sha256 = "989ef4ff6531f9038167c830a3fd25a3c86b6d439f973af0eb5adb6cc75ccc4f"
+purpose = "Bibliothèque CUDA/cuDNN cudnn"
+
+[[library]]
+role = "cuda.cudnn.libcudnn_heuristic"
+group = "cuda"
+file = "libcudnn_heuristic.so.9"
+origin = "nvidia/cudnn/lib/libcudnn_heuristic.so.9"
+size = 62919352
+sha256 = "772fd31190903ef54da04ab1147a7dac5a11342d9e3ae74a58946b6a44349e44"
+purpose = "Bibliothèque CUDA/cuDNN cudnn"
+
+[[library]]
+role = "cuda.cudnn.libcudnn_ops"
+group = "cuda"
+file = "libcudnn_ops.so.9"
+origin = "nvidia/cudnn/lib/libcudnn_ops.so.9"
+size = 106964632
+sha256 = "e4709eb0c3acf8bc21f982821e04e7d7cc58dc58619601d12e698c7ae36d837e"
+purpose = "Bibliothèque CUDA/cuDNN cudnn"
+
+[[library]]
+role = "cuda.cufft.libcufft"
+group = "cuda"
+file = "libcufft.so.11"
+origin = "nvidia/cufft/lib/libcufft.so.11"
+size = 291507928
+sha256 = "e1d65ebd08895f9d9883f848f3974f89e0130416252477b18835ba7f15d159bc"
+purpose = "Bibliothèque CUDA/cuDNN cufft"
+
+[[library]]
+role = "cuda.cufft.libcufftw"
+group = "cuda"
+file = "libcufftw.so.11"
+origin = "nvidia/cufft/lib/libcufftw.so.11"
+size = 2101488
+sha256 = "09db2c93073d233f0bb1730dd10c4d3b5c4ec949da8e9e7db86d6ed97fcb6c3e"
+purpose = "Bibliothèque CUDA/cuDNN cufft"
+
+[[library]]
+role = "cuda.curand.libcurand"
+group = "cuda"
+file = "libcurand.so.10"
+origin = "nvidia/curand/lib/libcurand.so.10"
+size = 166965432
+sha256 = "ab8c07338fa663c018b16df5b3f3878c84aaae98bda930e9e8bad340427b0faa"
+purpose = "Bibliothèque CUDA/cuDNN curand"
+
+[[library]]
+role = "cuda.cusolver.libcusolver"
+group = "cuda"
+file = "libcusolver.so.11"
+origin = "nvidia/cusolver/lib/libcusolver.so.11"
+size = 302024152
+sha256 = "30a1fe2fe22dad7141afaa2878fb6e9d7360b016e164d2153e1f31a46f2a9833"
+purpose = "Bibliothèque CUDA/cuDNN cusolver"
+
+[[library]]
+role = "cuda.cusolver.libcusolverMg"
+group = "cuda"
+file = "libcusolverMg.so.11"
+origin = "nvidia/cusolver/lib/libcusolverMg.so.11"
+size = 192950912
+sha256 = "d1a5224374b96fbc5598d45591dfe9d4a099ea8ba4bf2f07e452e088a05120d0"
+purpose = "Bibliothèque CUDA/cuDNN cusolver"
+
+[[library]]
+role = "cuda.cusparse.libcusparse"
+group = "cuda"
+file = "libcusparse.so.12"
+origin = "nvidia/cusparse/lib/libcusparse.so.12"
+size = 486556368
+sha256 = "6d85ab1acdabfe3b5a54aa76bc948c719bcd03e07eede3eb8122b083c1a6ecf7"
+purpose = "Bibliothèque CUDA/cuDNN cusparse"
+
+[[library]]
+role = "cuda.nvjitlink.libnvJitLink"
+group = "cuda"
+file = "libnvJitLink.so.12"
+origin = "nvidia/nvjitlink/lib/libnvJitLink.so.12"
+size = 95935344
+sha256 = "02d3acb5fe598dd20f0fca3cc03734ad164037a22747a01900561a42d0b8448f"
+purpose = "Bibliothèque CUDA/cuDNN nvjitlink"

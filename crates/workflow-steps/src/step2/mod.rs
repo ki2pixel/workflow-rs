@@ -64,10 +64,11 @@ pub struct Step2Options {
 impl Step2Options {
     pub fn from_config(config: &Config, input_dir: PathBuf) -> Result<Self> {
         let step = &config.steps.step2;
+        let resolved = config.resolved_paths();
         let model = if step.model.is_absolute() {
             step.model.clone()
         } else {
-            config.paths.models.join(&step.model)
+            resolved.models.join(&step.model)
         };
         let preserved_mov_names = if config.steps.step1.preserved_mov_names.is_empty() {
             vec!["m6+.mov".to_string()]
@@ -96,7 +97,7 @@ impl Step2Options {
             ffmpeg_threads: step.ffmpeg_threads,
             cudnn_algo_search: step.cudnn_algo_search,
             use_tf32: step.use_tf32,
-            logs_dir: Some(config.paths.resolve().logs.join("step2")),
+            logs_dir: Some(resolved.logs.join("step2")),
             skip_preserved_mov: config.steps.step1.skip_preserved_mov,
             preserved_mov_names,
             bypass: if config.steps.step8.post.direct {
@@ -334,11 +335,24 @@ fn validate_options(options: &Step2Options) -> Result<()> {
     if options.batch_size == 0 {
         bail!("batch_size doit être > 0");
     }
-    if options.window == 0 || options.stride == 0 || options.padding * 2 >= options.window {
+    if options.window == 0
+        || options.stride == 0
+        || options.padding.saturating_mul(2) >= options.window
+    {
         bail!(
             "fenêtrage invalide: window={} stride={} padding={}",
             options.window,
             options.stride,
+            options.padding
+        );
+    }
+    let expected_stride = options.window - 2 * options.padding;
+    if options.stride != expected_stride {
+        bail!(
+            "fenêtrage invalide: stride={} doit valoir window - 2 * padding = {} (window={}, padding={})",
+            options.stride,
+            expected_stride,
+            options.window,
             options.padding
         );
     }
@@ -370,6 +384,36 @@ fn discover_videos(options: &Step2Options) -> Result<Vec<PathBuf>> {
         }
     }
     Ok(videos.into_iter().collect())
+}
+
+fn finish_inference(
+    inference: std::thread::JoinHandle<()>,
+    result_rx: mpsc::Receiver<Result<Vec<f32>, String>>,
+) -> Result<Vec<f32>> {
+    let joined = inference
+        .join()
+        .map_err(|_| anyhow::anyhow!("le thread d'inférence TransNetV2 a paniqué"));
+    let mut predictions = Vec::new();
+    let mut inference_error: Option<anyhow::Error> = None;
+    for result in result_rx {
+        match result {
+            Ok(values) => {
+                if inference_error.is_none() {
+                    predictions.extend(values);
+                }
+            }
+            Err(error) => {
+                if inference_error.is_none() {
+                    inference_error = Some(anyhow::anyhow!(error));
+                }
+            }
+        }
+    }
+    if let Some(error) = inference_error {
+        return Err(error);
+    }
+    joined?;
+    Ok(predictions)
 }
 
 async fn process_video(
@@ -413,97 +457,101 @@ async fn process_video(
     });
 
     let mut stream = WindowStream::new(options.window, options.stride, options.padding);
-    let mut batch: Vec<Vec<u8>> = Vec::with_capacity(options.batch_size);
     let mut windows_emitted: u64 = 0;
     let video_name = video
         .file_name()
         .unwrap_or_default()
         .to_string_lossy()
         .to_string();
-    let mut read_buffer = vec![0_u8; FRAME_BYTES * 64];
-    let mut filled = 0;
-    let mut send_error: Option<anyhow::Error> = None;
 
-    loop {
-        let read = stdout
-            .read(&mut read_buffer[filled..])
-            .await
-            .context("lecture du flux ffmpeg")?;
-        if read == 0 {
-            break;
-        }
-        filled += read;
-        let mut offset = 0;
-        while filled - offset >= FRAME_BYTES {
-            let frame = read_buffer[offset..offset + FRAME_BYTES].to_vec();
-            offset += FRAME_BYTES;
-            stream.push_frame(frame);
-            for window in stream.drain(false) {
-                windows_emitted += 1;
-                batch.push(window);
-                if batch.len() == options.batch_size {
-                    if let Err(error) = window_tx.send(std::mem::take(&mut batch)).await {
-                        send_error = Some(anyhow::anyhow!(
-                            "le moteur d'inférence a arrêté la réception: {error}"
-                        ));
-                        break;
-                    }
-                    log_progress(
-                        stream.raw_frames(),
-                        windows_emitted,
-                        options.stride,
-                        &video_name,
-                        &logger,
-                    );
-                }
-            }
-            if send_error.is_some() {
+    // La production s'arrête proprement sur toute erreur, mais l'arrêt du
+    // moteur, la fermeture de ffmpeg et la jointure du thread d'inférence
+    // sont toujours exécutés avant de restituer l'erreur réelle.
+    let production_result: Result<()> = async {
+        let mut batch: Vec<Vec<u8>> = Vec::with_capacity(options.batch_size);
+        let mut read_buffer = vec![0_u8; FRAME_BYTES * 64];
+        let mut filled = 0;
+        loop {
+            let read = stdout
+                .read(&mut read_buffer[filled..])
+                .await
+                .context("lecture du flux ffmpeg")?;
+            if read == 0 {
                 break;
             }
+            filled += read;
+            let mut offset = 0;
+            while filled - offset >= FRAME_BYTES {
+                let frame = read_buffer[offset..offset + FRAME_BYTES].to_vec();
+                offset += FRAME_BYTES;
+                stream.push_frame(frame);
+                for window in stream.drain(false) {
+                    windows_emitted += 1;
+                    batch.push(window);
+                    if batch.len() == options.batch_size {
+                        if let Err(error) = window_tx.send(std::mem::take(&mut batch)).await {
+                            return Err(anyhow::anyhow!(
+                                "le moteur d'inférence a arrêté la réception: {error}"
+                            ));
+                        }
+                        log_progress(
+                            stream.raw_frames(),
+                            windows_emitted,
+                            options.stride,
+                            &video_name,
+                            &logger,
+                        );
+                    }
+                }
+            }
+            if offset > 0 {
+                read_buffer.copy_within(offset..filled, 0);
+                filled -= offset;
+            }
         }
-        if let Some(error) = send_error {
-            return Err(error);
+        if filled != 0 {
+            bail!(
+                "flux ffmpeg tronqué: {} octets résiduels, multiple attendu {}",
+                filled,
+                FRAME_BYTES
+            );
         }
-        if offset > 0 {
-            read_buffer.copy_within(offset..filled, 0);
-            filled -= offset;
-        }
-    }
-    if filled != 0 {
-        bail!(
-            "flux ffmpeg tronqué: {} octets résiduels, multiple attendu {}",
-            filled,
-            FRAME_BYTES
-        );
-    }
 
-    for window in stream.drain(true) {
-        batch.push(window);
-        if batch.len() == options.batch_size {
-            if let Err(error) = window_tx.send(std::mem::take(&mut batch)).await {
+        for window in stream.drain(true) {
+            batch.push(window);
+            if batch.len() == options.batch_size {
+                if let Err(error) = window_tx.send(std::mem::take(&mut batch)).await {
+                    return Err(anyhow::anyhow!(
+                        "le moteur d'inférence a arrêté la réception: {error}"
+                    ));
+                }
+            }
+        }
+        if !batch.is_empty() {
+            if let Err(error) = window_tx.send(batch).await {
                 return Err(anyhow::anyhow!(
                     "le moteur d'inférence a arrêté la réception: {error}"
                 ));
             }
         }
+        Ok(())
     }
-    if !batch.is_empty() {
-        if let Err(error) = window_tx.send(batch).await {
-            return Err(anyhow::anyhow!(
-                "le moteur d'inférence a arrêté la réception: {error}"
-            ));
-        }
-    }
+    .await;
     drop(window_tx);
 
-    let status = child
+    if production_result.is_err() {
+        let _ = child.start_kill();
+    }
+    let status_result = child
         .wait()
         .await
-        .with_context(|| format!("attente de ffmpeg pour {}", video.display()))?;
-    let stderr = stderr_task
-        .await
-        .context("lecture des erreurs ffmpeg")?
-        .to_vec();
+        .with_context(|| format!("attente de ffmpeg pour {}", video.display()));
+    let stderr_result = stderr_task.await.context("lecture des erreurs ffmpeg");
+    let predictions_result = finish_inference(inference, result_rx);
+    let status = status_result?;
+    let stderr = stderr_result?.to_vec();
+    let predictions = predictions_result?;
+    production_result?;
     if !status.success() {
         bail!(
             "ffmpeg a échoué pour {} (code {}): {}",
@@ -513,13 +561,6 @@ async fn process_video(
         );
     }
 
-    inference
-        .join()
-        .map_err(|_| anyhow::anyhow!("le thread d'inférence TransNetV2 a paniqué"))?;
-    let mut predictions = Vec::new();
-    for result in result_rx {
-        predictions.extend(result.map_err(|error| anyhow::anyhow!(error))?);
-    }
     let total_frames = stream.raw_frames();
     logger.line(format_args!(
         "INTERNAL_PROGRESS: {total_frames}/{total_frames} frames (100%) - {video_name}"
@@ -533,6 +574,7 @@ async fn process_video(
             total_frames
         );
     }
+    let mut predictions = predictions;
     predictions.truncate(total_frames_usize);
     let scenes = predictions_to_scenes(&predictions, options.threshold);
     write_scenes_csv(csv, &scenes, FPS_TARGET)?;
@@ -805,5 +847,55 @@ printf '%s' '{"streams":[{"codec_type":"video","codec_name":"h264","width":1920,
             predictions_to_scenes(&[0.1, 0.9, 0.1], 0.5),
             vec![(0, 1), (2, 2)]
         );
+    }
+
+    #[test]
+    fn validate_options_requires_stride_equal_to_window_minus_padding() {
+        let dir = tempfile::tempdir().unwrap();
+        let model = dir.path().join("model.onnx");
+        std::fs::write(&model, b"model").unwrap();
+        let mut options = base_options(dir.path());
+        options.model = model;
+        validate_options(&options).unwrap();
+
+        options.stride = 40;
+        let error = validate_options(&options).unwrap_err().to_string();
+        assert!(error.contains("stride"), "erreur inattendue: {error}");
+    }
+
+    #[test]
+    fn finish_inference_surfaces_the_worker_error() {
+        let (sender, receiver) = mpsc::channel();
+        let handle = std::thread::spawn(move || {
+            let _ = sender.send(Ok(vec![0.1, 0.2]));
+            let _ = sender.send(Err("CUDA out of memory".to_string()));
+        });
+        let error = finish_inference(handle, receiver).unwrap_err();
+        assert!(
+            error.to_string().contains("CUDA out of memory"),
+            "erreur inattendue: {error:#}"
+        );
+    }
+
+    #[test]
+    fn finish_inference_reports_a_panicked_worker() {
+        let (sender, receiver) = mpsc::channel::<Result<Vec<f32>, String>>();
+        let handle = std::thread::spawn(move || {
+            drop(sender);
+            panic!("panne simulée");
+        });
+        let error = finish_inference(handle, receiver).unwrap_err();
+        assert!(error.to_string().contains("paniqué"));
+    }
+
+    #[test]
+    fn finish_inference_collects_predictions() {
+        let (sender, receiver) = mpsc::channel();
+        let handle = std::thread::spawn(move || {
+            let _ = sender.send(Ok(vec![0.1, 0.2]));
+            let _ = sender.send(Ok(vec![0.3]));
+        });
+        let predictions = finish_inference(handle, receiver).unwrap();
+        assert_eq!(predictions, vec![0.1, 0.2, 0.3]);
     }
 }

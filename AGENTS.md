@@ -49,8 +49,9 @@ parity contract).
   modes). The CEP panel still calls Python (D-022).
 - `crates/workflow-tpu`: dynamic TFLite/Edge TPU FFI plus the spike binary.
 - `assets/web` is the Vuexy v10.11.1 / Bootstrap 5.3.5 dashboard (D-085); `assets/models/*` binaries and
-  `vendor/*.so*` are gitignored. Only the model manifests, the QA probe
-  (`qa/dinov2_logo_probe.json`), the source-logo catalogue
+  `vendor/*.so*` are gitignored. Only the model manifests (including
+  `assets/models/native/manifest.toml` for ONNX Runtime/CUDA/cuDNN), the QA
+  probe (`qa/dinov2_logo_probe.json`), the source-logo catalogue
   (`qa/source_logos.toml`) and the READMEs are versioned.
 - `assets/mission_overlays` is the A7 central fallback bank: PNGs, manifest and
   README are versioned, the 2.2 GB of MOVs are gitignored (D-066).
@@ -58,27 +59,32 @@ parity contract).
 ## Commands
 
 ```sh
-cargo test --workspace                                    # 730 listed (728 run + 2 ignored), no hardware
+cargo test --workspace                                    # 823 listed (821 run + 2 ignored), no hardware
 cargo test -p workflow-steps step6 --lib                  # filter one step/test
 cargo fmt --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo build --release -p workflow-server -p workflow-cli  # required by launchers
 cargo run -p workflow-cli -- config check                 # no secrets needed
+./target/release/workflow-cli --config config/config.toml config verify-native # native SHA-256 manifest
+python3 scripts/hash-native-libs.py --check              # manifest matches configured runtime
 cargo run -p workflow-cli -- post run --folder /tmp/projet  # A5/A6/A7 only
 cargo run -p workflow-cli -- email audit \
   --json-dir <emails_json> --assets <logos_overlay> [--json] # offline corpus audit
 python3 scripts/audit-a7-benchmark.py <audit.json> [--split 2026-10] # Markdown
 ```
 
-- There is no CI; run fmt + clippy + tests manually before finishing.
+- There is no CI; run fmt + clippy + tests manually before finishing. This is
+  a documented governance decision, not an oversight. `cargo audit` is not
+  installed on the reference machine; run it manually when available before a
+  release (see `docs/exploitation/DEPENDANCES-NATIVES.md`).
 - MSRV is Rust 1.86 (edition 2021). Use `--release` for STEP2/3/4, STEP8 and
   the server; `config/config.toml` points the server at
   `target/release/workflow-cli`.
 - `--config` is global; its default `config/config.toml` is relative to the
   current directory, so pass it explicitly when running from `/tmp`.
-- Full server preflight (secrets, tools, TPU libs) is
-  `./scripts/switch-rust.sh check` after
-  `set -a; source config/launcher.env; set +a`.
+- Full server preflight (secrets, tools, TPU libs, native manifest via
+  `workflow-cli config verify-native`) is `./scripts/switch-rust.sh check`
+  after `set -a; source config/launcher.env; set +a`.
 - `scripts/start-rust.sh` is interactive (generates secrets, opens Firefox,
   tails logs). For agent/non-interactive use, call
   `scripts/switch-rust.sh {check,start,stop,status}`.
@@ -204,6 +210,13 @@ python3 scripts/audit-a7-benchmark.py <audit.json> [--split 2026-10] # Markdown
   fallback (D-087).
 - STEP2 needs an ONNX Runtime 1.23 CUDA library (path in `[steps.step2]`) and a
   CUDA GPU. CPU devices are diagnostic/test paths, not the production config.
+  The GPU runtime, its providers and the `nvidia/*/lib` CUDA/cuDNN libraries
+  are pinned by `assets/models/native/manifest.toml` (size + SHA-256) and
+  checked before `dlopen`; regenerate it with
+  `python3 scripts/hash-native-libs.py --write` after changing the venv and
+  never edit hashes to bypass a verification failure. `ort` is pinned to
+  `=2.0.0-rc.10`; upgrading it is a dedicated lot, not a drive-by change
+  (`docs/exploitation/DEPENDANCES-NATIVES.md`).
 - STEP1–STEP4 need `ffmpeg`/`ffprobe`; RAR archives need `unrar`; STEP8 needs
   `effectcraft-cli` (≥ 0.13 required; 0.27.0 installed). `scripts/switch-rust.sh check` reports missing items.
 
@@ -217,6 +230,8 @@ python3 scripts/audit-a7-benchmark.py <audit.json> [--split 2026-10] # Markdown
 - Read the relevant `docs/pipeline/` or `docs/crates/` sheet for current
   behavior, and `docs/lots/LOT-*.md` before changing a step for the validated
   historical scope, limits and parity evidence.
+- Native dependencies, `ort` RC exit plan and CI/audit governance are described
+  in `docs/exploitation/DEPENDANCES-NATIVES.md`.
 
 ## MCP fast-filesystem — absolute paths required
 

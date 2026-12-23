@@ -4,13 +4,14 @@
 
 ## Rôle et invariants
 
-- **Modes de sélection** : `lenient` (défaut), `strict` ou `videos`.
-- **Archivage SHA-256** : écrit `archives/<projet> <UTC>/<sha256>/<stem>_{scenes.csv,audio.json,tracking.json}` et `metadata.json`.
-- **Publication et normalisation** : copie le projet vers `paths.finalized` (`/mnt/cache` par défaut) et normalise les médias, CSV et JSON d'analyse sous `docs/`.
+- **Modes de sélection** : `lenient` (défaut), `strict` ou `videos`. Les projets découverts sont triés par chemin pour un manifeste et un enchaînement STEP8 déterministes.
+- **Archivage SHA-256** : écrit `archives/<projet> <UTC>/<sha256>/<stem>_{scenes.csv,audio.json,tracking.json}` et `metadata.json` ; `details.copied` et `metadata.json` reflètent les copies effectives (échec partiel = `false`).
+- **Garde `ARCHIVES_DIR`** : un projet situé sous `paths.archives` est refusé avant tout archivage, copie ou publication, sans effet de bord.
+- **Publication et normalisation** : copie le projet vers `paths.finalized` (`/mnt/cache` par défaut) et normalise les médias, CSV et JSON d'analyse sous `docs/`, y compris `<stem>_ae.json`.
 - **Manifeste STEP7** : `logs/step7/finalized_projects_<timestamp>.json`, écrit via `write_atomic` (temp + `sync_all` + `rename` + fsync parent).
 - **Sécurité symlinks** : tout lien symbolique dans l'arborescence source est refusé (`symlink interdit pendant la finalisation STEP7`).
 - **Bypass direct (`--direct` ou `steps.step8.post.direct = true`)** : pour les vidéos `template_prefixes` (SDM) et `archive_only_prefixes` (LPHDF) au profil 1920×1080 / 25 fps / H.264, STEP7 synthétise un `_scenes.csv` mono-segment et l'archive sans attendre STEP2–STEP6.
-- **Suppression destructive par défaut** : sans `--no-delete` (ou `delete_source = false`), STEP7 supprime le dossier source après publication réussie.
+- **Suppression destructive conditionnée** : sans `--no-delete` (ou `delete_source = false`), STEP7 supprime le dossier source après publication seulement si l'archivage et l'écriture des CSV synthétiques ont tous réussi ; sinon la source est conservée et un avertissement est journalisé.
 
 ## Entrées et sorties
 

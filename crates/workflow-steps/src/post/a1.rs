@@ -916,6 +916,7 @@ mod tests {
             source: Some("clip.mp4".into()),
             anchor: [960.0, 0.0, 0.0],
             scale: 180.0,
+            scale_y: 180.0,
             position: [540.0, 0.0, 0.0],
             position_keys: Vec::new(),
             scale_keys: Vec::new(),

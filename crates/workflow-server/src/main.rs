@@ -48,7 +48,7 @@ async fn run() -> Result<()> {
         .with_context(|| format!("chargement de {}", cli.config.display()))?;
     config.validate_server()?;
     validate_isolation(&config)?;
-    let resolved = config.paths.resolve();
+    let resolved = config.resolved_paths();
     tracing::info!(
         version = env!("CARGO_PKG_VERSION"),
         config = %cli.config.display(),
@@ -82,7 +82,7 @@ async fn run() -> Result<()> {
     workflow_ingest::validate_monitor_startup(&config, history_count)?;
 
     if cli.check {
-        let resolved = config.paths.resolve();
+        let resolved = config.resolved_paths();
         println!(
             "configuration server valide\n  port: {}\n  base: {}\n  db: {}\n  projets: {}\n  logs: {}\n  téléchargements: {}\n  source_step1: {}\n  historique: {} URL(s)\n  webhook: {}\n  dry-run: {}\n  verrou: {}\n  cli: {}",
             config.server.port,

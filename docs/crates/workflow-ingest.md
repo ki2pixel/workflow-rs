@@ -13,17 +13,19 @@
 | `history.rs` | `HistoryRepository` (`WAL`, `busy_timeout`), tables `download_history` et `download_failures`, cooldown exponentiel (`cooldown_max_s = 3600`) |
 | `download.rs` | `Downloader` : sonde `HEAD`, `.part` + `Range`, validation ZIP/taille/HTML, anti-SSRF (`allow_private_hosts = false`), types `ErrorKind` |
 | `tracker.rs` | `DownloadTracker` en mémoire (actifs + 20 derniers terminés) |
-| `email.rs` | `EmailProxyClient`, `EmailMissionStore` (`email_missions.sqlite3`), sync incrémental, import `.eml`, `mission_for_video` |
+| `email.rs` | `EmailProxyClient`, `EmailMissionStore` (`email_missions.sqlite3`), sync incrémental borné, purge transactionnelle, import `.eml` (MIME imbriqué), `mission_for_video` |
+| `http_safety.rs` | Garde-fous partagés téléchargeur / emails : `PublicOnlyResolver`, validation des IP littérales et redirections bornées (3 sauts) |
 | `error.rs` | Erreurs typées `IngestError` |
 
 ## Deux bases SQLite distinctes (jamais fusionnées)
 
 - **`runtime/download_history.sqlite3`** : historique des archives téléchargées et échecs/cooldown. `require_history = true` interdit de démarrer le moniteur sur une base vide (D-021).
-- **`runtime/email_missions.sqlite3`** : cache des missions client issues de `email_proxy.php` (`retention_days = 90`, `require_media_solution = true`). Indépendant du webhook vidéo.
+- **`runtime/email_missions.sqlite3`** : cache des missions client issues de `email_proxy.php` (`retention_days = 90`, `require_media_solution = true`). Indépendant du webhook vidéo. `email_proxy.db` vide ou relatif est dérivé sous `paths.base` ; un chemin explicite hors base est refusé par l'isolation. La purge de rétention sélectionne `id`/`received_at` sur toute la table et supprime par transaction, sans limite à 10 000 lignes ni reparse des corps.
 
 ## Sécurité et robustesse
 
-- **Anti-SSRF** : `validate_request_url` et `redirect_policy` bloquent adresses privées, loopback, link-local et non spécifiées lorsque `allow_private_hosts = false` (validation sur chaque saut de redirection, classée `Auth`).
+- **Anti-SSRF** : `validate_request_url`, `PublicOnlyResolver` et `redirect_policy` (3 redirections maximum) bloquent adresses privées, loopback, link-local et non spécifiées lorsque `allow_private_hosts = false` (validation sur chaque saut, classée `Auth`). `EmailProxyClient` applique les mêmes garde-fous en production et plafonne chaque réponse JSON à 4 Mio.
+- **Proxy email dégradé** : `EmailProxyClient::sync` applique une deadline globale de 15 s et un coupe-circuit après 3 timeouts consécutifs ; le cache TTL d'`index()` est clé par limite demandée (une requête `limit = 50` ne réutilise pas un cache `limit = 5`).
 - **Reprise `.part` + `Range`** : un `416` purge le partiel et recommence ; un `200` qui ignore `Range` tronque au lieu de concaténer ; un `Content-Range` incohérent ou un `InvalidPayload` sur reprise purge le partiel et retente depuis zéro.
 - **Concurrence et plafond** : réservation atomique destination/`.part` par processus et plafond d'octets `max_download_bytes` (32 Gio par défaut) qui purge le partiel et renvoie `too_large`.
 - **Validation des payloads** : rejette pages HTML/JSON/XML servies en `200`, impose `min_zip_bytes` (1 Mo) et teste la lisibilité ZIP (`validate_zip = true`).

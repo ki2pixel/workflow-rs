@@ -5,7 +5,8 @@
 ## Rôle et invariants
 
 - **Décodage streaming** : `WindowStream` ne garde qu'environ 150 trames en mémoire (`fps=25,scale=48:27:flags=bilinear`, `rgb24`).
-- **Fenêtrage TransNetV2** : fenêtre 100, pas 50, padding global 25. Seule la tranche centrale `[25, 75)` subit la sigmoïde unique et alimente `predictions_to_scenes` (coupure si `probabilité > 0.5`).
+- **Fenêtrage TransNetV2** : fenêtre 100, pas 50, padding global 25, avec invariant validé `stride == window - 2 * padding`. Seule la tranche centrale `[25, 75)` subit la sigmoïde unique et alimente `predictions_to_scenes` (coupure si `probabilité > 0.5`).
+- **Erreurs d’inférence** : si le moteur s’arrête ou qu’un envoi de lot échoue, le thread d’inférence est joint, la file de résultats est vidée et l’erreur réelle (CUDA/OOM…) remonte ; `ffmpeg` est arrêté et son `stderr` est drainé avant le retour.
 - **Format CSV contractuel** : fins de ligne `\r\n`, en-tête `No,Timecode In,Timecode Out,Frame In,Frame Out`, segments inclusifs.
 - **Verrou matériel** : acquiert `hardware.lock_path` avant de charger le modèle ONNX.
 - **Mode CPU explicite** : `device = "cpu"` utilise le même code pour tests/dépannage ; **jamais** de repli silencieux si CUDA échoue.
@@ -42,7 +43,7 @@ ffmpeg_threads = 0
 use_tf32 = false
 ```
 
-Avec `auto_cuda_libs = true`, les répertoires `nvidia/*/lib` voisins du `site-packages` Python sont découverts et préchargés une seule fois par processus en `RTLD_GLOBAL` (`dlopen` partagé) avant l'initialisation d'ONNX Runtime. L'initialisation ORT/CUDA est centralisée dans `vision/inference.rs` (`OnceLock` unique, aucun `LD_LIBRARY_PATH` modifié à chaud).
+Avec `auto_cuda_libs = true`, les répertoires `nvidia/*/lib` voisins du `site-packages` Python sont découverts et préchargés une seule fois par processus en `RTLD_GLOBAL` (`dlopen` partagé) avant l'initialisation d'ONNX Runtime. L'initialisation ORT/CUDA est centralisée dans `vision/inference.rs` (`OnceLock` unique, aucun `LD_LIBRARY_PATH` modifié à chaud). Avant tout chargement, `vision::native_runtime` vérifie la taille et le SHA-256 du runtime GPU, de ses providers et des bibliothèques CUDA/cuDNN contre `assets/models/native/manifest.toml` (`config verify-native` pour un contrôle manuel, voir `docs/exploitation/DEPENDANCES-NATIVES.md`).
 
 ## Commandes
 

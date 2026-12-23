@@ -19,6 +19,7 @@
 //! animé ou multi-positions est ignoré : mieux vaut un masque incomplet,
 //! signalé et non bloquant, qu'un masque qui couvrirait toute la frame.
 
+use crate::media::pix_fmt_has_alpha;
 use crate::post::ecproj;
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -300,6 +301,11 @@ fn overlay_region(
         .and_then(Value::as_f64)
         .map(|ticks| ticks / ecproj::TICKS_PER_SECOND)
         .unwrap_or(meta.duration);
+    let start_time = layer
+        .get("start_time")
+        .and_then(Value::as_f64)
+        .map(|ticks| ticks / ecproj::TICKS_PER_SECOND)
+        .unwrap_or(0.0);
     let end = end.min(meta.duration);
     if end <= start {
         bail!("intervalle vide");
@@ -328,7 +334,7 @@ fn overlay_region(
             let Some(info) = info else {
                 return Ok(None);
             };
-            let (sample_start, sample_end) = mov_source_window(info, start, end);
+            let (sample_start, sample_end) = mov_source_window(info, start_time, start, end);
             sample_mov_bounds(ffmpeg, &asset, info, sample_start, sample_end)?
         }
     };
@@ -379,15 +385,6 @@ fn overlay_asset_kind(name: &str) -> Option<OverlayAssetKind> {
         "mov" => Some(OverlayAssetKind::Video),
         _ => None,
     }
-}
-
-fn pix_fmt_has_alpha(pix_fmt: &str) -> bool {
-    pix_fmt.starts_with("yuva")
-        || pix_fmt.starts_with("rgba")
-        || pix_fmt.starts_with("bgra")
-        || pix_fmt.starts_with("argb")
-        || pix_fmt.starts_with("abgr")
-        || pix_fmt.starts_with("ya")
 }
 
 /// Vérifie qu'un MOV porte un canal alpha ; `None` pour une vidéo opaque.
@@ -453,15 +450,24 @@ fn json_f64(value: &Value) -> Option<f64> {
         .or_else(|| value.as_str().and_then(|text| text.parse::<f64>().ok()))
 }
 
-/// Ramène la fenêtre de composition au temps source du MOV. Un end-card de
-/// 3 s placé à 44 s dans la comp doit être échantillonné sur 0–3 s, pas sur
-/// 44–47 s (sinon ffmpeg ne renvoie aucune frame).
-fn mov_source_window(info: MovInfo, start: f64, end: f64) -> (f64, f64) {
+/// Ramène la fenêtre de composition au temps source du MOV.
+///
+/// `start_time` est le décalage temporel du calque dans la composition : pour
+/// un `TailOverlay` de 12 s placé à 8 s (`start_time = in_point = 8 s`,
+/// `out_point = 20 s`), la source doit être échantillonnée sur 0–12 s et non
+/// sur 8–12 s. Un end-card de 3 s placé à 44 s doit être échantillonné sur
+/// 0–3 s, pas sur 44–47 s (sinon ffmpeg ne renvoie aucune frame).
+fn mov_source_window(info: MovInfo, start_time: f64, start: f64, end: f64) -> (f64, f64) {
     let layer_duration = (end - start).max(0.0);
     if info.duration <= 0.0 {
         return (start, end);
     }
-    let source_start = if start >= info.duration { 0.0 } else { start };
+    let source_start = (start - start_time).max(0.0);
+    let source_start = if source_start >= info.duration {
+        0.0
+    } else {
+        source_start
+    };
     let source_end = (source_start + layer_duration).min(info.duration);
     (source_start, source_end)
 }
@@ -1220,9 +1226,17 @@ mod tests {
             height: 10,
             duration: 3.0,
         };
-        assert_eq!(mov_source_window(info, 44.4, 47.4), (0.0, 3.0));
-        assert_eq!(mov_source_window(info, 1.0, 5.0), (1.0, 3.0));
-        assert_eq!(mov_source_window(info, 0.0, 2.0), (0.0, 2.0));
+        assert_eq!(mov_source_window(info, 0.0, 44.4, 47.4), (0.0, 3.0));
+        assert_eq!(mov_source_window(info, 44.4, 44.4, 47.4), (0.0, 3.0));
+        assert_eq!(mov_source_window(info, 0.0, 1.0, 5.0), (1.0, 3.0));
+        assert_eq!(mov_source_window(info, 0.0, 0.0, 2.0), (0.0, 2.0));
+
+        let tail = MovInfo {
+            width: 10,
+            height: 10,
+            duration: 12.0,
+        };
+        assert_eq!(mov_source_window(tail, 8.0, 8.0, 20.0), (0.0, 12.0));
     }
 
     #[test]

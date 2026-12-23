@@ -15,7 +15,7 @@ workflow-cli [--config <CONFIG>] <COMMANDE>
 
 | Commande | Sous-actions | Rôle | Effet / garde-fou |
 | --- | --- | --- | --- |
-| `config` | `check`, `show` | Valide la configuration TOML/isolation ou l'affiche en JSON (secrets masqués) | Lecture seule (sauf création des dossiers testés par `validate_isolation`) |
+| `config` | `check`, `show`, `verify-native` | Valide la configuration TOML/isolation, l'affiche en JSON (secrets masqués) ou vérifie les SHA-256 des bibliothèques natives ONNX/CUDA | Lecture seule ; `verify-native` peut prendre quelques secondes en release (~4 Gio) |
 | `history` | `import`, `stats`, `audit` | Gère `download_history.sqlite3` | `import --dry-run` compte sans écrire ; `--replace` écrase |
 | `webhook` | `probe` | Interroge le webhook une fois (`--json`, `--plan`) | Lecture seule, n'écrit pas en base |
 | `email` | `list`, `show`, `sync`, `test`, `match`, `import`, `audit` | Cache SQLite des missions `email_proxy.php` et audits hors ligne | `sync --dry-run`, `test`, `audit` n'écrivent pas en base |
@@ -39,6 +39,7 @@ workflow-cli [--config <CONFIG>] <COMMANDE>
 ```sh
 cargo run -p workflow-cli -- config check
 ./target/release/workflow-cli config show
+./target/release/workflow-cli --config config/config.toml config verify-native
 ./target/release/workflow-cli history stats
 ./target/release/workflow-cli history audit
 ./target/release/workflow-cli webhook probe --plan
@@ -86,6 +87,7 @@ python3 scripts/audit-a7-benchmark.py <audit.json> [--split 2026-10]
 - **Sorties standards** : dans `step8 run`, les marqueurs `POST_*` partagent `stdout` avec `MS_BATCH_*` pour préserver l'ordre de progression. Dans `post run`, ils passent sur `stderr` afin de laisser le JSON final propre sur `stdout`.
 - **Modes CPU** : `--device cpu` (STEP2/STEP3/STEP4) est un chemin explicite de test ou de dépannage, jamais un repli automatique de production.
 - **Découverte de l'aide exacte** : `workflow-cli <cmd> --help` et `workflow-cli <cmd> <subcmd> --help` reflètent toujours l'implémentation courante.
+- **Manifeste natif** : `config verify-native` contrôle les démarrages STEP2/STEP3/OCR A2 configurés ; les bibliothèques sont aussi vérifiées automatiquement avant tout chargement ONNX Runtime (voir `docs/exploitation/DEPENDANCES-NATIVES.md`).
 
 ## Références
 

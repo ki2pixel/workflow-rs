@@ -14,14 +14,15 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use glob::glob;
 use minijinja::{context, Environment};
+use parking_lot::Mutex;
 use regex::Regex;
 use serde_json::{json, Value};
 use std::fs;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::PathBuf;
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::sync::{Arc, OnceLock};
-use std::time::SystemTime;
+use std::time::{Duration, Instant, SystemTime};
 use subtle::ConstantTimeEq;
 use tower_http::services::ServeDir;
 use tower_http::trace::TraceLayer;
@@ -414,7 +415,7 @@ async fn specific_log(
     let Some(log) = logs.get(index) else {
         return raw_error(StatusCode::NOT_FOUND, "Log index out of range");
     };
-    let logs_root = state.runner.config().paths.resolve().logs;
+    let logs_root = state.runner.config().resolved_paths().logs;
     let log_for_read = log.clone();
     let (content, error, path) = match tokio::task::spawn_blocking(move || {
         read_log(&log_for_read, step, &logs_root)
@@ -466,7 +467,14 @@ async fn csv_monitor_status(State(state): State<Arc<AppState>>, headers: HeaderM
     if let Some(response) = authorize(&state, &headers) {
         return response;
     }
-    no_cache(Json(state.ingestion.monitor_status_json()).into_response())
+    let ingestion = state.ingestion.clone();
+    match tokio::task::spawn_blocking(move || ingestion.monitor_status_json()).await {
+        Ok(status) => no_cache(Json(status).into_response()),
+        Err(error) => raw_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            &format!("Statut du moniteur indisponible: {error}"),
+        ),
+    }
 }
 
 async fn performance_frontend(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
@@ -713,22 +721,117 @@ fn system_metrics() -> Value {
     })
 }
 
+/// Durée maximale d'une interrogation `nvidia-smi` avant de tuer le processus.
+const GPU_METRICS_TIMEOUT: Duration = Duration::from_secs(2);
+/// Durée de validité du dernier relevé GPU en mémoire.
+const GPU_METRICS_CACHE_TTL: Duration = Duration::from_secs(5);
+
+#[derive(Default)]
+struct GpuMetricsCache {
+    state: Mutex<Option<(Instant, Value)>>,
+}
+
+impl GpuMetricsCache {
+    fn get_or_query(&self, ttl: Duration, query: impl FnOnce() -> Value) -> Value {
+        self.get_or_query_at(Instant::now(), ttl, query)
+    }
+
+    fn get_or_query_at(&self, now: Instant, ttl: Duration, query: impl FnOnce() -> Value) -> Value {
+        let mut state = self.state.lock();
+        if let Some((fetched_at, value)) = state.as_ref() {
+            if now.saturating_duration_since(*fetched_at) < ttl {
+                return value.clone();
+            }
+        }
+        let value = query();
+        *state = Some((now, value.clone()));
+        value
+    }
+}
+
+static GPU_METRICS_CACHE: OnceLock<GpuMetricsCache> = OnceLock::new();
+
+enum CommandRun {
+    NotStarted,
+    TimedOut,
+    WaitFailed,
+    Finished(std::process::Output),
+}
+
+/// Exécute une commande avec timeout, en tuant le processus s'il ne termine
+/// pas avant l'échéance. `stderr` est ignoré : `nvidia-smi` n'écrit qu'une
+/// ligne courte sur `stdout`.
+fn run_command_with_timeout(program: &str, args: &[&str], timeout: Duration) -> CommandRun {
+    let mut child = match Command::new(program)
+        .args(args)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+    {
+        Ok(child) => child,
+        Err(_) => return CommandRun::NotStarted,
+    };
+    let deadline = Instant::now() + timeout;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) => {
+                if Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return CommandRun::TimedOut;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            Err(_) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return CommandRun::WaitFailed;
+            }
+        }
+    };
+    let mut stdout = Vec::new();
+    if let Some(mut pipe) = child.stdout.take() {
+        if pipe.read_to_end(&mut stdout).is_err() {
+            return CommandRun::WaitFailed;
+        }
+    }
+    CommandRun::Finished(std::process::Output {
+        status,
+        stdout,
+        stderr: Vec::new(),
+    })
+}
+
 /// Interroge la première carte NVIDIA via `nvidia-smi`.
 ///
 /// `null` reproduit le cas « NVML indisponible » du contrat Python ; une
 /// commande présente mais en erreur renvoie l'objet `error` attendu par le
-/// frontend, qui l'affiche dans le widget.
+/// frontend, qui l'affiche dans le widget. Un timeout tue `nvidia-smi` et
+/// renvoie aussi l'objet `error` ; le résultat est mis en cache `TTL`.
 fn gpu_metrics() -> Value {
-    let output = match Command::new("nvidia-smi")
-        .args([
+    GPU_METRICS_CACHE
+        .get_or_init(GpuMetricsCache::default)
+        .get_or_query(GPU_METRICS_CACHE_TTL, || {
+            query_gpu_metrics("nvidia-smi", GPU_METRICS_TIMEOUT)
+        })
+}
+
+fn query_gpu_metrics(program: &str, timeout: Duration) -> Value {
+    let output = match run_command_with_timeout(
+        program,
+        &[
             "--query-gpu=name,utilization.gpu,memory.used,memory.total,temperature.gpu",
             "--format=csv,noheader,nounits",
             "--id=0",
-        ])
-        .output()
-    {
-        Ok(output) => output,
-        Err(_) => return Value::Null,
+        ],
+        timeout,
+    ) {
+        CommandRun::Finished(output) => output,
+        CommandRun::NotStarted => return Value::Null,
+        CommandRun::TimedOut | CommandRun::WaitFailed => {
+            return json!({"error": "GPU data not available"})
+        }
     };
     if !output.status.success() {
         return json!({"error": "GPU data not available"});
@@ -1433,5 +1536,51 @@ mod tests {
             .unwrap()
             .to_bytes();
         serde_json::from_slice(&body).unwrap()
+    }
+
+    #[test]
+    fn gpu_metrics_cache_serves_recent_snapshot_until_ttl() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let cache = GpuMetricsCache::default();
+        let now = Instant::now();
+        let calls = AtomicUsize::new(0);
+        let ttl = Duration::from_secs(5);
+        let first = cache.get_or_query_at(now, ttl, || {
+            calls.fetch_add(1, Ordering::SeqCst);
+            json!({"name": "GPU-A"})
+        });
+        let second = cache.get_or_query_at(now + Duration::from_secs(2), ttl, || {
+            calls.fetch_add(1, Ordering::SeqCst);
+            json!({"name": "GPU-B"})
+        });
+        assert_eq!(first, json!({"name": "GPU-A"}));
+        assert_eq!(second, json!({"name": "GPU-A"}));
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        let refreshed = cache.get_or_query_at(now + Duration::from_secs(6), ttl, || {
+            calls.fetch_add(1, Ordering::SeqCst);
+            json!({"name": "GPU-B"})
+        });
+        assert_eq!(refreshed, json!({"name": "GPU-B"}));
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn command_with_timeout_kills_a_hung_process() {
+        let started = Instant::now();
+        let result =
+            run_command_with_timeout("sh", &["-c", "exec sleep 5"], Duration::from_millis(60));
+        assert!(matches!(result, CommandRun::TimedOut));
+        assert!(started.elapsed() < Duration::from_secs(2));
+    }
+
+    #[test]
+    fn command_with_timeout_captures_quick_output() {
+        let result = run_command_with_timeout("sh", &["-c", "printf ok"], Duration::from_secs(1));
+        let CommandRun::Finished(output) = result else {
+            panic!("sortie de commande attendue");
+        };
+        assert!(output.status.success());
+        assert_eq!(output.stdout, b"ok");
     }
 }

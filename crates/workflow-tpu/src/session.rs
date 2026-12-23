@@ -1,7 +1,9 @@
+use std::collections::HashMap;
 use std::ffi::{c_char, c_int, c_void, CStr, CString};
 use std::os::unix::ffi::OsStrExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::ptr;
+use std::sync::{Mutex, OnceLock};
 
 use crate::error::TpuError;
 use crate::ffi::*;
@@ -15,7 +17,6 @@ extern "C" {
     fn dlopen(filename: *const c_char, flag: c_int) -> *mut c_void;
     fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
     fn dlerror() -> *mut c_char;
-    fn dlclose(handle: *mut c_void) -> c_int;
 }
 
 /// Spécification d'un tenseur d'entrée ou de sortie.
@@ -33,8 +34,27 @@ struct Library {
     handle: *mut c_void,
 }
 
+// Un handle `dlopen` reste valide pour la durée du processus et `dlsym` est
+// thread-safe. Aucun `dlclose` n'est effectué : les bibliothèques C++ (TFLite,
+// libedgetpu, CUDA) peuvent exposer des destructeurs statiques ou un état
+// matériel qui ne supporte pas un déchargement/rechargement.
+unsafe impl Send for Library {}
+unsafe impl Sync for Library {}
+
+/// Cache process-global des bibliothèques natives : un même chemin n'est
+/// ouvert qu'une fois et n'est jamais refermé.
+static LIBRARIES: OnceLock<Mutex<HashMap<PathBuf, &'static Library>>> = OnceLock::new();
+
 impl Library {
-    fn open(path: &Path) -> Result<Self, TpuError> {
+    fn open(path: &Path) -> Result<&'static Library, TpuError> {
+        let key = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        let cache = LIBRARIES.get_or_init(|| Mutex::new(HashMap::new()));
+        let mut libraries = cache
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(library) = libraries.get(&key) {
+            return Ok(*library);
+        }
         let cpath = CString::new(path.as_os_str().as_bytes())?;
         let handle = unsafe { dlopen(cpath.as_ptr(), RTLD_NOW | RTLD_LOCAL) };
         if handle.is_null() {
@@ -43,10 +63,14 @@ impl Library {
                 message: last_dl_error(),
             });
         }
-        Ok(Self { handle })
+        let library: &'static Library = Box::leak(Box::new(Library { handle }));
+        libraries.insert(key, library);
+        Ok(library)
     }
 
-    fn symbol<T: Copy>(&self, name: &str) -> Result<T, TpuError> {
+    /// Résout un symbole vers un type de fonction C. L'appelant doit fournir
+    /// une signature ABI exacte et ne l'utiliser qu'avec un handle vivant.
+    unsafe fn symbol<T: Copy>(&self, name: &str) -> Result<T, TpuError> {
         assert_eq!(
             std::mem::size_of::<T>(),
             std::mem::size_of::<*mut c_void>(),
@@ -62,12 +86,6 @@ impl Library {
             });
         }
         Ok(unsafe { std::mem::transmute_copy::<*mut c_void, T>(&raw) })
-    }
-}
-
-impl Drop for Library {
-    fn drop(&mut self) {
-        unsafe { dlclose(self.handle) };
     }
 }
 
@@ -104,35 +122,37 @@ struct TfliteApi {
     tensor_quantization: FnTensorQuantizationParams,
     tensor_copy_from: FnTensorCopyFromBuffer,
     tensor_copy_to: FnTensorCopyToBuffer,
-    _lib: Library,
+    _lib: &'static Library,
 }
 
 impl TfliteApi {
     fn load(path: &Path) -> Result<Self, TpuError> {
         let lib = Library::open(path)?;
         Ok(Self {
-            model_create_from_file: lib.symbol("TfLiteModelCreateFromFile")?,
-            model_delete: lib.symbol("TfLiteModelDelete")?,
-            options_create: lib.symbol("TfLiteInterpreterOptionsCreate")?,
-            options_delete: lib.symbol("TfLiteInterpreterOptionsDelete")?,
-            options_set_num_threads: lib.symbol("TfLiteInterpreterOptionsSetNumThreads")?,
-            options_add_delegate: lib.symbol("TfLiteInterpreterOptionsAddDelegate")?,
-            interpreter_create: lib.symbol("TfLiteInterpreterCreate")?,
-            interpreter_delete: lib.symbol("TfLiteInterpreterDelete")?,
-            allocate_tensors: lib.symbol("TfLiteInterpreterAllocateTensors")?,
-            invoke: lib.symbol("TfLiteInterpreterInvoke")?,
-            input_count: lib.symbol("TfLiteInterpreterGetInputTensorCount")?,
-            output_count: lib.symbol("TfLiteInterpreterGetOutputTensorCount")?,
-            input_tensor: lib.symbol("TfLiteInterpreterGetInputTensor")?,
-            output_tensor: lib.symbol("TfLiteInterpreterGetOutputTensor")?,
-            tensor_type: lib.symbol("TfLiteTensorType")?,
-            tensor_num_dims: lib.symbol("TfLiteTensorNumDims")?,
-            tensor_dim: lib.symbol("TfLiteTensorDim")?,
-            tensor_byte_size: lib.symbol("TfLiteTensorByteSize")?,
-            tensor_name: lib.symbol("TfLiteTensorName")?,
-            tensor_quantization: lib.symbol("TfLiteTensorQuantizationParams")?,
-            tensor_copy_from: lib.symbol("TfLiteTensorCopyFromBuffer")?,
-            tensor_copy_to: lib.symbol("TfLiteTensorCopyToBuffer")?,
+            model_create_from_file: unsafe { lib.symbol("TfLiteModelCreateFromFile") }?,
+            model_delete: unsafe { lib.symbol("TfLiteModelDelete") }?,
+            options_create: unsafe { lib.symbol("TfLiteInterpreterOptionsCreate") }?,
+            options_delete: unsafe { lib.symbol("TfLiteInterpreterOptionsDelete") }?,
+            options_set_num_threads: unsafe {
+                lib.symbol("TfLiteInterpreterOptionsSetNumThreads")
+            }?,
+            options_add_delegate: unsafe { lib.symbol("TfLiteInterpreterOptionsAddDelegate") }?,
+            interpreter_create: unsafe { lib.symbol("TfLiteInterpreterCreate") }?,
+            interpreter_delete: unsafe { lib.symbol("TfLiteInterpreterDelete") }?,
+            allocate_tensors: unsafe { lib.symbol("TfLiteInterpreterAllocateTensors") }?,
+            invoke: unsafe { lib.symbol("TfLiteInterpreterInvoke") }?,
+            input_count: unsafe { lib.symbol("TfLiteInterpreterGetInputTensorCount") }?,
+            output_count: unsafe { lib.symbol("TfLiteInterpreterGetOutputTensorCount") }?,
+            input_tensor: unsafe { lib.symbol("TfLiteInterpreterGetInputTensor") }?,
+            output_tensor: unsafe { lib.symbol("TfLiteInterpreterGetOutputTensor") }?,
+            tensor_type: unsafe { lib.symbol("TfLiteTensorType") }?,
+            tensor_num_dims: unsafe { lib.symbol("TfLiteTensorNumDims") }?,
+            tensor_dim: unsafe { lib.symbol("TfLiteTensorDim") }?,
+            tensor_byte_size: unsafe { lib.symbol("TfLiteTensorByteSize") }?,
+            tensor_name: unsafe { lib.symbol("TfLiteTensorName") }?,
+            tensor_quantization: unsafe { lib.symbol("TfLiteTensorQuantizationParams") }?,
+            tensor_copy_from: unsafe { lib.symbol("TfLiteTensorCopyFromBuffer") }?,
+            tensor_copy_to: unsafe { lib.symbol("TfLiteTensorCopyToBuffer") }?,
             _lib: lib,
         })
     }
@@ -144,21 +164,69 @@ struct EdgetpuApi {
     create_delegate: FnEdgetpuCreateDelegate,
     free_delegate: FnEdgetpuFreeDelegate,
     version: FnEdgetpuVersion,
-    _lib: Library,
+    _lib: &'static Library,
+}
+
+struct DeviceEntry {
+    device_type: EdgetpuDeviceType,
+    path: String,
 }
 
 impl EdgetpuApi {
     fn load(path: &Path) -> Result<Self, TpuError> {
         let lib = Library::open(path)?;
         Ok(Self {
-            list_devices: lib.symbol("edgetpu_list_devices")?,
-            free_devices: lib.symbol("edgetpu_free_devices")?,
-            create_delegate: lib.symbol("edgetpu_create_delegate")?,
-            free_delegate: lib.symbol("edgetpu_free_delegate")?,
-            version: lib.symbol("edgetpu_version")?,
+            list_devices: unsafe { lib.symbol("edgetpu_list_devices") }?,
+            free_devices: unsafe { lib.symbol("edgetpu_free_devices") }?,
+            create_delegate: unsafe { lib.symbol("edgetpu_create_delegate") }?,
+            free_delegate: unsafe { lib.symbol("edgetpu_free_delegate") }?,
+            version: unsafe { lib.symbol("edgetpu_version") }?,
             _lib: lib,
         })
     }
+
+    fn devices(&self) -> Vec<DeviceEntry> {
+        let mut count = 0usize;
+        let devices = unsafe { (self.list_devices)(&mut count) };
+        if devices.is_null() {
+            return Vec::new();
+        }
+        let mut entries = Vec::with_capacity(count);
+        for index in 0..count {
+            let device = unsafe { &*devices.add(index) };
+            let path = if device.path.is_null() {
+                String::new()
+            } else {
+                let value = unsafe { CStr::from_ptr(device.path) };
+                value.to_string_lossy().into_owned()
+            };
+            entries.push(DeviceEntry {
+                device_type: device.device_type,
+                path,
+            });
+        }
+        unsafe { (self.free_devices)(devices) };
+        entries
+    }
+
+    fn detect_device_type(&self) -> Option<EdgetpuDeviceType> {
+        self.devices()
+            .into_iter()
+            .map(|device| device.device_type)
+            .find(|device_type| matches!(*device_type, EDGETPU_APEX_PCI | EDGETPU_APEX_USB))
+    }
+}
+
+fn resolve_device_type(
+    requested: Option<EdgetpuDeviceType>,
+    detected: Option<EdgetpuDeviceType>,
+) -> EdgetpuDeviceType {
+    let valid =
+        |device_type: EdgetpuDeviceType| matches!(device_type, EDGETPU_APEX_PCI | EDGETPU_APEX_USB);
+    requested
+        .filter(|device_type| valid(*device_type))
+        .or_else(|| detected.filter(|device_type| valid(*device_type)))
+        .unwrap_or(EDGETPU_APEX_PCI)
 }
 
 unsafe fn read_spec(api: &TfliteApi, tensor: *const TfLiteTensor) -> TensorSpec {
@@ -244,21 +312,54 @@ pub struct Session {
     input_specs: Vec<TensorSpec>,
     output_specs: Vec<TensorSpec>,
     output_buffer: Vec<u8>,
+    device_type: Option<EdgetpuDeviceType>,
 }
 
 impl Session {
     /// Ouvre un modèle compilé pour l'Edge TPU avec un delegate Coral neuf.
+    ///
+    /// Le type de périphérique (PCIe `/dev/apex_*` ou USB) est détecté via
+    /// `edgetpu_list_devices` ; PCIe reste le repli si la liste est vide.
     pub fn open(
         model_path: &Path,
         tflite_path: &Path,
         edgetpu_path: &Path,
         num_threads: i32,
     ) -> Result<Self, TpuError> {
+        Self::open_with_device_type(model_path, tflite_path, edgetpu_path, num_threads, None)
+    }
+
+    /// Ouvre un modèle Edge TPU en imposant le type de périphérique
+    /// (`EDGETPU_APEX_PCI` ou `EDGETPU_APEX_USB`).
+    pub fn open_with_device(
+        model_path: &Path,
+        tflite_path: &Path,
+        edgetpu_path: &Path,
+        num_threads: i32,
+        device_type: EdgetpuDeviceType,
+    ) -> Result<Self, TpuError> {
+        Self::open_with_device_type(
+            model_path,
+            tflite_path,
+            edgetpu_path,
+            num_threads,
+            Some(device_type),
+        )
+    }
+
+    fn open_with_device_type(
+        model_path: &Path,
+        tflite_path: &Path,
+        edgetpu_path: &Path,
+        num_threads: i32,
+        requested_device: Option<EdgetpuDeviceType>,
+    ) -> Result<Self, TpuError> {
         verify_edgetpu_model(model_path)?;
 
         let edgetpu = EdgetpuApi::load(edgetpu_path)?;
+        let device_type = resolve_device_type(requested_device, edgetpu.detect_device_type());
         let delegate =
-            unsafe { (edgetpu.create_delegate)(EDGETPU_APEX_PCI, ptr::null(), ptr::null(), 0) };
+            unsafe { (edgetpu.create_delegate)(device_type, ptr::null(), ptr::null(), 0) };
         if delegate.is_null() {
             return Err(TpuError::DelegateUnavailable);
         }
@@ -272,6 +373,7 @@ impl Session {
         ) {
             Ok(mut session) => {
                 session.edgetpu = Some(edgetpu);
+                session.device_type = Some(device_type);
                 Ok(session)
             }
             Err(error) => {
@@ -446,6 +548,7 @@ impl Session {
             input_specs,
             output_specs,
             output_buffer: vec![0u8; total_output],
+            device_type: None,
         })
     }
 
@@ -472,36 +575,40 @@ impl Session {
         let Some(edgetpu) = self.edgetpu.as_ref() else {
             return Vec::new();
         };
-        let mut count = 0usize;
-        let devices = unsafe { (edgetpu.list_devices)(&mut count) };
-        if devices.is_null() {
-            return Vec::new();
-        }
+        edgetpu
+            .devices()
+            .into_iter()
+            .map(|device| device.path)
+            .filter(|path| !path.is_empty())
+            .collect()
+    }
 
-        let mut paths = Vec::with_capacity(count);
-        for index in 0..count {
-            let device = unsafe { &*devices.add(index) };
-            if !device.path.is_null() {
-                let path = unsafe { CStr::from_ptr(device.path) };
-                paths.push(path.to_string_lossy().into_owned());
-            }
-        }
-
-        unsafe { (edgetpu.free_devices)(devices) };
-        paths
+    /// Type du périphérique Coral utilisé par la session (`None` en CPU).
+    pub fn edgetpu_device_type(&self) -> Option<EdgetpuDeviceType> {
+        self.device_type
     }
 
     /// Écrit les entrées, invoque, puis copie les sorties dans un tampon contigu.
     pub fn invoke(&mut self, inputs: &[&[u8]]) -> Result<(), TpuError> {
-        if inputs.len() != self.inputs.len() {
+        let Self {
+            tflite,
+            interpreter,
+            inputs: input_tensors,
+            outputs: output_tensors,
+            input_specs,
+            output_specs,
+            output_buffer,
+            ..
+        } = self;
+        if inputs.len() != input_tensors.len() {
             return Err(TpuError::WrongInputCount {
-                expected: self.inputs.len(),
+                expected: input_tensors.len(),
                 got: inputs.len(),
             });
         }
 
-        for (index, (tensor, data)) in self.inputs.iter().zip(inputs.iter()).enumerate() {
-            let expected = self.input_specs[index].bytes;
+        for (index, (tensor, data)) in input_tensors.iter().zip(inputs.iter()).enumerate() {
+            let expected = input_specs[index].bytes;
             if data.len() != expected {
                 return Err(TpuError::WrongInputSize {
                     index,
@@ -510,7 +617,7 @@ impl Session {
                 });
             }
             let status = unsafe {
-                (self.tflite.tensor_copy_from)(*tensor, data.as_ptr() as *const c_void, data.len())
+                (tflite.tensor_copy_from)(*tensor, data.as_ptr() as *const c_void, data.len())
             };
             if status != TFLITE_OK {
                 return Err(TpuError::TfLite {
@@ -520,7 +627,7 @@ impl Session {
             }
         }
 
-        let status = unsafe { (self.tflite.invoke)(self.interpreter) };
+        let status = unsafe { (tflite.invoke)(*interpreter) };
         if status != TFLITE_OK {
             return Err(TpuError::TfLite {
                 context: "TfLiteInterpreterInvoke",
@@ -528,17 +635,12 @@ impl Session {
             });
         }
 
-        let outputs = self.outputs.clone();
         let mut offset = 0usize;
-        for (index, tensor) in outputs.iter().enumerate() {
-            let bytes = self.output_specs[index].bytes;
-            let destination = &mut self.output_buffer[offset..offset + bytes];
+        for (index, tensor) in output_tensors.iter().enumerate() {
+            let bytes = output_specs[index].bytes;
+            let destination = &mut output_buffer[offset..offset + bytes];
             let status = unsafe {
-                (self.tflite.tensor_copy_to)(
-                    *tensor,
-                    destination.as_mut_ptr() as *mut c_void,
-                    bytes,
-                )
+                (tflite.tensor_copy_to)(*tensor, destination.as_mut_ptr() as *mut c_void, bytes)
             };
             if status != TFLITE_OK {
                 return Err(TpuError::TfLite {
@@ -579,5 +681,40 @@ impl Drop for Session {
                 self.delegate,
             )
         };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn library_cache_reuses_handle_without_reopening() {
+        let first = Library::open(Path::new("libc.so.6")).unwrap();
+        let second = Library::open(Path::new("libc.so.6")).unwrap();
+        assert!(std::ptr::eq(first, second));
+        let getpid = unsafe { first.symbol::<unsafe extern "C" fn() -> i32>("getpid") }.unwrap();
+        assert!(unsafe { getpid() } > 0);
+    }
+
+    #[test]
+    fn device_type_resolution_prefers_explicit_then_detected_then_pcie() {
+        assert_eq!(
+            resolve_device_type(Some(EDGETPU_APEX_USB), Some(EDGETPU_APEX_PCI)),
+            EDGETPU_APEX_USB
+        );
+        assert_eq!(
+            resolve_device_type(None, Some(EDGETPU_APEX_USB)),
+            EDGETPU_APEX_USB
+        );
+        assert_eq!(
+            resolve_device_type(None, Some(EDGETPU_APEX_PCI)),
+            EDGETPU_APEX_PCI
+        );
+        assert_eq!(resolve_device_type(None, None), EDGETPU_APEX_PCI);
+        assert_eq!(
+            resolve_device_type(Some(42), Some(EDGETPU_APEX_USB)),
+            EDGETPU_APEX_USB
+        );
     }
 }

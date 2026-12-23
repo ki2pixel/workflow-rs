@@ -112,6 +112,8 @@ Le champ `log` est omis sur `/api/step_status/{step}` et présent sur `/status/{
 }
 ```
 
+Le relevé GPU (`nvidia-smi`) est exécuté avec un timeout de 2 s et mis en cache 5 s ; le statut du moniteur webhook (`/api/csv_monitor_status`) lit SQLite dans `spawn_blocking` pour ne pas bloquer les workers Axum.
+
 ## Routes legacy volontairement absentes
 
 Les routes suivantes du serveur Python historique n'ont jamais été portées et ont disparu avec l'archive (D-015, D-086) : `/api/system/diagnostics`, `/api/performance/metrics`, `/api/performance/reset`, `/api/cache/*`, `/api/stats/*`, `/api/audio/{lemonfox,deepinfra}`, `/get_specific_log_test/*`, `/test-sound` et `/test-slideshow-fixes`.

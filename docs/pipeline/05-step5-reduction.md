@@ -16,8 +16,9 @@ Le JSON brut de STEP4 dépasse souvent plusieurs mégaoctets à cause des `blend
 
 ### Réduction vidéo (`step5 video`)
 
-- Lecture streaming des frames STEP4 : sur le chemin rapide typé (`expression_summary = false`), les `blendshapes` et champs inutilisés sont sautés sans allocation.
+- Lecture streaming des frames STEP4 : sur le chemin rapide typé (`expression_summary = false`), les `blendshapes` et champs inutilisés sont sautés sans allocation. Le chemin rapide conserve les valeurs brutes comme le chemin `Value` (identifiants ou nombres sous forme de chaîne tolérés, `speaking_sources.audio = {}` remet `active_speakers` à `[]`) et ignore les éléments `tracked_objects` non objets.
 - Bascule sur le chemin `Value` lorsque `expression_summary = true`.
+- Écriture atomique durable : fichier caché unique voisin (`fsutil::create_hidden_temp`), `sync_all`, puis `fsutil::publish` (renommage + synchronisation du parent) ; aucun `.tmp` prévisible.
 - Calcule `tracking_analytics` et `temporal_alignment` :
   - `objects_total` compte les identifiants uniques, pas les instances ;
   - `presence_ratio = presence_frames / frames_total` ;

@@ -103,6 +103,8 @@ enum ConfigCommand {
     Check,
     /// Affiche la configuration en JSON, secrets masqués.
     Show,
+    /// Vérifie les empreintes SHA-256 des bibliothèques natives ONNX/CUDA.
+    VerifyNative,
 }
 
 #[derive(Debug, Args)]
@@ -846,7 +848,7 @@ fn retention_options(
     overrides: RetentionOverrides,
     dry_run: bool,
 ) -> RetentionOptions {
-    let resolved = config.paths.resolve();
+    let resolved = config.resolved_paths();
     let downloads_dir = overrides.downloads_dir.unwrap_or(resolved.downloads);
     let downloads_managed =
         normalized_path(&downloads_dir).starts_with(normalized_path(&resolved.base));
@@ -878,7 +880,7 @@ fn normalized_path(path: &Path) -> PathBuf {
 }
 
 fn validate_retention_paths(options: &RetentionOptions, config: &Config) -> Result<()> {
-    let resolved = config.paths.resolve();
+    let resolved = config.resolved_paths();
     let cwd = std::env::current_dir().context("répertoire courant introuvable")?;
     let mut protected = vec![
         normalized_path(&resolved.base),
@@ -921,15 +923,7 @@ fn validate_retention_paths(options: &RetentionOptions, config: &Config) -> Resu
 }
 
 fn email_db_path(config: &Config) -> PathBuf {
-    let resolved = config.paths.resolve();
-    let configured = &config.email_proxy.db;
-    if configured.as_os_str().is_empty() {
-        resolved.base.join("email_missions.sqlite3")
-    } else if configured.is_absolute() {
-        configured.clone()
-    } else {
-        resolved.base.join(configured)
-    }
+    config.resolved_paths().email_db
 }
 
 fn open_email_store(config: &Config) -> Result<EmailMissionStore> {
@@ -1355,7 +1349,8 @@ fn load_missions_for_folders(
     }
     let mut missions = Vec::new();
     let mut seen = HashSet::new();
-    for lot in lots {
+    let loaded_lots: Vec<u32> = lots.iter().copied().collect();
+    for &lot in &lots {
         for mission in store.list_for_lot(lot).unwrap_or_default() {
             if seen.insert(mission.id.clone()) && mission_allowed(config, &mission) {
                 missions.push(mission);
@@ -1365,8 +1360,12 @@ fn load_missions_for_folders(
     if global_fallback {
         // Le fallback par titre a besoin des missions des autres lots. La purge
         // de rétention borne déjà la fenêtre ; le cutoff temporel A7 protège
-        // les rejeux.
-        for mission in store.list(2_000).unwrap_or_default() {
+        // les rejeux. Les lots déjà chargés sont exclus pour ne pas relire
+        // leurs corps une seconde fois.
+        for mission in store
+            .list_excluding_lots(&loaded_lots, 2_000)
+            .unwrap_or_default()
+        {
             if seen.insert(mission.id.clone()) && mission_allowed(config, &mission) {
                 missions.push(mission);
             }
@@ -1495,6 +1494,127 @@ fn template_bypass_with(
     bypass.with_missions(&load_template_missions(config, sync_missions))
 }
 
+fn verify_native_runtime_path(
+    label: &str,
+    runtime: &Path,
+    require_cuda: bool,
+    cuda_dirs: &[PathBuf],
+    auto_cuda_libs: bool,
+    verified: &mut std::collections::HashMap<(PathBuf, bool), usize>,
+) -> Result<()> {
+    let key = (
+        std::fs::canonicalize(runtime).unwrap_or_else(|_| runtime.to_path_buf()),
+        require_cuda,
+    );
+    if let Some(count) = verified.get(&key) {
+        println!(
+            "{label}: {} ({count} bibliothèque(s) vérifiée(s), déjà contrôlé)",
+            runtime.display()
+        );
+        return Ok(());
+    }
+    let roles = workflow_steps::vision::native_runtime::verify_runtime_paths(
+        runtime,
+        require_cuda,
+        cuda_dirs,
+        auto_cuda_libs,
+    )
+    .with_context(|| format!("vérification du runtime {label} {}", runtime.display()))?;
+    println!(
+        "{label}: {} ({} bibliothèque(s) vérifiée(s))",
+        runtime.display(),
+        roles.len()
+    );
+    verified.insert(key, roles.len());
+    Ok(())
+}
+
+fn verify_native_runtimes(config: &Config) -> Result<()> {
+    let mut verified = std::collections::HashMap::new();
+    let mut checked = 0usize;
+    let step2 = &config.steps.step2;
+    if let Some(runtime) = step2
+        .onnxruntime
+        .as_ref()
+        .filter(|path| !path.as_os_str().is_empty())
+    {
+        let cuda = step2.device.trim().eq_ignore_ascii_case("cuda");
+        verify_native_runtime_path(
+            "step2.onnxruntime",
+            runtime,
+            cuda,
+            &step2.cuda_lib_dirs,
+            step2.auto_cuda_libs,
+            &mut verified,
+        )?;
+        checked += 1;
+    }
+
+    let step3 = &config.steps.step3;
+    if let Some(runtime) = step3
+        .onnxruntime
+        .as_ref()
+        .filter(|path| !path.as_os_str().is_empty())
+    {
+        verify_native_runtime_path(
+            "step3.onnxruntime",
+            runtime,
+            false,
+            &[],
+            false,
+            &mut verified,
+        )?;
+        checked += 1;
+    }
+
+    let post = &config.steps.step8.post;
+    if post.a2_ocr {
+        let cuda = matches!(
+            post.a2_ocr_device.trim().to_ascii_lowercase().as_str(),
+            "cuda" | "gpu"
+        );
+        let configured_gpu = post
+            .a2_ocr_onnxruntime
+            .as_ref()
+            .filter(|path| !path.as_os_str().is_empty());
+        let configured_cpu = post
+            .a2_ocr_cpu_onnxruntime
+            .as_ref()
+            .filter(|path| !path.as_os_str().is_empty());
+        let selected = configured_gpu
+            .filter(|path| path.is_file())
+            .map(|path| (path, cuda))
+            .or_else(|| {
+                configured_cpu
+                    .filter(|path| path.is_file())
+                    .map(|path| (path, false))
+            });
+        if let Some((runtime, require_cuda)) = selected {
+            let cuda_dirs = if require_cuda {
+                post.a2_ocr_cuda_lib_dirs.as_slice()
+            } else {
+                &[]
+            };
+            verify_native_runtime_path(
+                "post.a2_ocr_onnxruntime",
+                runtime,
+                require_cuda,
+                cuda_dirs,
+                post.a2_ocr_auto_cuda_libs,
+                &mut verified,
+            )?;
+            checked += 1;
+        } else {
+            println!("post.a2_ocr_onnxruntime: runtime absent (ni GPU ni repli CPU)");
+        }
+    }
+
+    if checked == 0 {
+        println!("aucun runtime natif ONNX configuré");
+    }
+    Ok(())
+}
+
 fn main() {
     if let Err(error) = run() {
         eprintln!("error: {error:#}");
@@ -1531,6 +1651,9 @@ fn run() -> Result<()> {
             ConfigCommand::Check => {
                 println!("configuration valide: {}", cli.config.display());
             }
+            ConfigCommand::VerifyNative => {
+                verify_native_runtimes(&config)?;
+            }
             ConfigCommand::Show => {
                 let mut value = serde_json::to_value(&config)?;
                 if let Some(server) = value
@@ -1551,7 +1674,7 @@ fn run() -> Result<()> {
             }
         },
         Command::History(args) => {
-            let resolved = config.paths.resolve();
+            let resolved = config.resolved_paths();
             match args.command {
                 HistoryCommand::Import {
                     from,
@@ -1632,7 +1755,7 @@ fn run() -> Result<()> {
                     );
                 };
                 if plan {
-                    let resolved = config.paths.resolve();
+                    let resolved = config.resolved_paths();
                     let repository = HistoryRepository::open(&resolved.history_db)?;
                     let history = repository.get_urls()?;
                     let failures = repository.get_failure_map()?;
@@ -2270,7 +2393,7 @@ fn run() -> Result<()> {
                 dry_run,
                 direct,
             } => {
-                let resolved = config.paths.resolve();
+                let resolved = config.resolved_paths();
                 let work_dir = work_dir.unwrap_or(resolved.projects);
                 let output_dir = output_dir.unwrap_or(resolved.finalized);
                 let archives_dir = archives_dir.unwrap_or(resolved.archives);
@@ -2353,14 +2476,15 @@ fn run() -> Result<()> {
                 no_email,
                 no_mission_overlay,
             } => {
-                let resolved = config.paths.resolve();
+                let resolved = config.resolved_paths();
                 let logs_dir = logs_dir.unwrap_or(resolved.logs);
                 let cli = cli.unwrap_or_else(|| config.steps.step8.cli.clone());
-                let panel_jsx = panel_jsx.unwrap_or_else(|| config.steps.step8.panel_jsx.clone());
+                let panel_jsx = panel_jsx
+                    .unwrap_or_else(|| config.resolve_config_path(&config.steps.step8.panel_jsx));
                 let configured_panel_config = &config.steps.step8.panel_config;
                 let panel_config = config_json.or_else(|| {
                     (!configured_panel_config.as_os_str().is_empty())
-                        .then(|| configured_panel_config.clone())
+                        .then(|| config.resolve_config_path(configured_panel_config))
                 });
                 let cwd = std::env::current_dir().context("répertoire courant introuvable")?;
                 let mut post =

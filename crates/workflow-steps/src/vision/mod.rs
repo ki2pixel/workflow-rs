@@ -13,6 +13,7 @@ pub mod frame;
 pub mod hash;
 pub mod inference;
 pub mod logo_detector;
+pub mod native_runtime;
 pub mod ocr;
 pub mod source_logo;
 pub mod text;

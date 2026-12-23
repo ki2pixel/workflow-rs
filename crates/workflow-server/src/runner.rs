@@ -9,7 +9,8 @@ use crate::catalog::StepKey;
 use crate::db::HistoryDb;
 use crate::progress::ProgressParser;
 use crate::state::{
-    calculate_duration, now_epoch, terminate_pid, RunControl, RunId, StepPhase, WorkflowState,
+    calculate_duration, now_epoch, terminate_pid, terminate_pid_force, RunControl, RunId,
+    StepPhase, WorkflowState,
 };
 use anyhow::{Context, Result};
 use std::fs::{self, File, OpenOptions};
@@ -61,7 +62,7 @@ impl Runner {
         config_path: PathBuf,
         state: Arc<WorkflowState>,
     ) -> Result<Arc<Self>> {
-        let resolved = config.paths.resolve();
+        let resolved = config.resolved_paths();
         for directory in [
             &resolved.base,
             &resolved.projects,
@@ -202,7 +203,7 @@ impl Runner {
         let log_sink = open_log(
             &self.state,
             step,
-            &self.config.paths.resolve().logs,
+            &self.config.resolved_paths().logs,
             self.max_log_bytes,
         );
         let log_path = log_sink.as_ref().map(|sink| sink.path().to_path_buf());
@@ -293,7 +294,14 @@ impl Runner {
                 Err(error) => {
                     let message = format!("Erreur d'attente du sous-processus: {error}");
                     self.state.append_log(step, format!("{message}\n"));
-                    let _ = child.start_kill();
+                    write_log(&log_writer, message).await;
+                    if let Some(pid) = control.pid().or_else(|| child.id()) {
+                        terminate_pid_force(pid);
+                    }
+                    control.clear_pid();
+                    if let Some(writer) = log_writer {
+                        writer.finish().await;
+                    }
                     return guard.finish("failed", Some(-1));
                 }
             }
@@ -319,7 +327,9 @@ impl Runner {
             }
 
             if terminating_at.is_some_and(|deadline| Instant::now() >= deadline) {
-                let _ = child.start_kill();
+                if let Some(pid) = control.pid().or_else(|| child.id()) {
+                    terminate_pid_force(pid);
+                }
                 terminating_at = None;
             }
 
@@ -833,5 +843,43 @@ mod tests {
         let outcome = task.await.unwrap();
         assert_eq!(outcome.status, "stopped");
         assert_eq!(outcome.return_code, Some(-1));
+    }
+
+    #[tokio::test]
+    async fn timeout_kills_the_whole_process_group() {
+        let dir = tempfile::tempdir().unwrap();
+        let cli = fake_cli(
+            dir.path(),
+            "#!/bin/sh\ntrap '' TERM\nsleep 30 &\necho $! > grandchild.pid\nwait\n",
+        );
+        let mut config = Config::default();
+        config.paths.base = dir.path().join("runtime");
+        config.paths.logs = Some(config.paths.base.join("logs"));
+        config.paths.projects = Some(config.paths.base.join("projets_extraits"));
+        config.paths.history_db = Some(config.paths.base.join("history.sqlite3"));
+        config.server.workflow_cli = cli;
+        config.server.workdir = dir.path().to_path_buf();
+        config.steps.default_timeout_s = 1;
+        config.hardware.lock_path = dir.path().join("hardware.lock");
+        let state = Arc::new(WorkflowState::new());
+        let runner = Runner::new(config, dir.path().join("config.toml"), state).unwrap();
+        let control = runner.state().reserve_step(StepKey::Step5).unwrap();
+
+        let outcome = runner.execute_reserved(StepKey::Step5, control).await;
+
+        assert_eq!(outcome.status, "failed");
+        assert_eq!(outcome.return_code, Some(-9));
+        let pid: u32 = fs::read_to_string(dir.path().join("grandchild.pid"))
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let stat = fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
+        let alive = stat
+            .rsplit_once(')')
+            .and_then(|(_, rest)| rest.split_whitespace().next())
+            .is_some_and(|state| state != "Z" && state != "X");
+        assert!(!alive, "petit-enfant {pid} encore vivant: {stat}");
     }
 }

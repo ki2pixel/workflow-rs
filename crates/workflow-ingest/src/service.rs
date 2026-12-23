@@ -50,7 +50,7 @@ pub fn validate_monitor_startup(config: &Config, history_count: u64) -> Result<(
             "webhook activé mais download_history est vide: importez d'abord une base historique avec `workflow-cli history import --from <base>` (ou désactivez webhook.require_history)".into(),
         ));
     }
-    let resolved = config.paths.resolve();
+    let resolved = config.resolved_paths();
     let step1_source_dir = config.step1_source_dir();
     if step1_source_dir != resolved.downloads {
         return Err(IngestError::Message(format!(
@@ -76,7 +76,7 @@ pub struct IngestionService {
 
 impl IngestionService {
     pub fn new(config: &Config, history: HistoryRepository) -> Result<Self> {
-        let resolved = config.paths.resolve();
+        let resolved = config.resolved_paths();
         std::fs::create_dir_all(&resolved.downloads)
             .with_context(|| format!("création de {}", resolved.downloads.display()))?;
         let webhook = WebhookClient::new(&config.webhook)?;

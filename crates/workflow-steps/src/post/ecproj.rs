@@ -41,7 +41,10 @@ pub struct Segment {
     pub end: f64,
     pub source: Option<String>,
     pub anchor: [f64; 3],
+    /// Échelle horizontale (`Scale[0]`), en pourcentage.
     pub scale: f64,
+    /// Échelle verticale (`Scale[1]`), en pourcentage.
+    pub scale_y: f64,
     pub position: [f64; 3],
     pub position_keys: Vec<Keyframe>,
     pub scale_keys: Vec<Keyframe>,
@@ -68,7 +71,12 @@ impl Segment {
     /// animé. Les appelants distinguent ainsi « hors cadre » de « non
     /// calculable ».
     pub fn projectable(&self) -> bool {
-        !self.parent_keyframed && !self.rotated && self.scale.is_finite() && self.scale > 0.0
+        !self.parent_keyframed
+            && !self.rotated
+            && self.scale.is_finite()
+            && self.scale > 0.0
+            && self.scale_y.is_finite()
+            && self.scale_y > 0.0
     }
 
     /// Projette une bbox source (pixels, demi-ouverte) dans la composition.
@@ -83,9 +91,10 @@ impl Segment {
         }
         let position = interpolate_keys(&self.position_keys, self.position, time);
         let anchor = interpolate_keys(&self.anchor_keys, self.anchor, time);
-        let scale =
-            interpolate_keys(&self.scale_keys, [self.scale, self.scale, 0.0], time)[0] / 100.0;
-        if !scale.is_finite() || scale <= 0.0 {
+        let scales = interpolate_keys(&self.scale_keys, [self.scale, self.scale_y, 0.0], time);
+        let scale_x = scales[0] / 100.0;
+        let scale_y = scales[1] / 100.0;
+        if !scale_x.is_finite() || !scale_y.is_finite() || scale_x <= 0.0 || scale_y <= 0.0 {
             return None;
         }
         let parent_dx = self.comp_x - self.position[0];
@@ -99,8 +108,8 @@ impl Segment {
         ]
         .map(|(x, y)| {
             (
-                comp_x + (x - anchor[0]) * scale,
-                comp_y + (y - anchor[1]) * scale,
+                comp_x + (x - anchor[0]) * scale_x,
+                comp_y + (y - anchor[1]) * scale_y,
             )
         });
         let mut x0 = f64::INFINITY;
@@ -281,10 +290,11 @@ pub fn segments(doc: &Value) -> Result<Vec<Segment>> {
         let position = transform_prop(layer, "Position")
             .and_then(vec3)
             .context("Segment sans Position")?;
-        let scale = transform_prop(layer, "Scale")
+        let scale_values = transform_prop(layer, "Scale")
             .and_then(vec3)
-            .map(|value| value[0])
             .context("Segment sans Scale")?;
+        let scale = scale_values[0];
+        let scale_y = scale_values[1];
         let _ = transform;
         let start = layer
             .get("in_point")
@@ -322,6 +332,7 @@ pub fn segments(doc: &Value) -> Result<Vec<Segment>> {
             source,
             anchor,
             scale,
+            scale_y,
             position,
             position_keys,
             scale_keys,
@@ -382,7 +393,7 @@ fn parent_info(comp: &Value, layer: &Value) -> ParentInfo {
         == Some("Null");
     let Some(_) = transform(parent) else {
         return ParentInfo {
-            null_parent: true,
+            null_parent,
             ..ParentInfo::default()
         };
     };
@@ -392,11 +403,13 @@ fn parent_info(comp: &Value, layer: &Value) -> ParentInfo {
     let anchor = transform_prop(parent, "Anchor Point")
         .and_then(vec3)
         .unwrap_or([0.0; 3]);
-    let scale = transform_prop(parent, "Scale")
+    let scale_values = transform_prop(parent, "Scale")
         .and_then(vec3)
-        .map(|value| value[0] / 100.0)
-        .unwrap_or(1.0);
-    let mut keyframed = (scale - 1.0).abs() > 1e-6
+        .unwrap_or([100.0, 100.0, 0.0]);
+    let scale_x = scale_values[0] / 100.0;
+    let scale_y = scale_values[1] / 100.0;
+    let mut keyframed = (scale_x - 1.0).abs() > 1e-6
+        || (scale_y - 1.0).abs() > 1e-6
         || transform_prop(parent, "Position")
             .map(|prop| !keys(prop).is_empty())
             .unwrap_or(false)
@@ -410,8 +423,8 @@ fn parent_info(comp: &Value, layer: &Value) -> ParentInfo {
         keyframed |= rotation_is_active(prop);
     }
     ParentInfo {
-        dx: (position[0] - anchor[0]) * scale,
-        dy: (position[1] - anchor[1]) * scale,
+        dx: (position[0] - anchor[0]) * scale_x,
+        dy: (position[1] - anchor[1]) * scale_y,
         null_parent,
         keyframed,
     }
@@ -537,18 +550,8 @@ pub fn keys(prop: &Value) -> Vec<Keyframe> {
             keys.iter()
                 .filter_map(|key| {
                     let t = key.get("time").and_then(Value::as_f64)? / TICKS_PER_SECOND;
-                    let vector = key.get("value")?.get("v")?.as_array()?;
-                    if vector.len() < 3 {
-                        return None;
-                    }
-                    Some(Keyframe {
-                        t,
-                        v: [
-                            vector[0].as_f64()?,
-                            vector[1].as_f64()?,
-                            vector[2].as_f64()?,
-                        ],
-                    })
+                    let v = read_vec3(key.get("value")?.get("v")?)?;
+                    Some(Keyframe { t, v })
                 })
                 .collect()
         })
@@ -578,16 +581,24 @@ fn rotation_is_active(prop: &Value) -> bool {
         .is_some_and(|angle| angle.abs() > 1e-6)
 }
 
-pub fn vec3(prop: &Value) -> Option<[f64; 3]> {
-    let vector = prop.get("value")?.get("v")?.as_array()?;
-    if vector.len() < 3 {
+/// Lit un vecteur AE à 2 ou 3 composantes ; une propriété 2D `[x, y]` est
+/// complétée avec `z = 0`. Les keyframes 2D ne doivent pas être ignorées.
+fn read_vec3(value: &Value) -> Option<[f64; 3]> {
+    let vector = value.as_array()?;
+    if vector.len() < 2 {
         return None;
     }
-    Some([
-        vector[0].as_f64()?,
-        vector[1].as_f64()?,
-        vector[2].as_f64()?,
-    ])
+    let x = vector[0].as_f64()?;
+    let y = vector[1].as_f64()?;
+    let z = match vector.get(2) {
+        Some(value) => value.as_f64()?,
+        None => 0.0,
+    };
+    Some([x, y, z])
+}
+
+pub fn vec3(prop: &Value) -> Option<[f64; 3]> {
+    read_vec3(prop.get("value")?.get("v")?)
 }
 
 pub fn layer_name(layer: &Value) -> Option<&str> {
@@ -849,6 +860,98 @@ mod tests {
             project_stem(Path::new("/tmp/autre_9x16.ecproj"), &[]),
             "autre"
         );
+    }
+
+    #[test]
+    fn parses_2d_properties_and_keyframes() {
+        let mut doc = project();
+        let layers = doc["items"]["2"]["kind"]["layers"].as_array_mut().unwrap();
+        let segment = layers
+            .iter_mut()
+            .find(|layer| layer["name"] == "Segment 1")
+            .unwrap();
+        for child in segment["props"]["children"].as_array_mut().unwrap() {
+            if child["name"] != "Transform" {
+                continue;
+            }
+            for prop in child["children"].as_array_mut().unwrap() {
+                match prop["name"].as_str() {
+                    Some("Anchor Point") => prop["value"]["v"] = json!([960.0, 0.0]),
+                    Some("Position") => {
+                        prop["value"]["v"] = json!([540.0, 0.0]);
+                        prop["keys"] = json!([
+                            {"time": 0, "value": {"v": [540.0, 0.0]}},
+                            {"time": 2540160000000_i64, "value": {"v": [900.0, 0.0]}}
+                        ]);
+                    }
+                    Some("Scale") => prop["value"]["v"] = json!([180.0, 120.0]),
+                    _ => {}
+                }
+            }
+        }
+        let segment = segments(&doc).unwrap().remove(0);
+        assert_eq!(segment.anchor, [960.0, 0.0, 0.0]);
+        assert_eq!(segment.position, [540.0, 0.0, 0.0]);
+        assert_eq!(segment.scale, 180.0);
+        assert_eq!(segment.scale_y, 120.0);
+        assert_eq!(segment.position_keys.len(), 2);
+        assert_eq!(segment.position_keys[1].v, [900.0, 0.0, 0.0]);
+    }
+
+    #[test]
+    fn project_bbox_uses_distinct_scale_y() {
+        let mut doc = project();
+        let layers = doc["items"]["2"]["kind"]["layers"].as_array_mut().unwrap();
+        let segment = layers
+            .iter_mut()
+            .find(|layer| layer["name"] == "Segment 1")
+            .unwrap();
+        for child in segment["props"]["children"].as_array_mut().unwrap() {
+            if child["name"] != "Transform" {
+                continue;
+            }
+            for prop in child["children"].as_array_mut().unwrap() {
+                if prop["name"] == "Scale" {
+                    prop["value"]["v"] = json!([180.0, 100.0]);
+                }
+            }
+        }
+        let segment = segments(&doc).unwrap().remove(0);
+        assert_eq!(segment.scale_y, 100.0);
+        let bbox = segment
+            .project_bbox([900.0, 0.0, 1020.0, 100.0], 0.0)
+            .unwrap();
+        assert!((bbox[0] - 922.0).abs() < 1e-9);
+        assert!((bbox[2] - 1138.0).abs() < 1e-9);
+        assert!((bbox[1] + 50.0).abs() < 1e-9);
+        assert!((bbox[3] - 50.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn parent_without_transform_keeps_actual_null_flag() {
+        let mut doc = project();
+        let layers = doc["items"]["2"]["kind"]["layers"].as_array_mut().unwrap();
+        layers[0]["props"]["children"] = json!([]);
+        let segment = segments(&doc).unwrap().remove(0);
+        assert!(segment.null_parent);
+        assert_eq!(segment.parent_dy, 0.0);
+
+        let mut footage_doc = project();
+        let layers = footage_doc["items"]["2"]["kind"]["layers"]
+            .as_array_mut()
+            .unwrap();
+        layers[0]["source"]["type"] = json!("Footage");
+        layers[0]["props"]["children"] = json!([]);
+        let segment = segments(&footage_doc).unwrap().remove(0);
+        assert!(!segment.null_parent);
+    }
+
+    #[test]
+    fn vec3_accepts_two_component_vectors() {
+        let prop = json!({"value": {"v": [12.5, -3.0]}});
+        assert_eq!(vec3(&prop), Some([12.5, -3.0, 0.0]));
+        let prop = json!({"value": {"v": [12.5, -3.0, 4.0]}});
+        assert_eq!(vec3(&prop), Some([12.5, -3.0, 4.0]));
     }
 
     #[test]

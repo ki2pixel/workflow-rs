@@ -12,17 +12,17 @@ effectcraft-cli --empty --json run \
   file.runScript '{"path":"<driver.jsx>"}'
 ```
 
-`file.runScript` bufferise stdout : le driver installe donc un tee sur `$.writeln` vers `logs/step8/drivers/step8_progress_<timestamp>.log`. Un thread Rust lit ce fichier en temps réel pour relayer les marqueurs `MS_BATCH_*` au serveur.
+`file.runScript` bufferise stdout : le driver installe donc un tee sur `$.writeln` vers `logs/step8/drivers/step8_progress_<timestamp>.log`. Un thread Rust suit ce fichier par offset (`File::seek` + lecture des octets ajoutés, remise à zéro si le fichier est tronqué) pour relayer les marqueurs `MS_BATCH_*` au serveur sans relire tout le fichier à chaque cycle. La déduplication tail/payload consomme une occurrence exacte par ligne (plafonnée en nombre de lignes distinctes) afin de préserver les lignes légitimes répétées.
 
 ## Rôle et invariants
 
 - **Sélection des dossiers** : lit le manifeste STEP7 le plus récent sous `logs/step7/` ou les dossiers explicites `--folder` (répétable).
-- **Driver autonome** : concatène `MediaSolution.jsx` et un appel `runBatch(..., null, 0)`, puis purge les anciens drivers au-delà de `max_drivers_kept` (10).
+- **Driver autonome** : concatène `MediaSolution.jsx` et un appel `runBatch(..., null, 0)`, puis purge séparément les anciens drivers `.jsx` et journaux de progression `.log` au-delà de `max_drivers_kept` (10) chacun.
 - **Tolérance aux `%` non encodés (D-081)** : `safeDecodeURI` protège la recherche de CSV dans `MediaSolution.jsx` ; si `file.runScript` (étape 1) échoue, STEP8 écrit quand même `step8_run_*.json` avec `MS_BATCH_RESULT` (l'étape 0 `prefs.set` reste bloquante).
 - **Bypass direct** :
   - `archive_only_prefixes` (`W9 - LPHDF`) : ignorée par son nom (aucun `.ecproj` produit, même hors profil) ;
   - `template_prefixes` (`M6 - SDM - `, `SDM - `) ou mission SDM unique (D-080/D-090) : construction directe sans panel.
-- **Annulation et timeout** : groupe de processus dédié (`SIGTERM`, attente 5 s, puis `SIGKILL`). Code de sortie `143` sur arrêt externe, `124` (rapport `timed_out: true`) à l'expiration de `timeout_s` (14 400 s par défaut ; `0` désactive).
+- **Annulation et timeout** : groupe de processus dédié (`SIGTERM`, attente 5 s, puis `SIGKILL`). Un signal reçu juste après le lancement du CLI est escaladé sans `std::process::exit` : le rapport STEP8 est toujours écrit et le code de sortie vaut `143` sur arrêt externe (`interrupted: true`), `124` (rapport `timed_out: true`) à l'expiration de `timeout_s` (14 400 s par défaut ; `0` désactive). Une interruption reçue avant ou pendant le post-traitement force aussi le code `143` et un rapport en échec.
 - **Enchaînement post-STEP8** : après succès, lance A5/A6/A7 pour produire `<stem>_9x16_assist.ecproj` sans jamais modifier le brut (`docs/pipeline/09-post-step8.md`).
 
 ## Progression temps réel

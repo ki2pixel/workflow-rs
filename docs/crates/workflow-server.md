@@ -11,11 +11,11 @@ Le serveur doit répondre en continu au polling du tableau de bord tout en exéc
 | Module (`crates/workflow-server/src/`) | Responsabilité |
 | --- | --- |
 | `main.rs` | Chargement TOML, garde-fous (`validate_isolation`, token, `allow_remote`), `--check` (inclut `source_step1`), `bind_listener` **avant** le spawn du moniteur webhook (D-089) |
-| `http.rs` | Routeur Axum (16 routes + `/static` + `/sound-design`), middleware `security_headers`, rendu Minijinja, `authorize()`, `/api/system_monitor`, lecture confinée des logs |
+| `http.rs` | Routeur Axum (16 routes + `/static` + `/sound-design`), middleware `security_headers`, rendu Minijinja, `authorize()`, `/api/system_monitor` (GPU `nvidia-smi` timeout 2 s + cache TTL 5 s, statut moniteur en `spawn_blocking`), lecture confinée des logs |
 | `catalog.rs` | Catalogue unique `StepKey` (`STEP1`–`STEP8`), noms affichés, timeouts (`timeout_s`), journaux spécifiques et construction explicite des commandes `workflow-cli` |
 | `state.rs` | État thread-safe (`StepPhase`, réservation atomique d'étape, séquences, anneau de logs borné par `max_step_log_bytes`) |
-| `runner.rs` | Lancement du sous-processus `workflow-cli`, collecte stdout/stderr, arrêt propre (`SIGTERM` → groupe de processus) et gestion des timeouts |
-| `sequence.rs` | Exécution séquentielle d'une liste d'étapes avec arrêt anticipé sur échec ou demande utilisateur |
+| `runner.rs` | Lancement du sous-processus `workflow-cli`, collecte stdout/stderr, arrêt propre (`SIGTERM` puis `SIGKILL` sur le groupe de processus), finalisation du journal même sur erreur `try_wait` et gestion des timeouts |
+| `sequence.rs` | Exécution séquentielle d'une liste d'étapes avec arrêt anticipé sur échec ou demande utilisateur, garde RAII `SequenceGuard` libérant `sequence_running` sur panique/annulation, audit SQLite de séquence en `spawn_blocking` |
 | `progress.rs` | Parsing temps réel et monotone des marqueurs `YAMNET_PROGRESS`, `ECAPA_PROGRESS`, `INTERNAL_PROGRESS`, `SKIP_NO_AUDIO`, `MS_BATCH_*`, `POST_*` |
 | `db.rs` | Connexion SQLite partagée avec `workflow-ingest` (`runtime/download_history.sqlite3`) |
 | `error.rs` | Erreurs typées converties en réponses HTTP |

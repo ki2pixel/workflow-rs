@@ -1111,6 +1111,7 @@ mod tests {
             source: None,
             anchor: [0.0; 3],
             scale: 100.0,
+            scale_y: 100.0,
             position: [0.0; 3],
             position_keys: Vec::new(),
             scale_keys: Vec::new(),

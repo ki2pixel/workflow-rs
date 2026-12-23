@@ -22,7 +22,7 @@
 use crate::error::StepError;
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
-use std::fs::{self, File};
+use std::fs;
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 use workflow_schema::audio::{AudioMeta, SpeakerStats};
@@ -185,12 +185,12 @@ fn number_value(value: f64) -> Value {
 }
 
 fn write_json_atomically(output: &Path, payload: &Value) -> Result<(), StepError> {
-    let temp_path = workflow_core::fsutil::hidden_temp_path(output);
-    let write_result = (|| -> Result<(), StepError> {
-        let file = File::create(&temp_path).map_err(|source| StepError::Write {
-            path: temp_path.clone(),
+    let (temp_path, file) =
+        workflow_core::fsutil::create_hidden_temp(output).map_err(|source| StepError::Write {
+            path: output.to_path_buf(),
             source,
         })?;
+    let write_result = (|| -> Result<(), StepError> {
         let mut writer = BufWriter::new(file);
         serde_json::to_writer_pretty(&mut writer, payload)?;
         writer.write_all(b"\n").map_err(|source| StepError::Write {

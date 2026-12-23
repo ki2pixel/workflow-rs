@@ -8,6 +8,7 @@
 use crate::post::ecproj::Segment;
 use crate::post::model::Decision;
 use std::path::Path;
+use workflow_core::split_csv_line;
 use workflow_schema::round::round_to;
 
 const SHORT_SEGMENT: f64 = 0.5;
@@ -169,25 +170,6 @@ fn same_source(left: &Segment, right: &Segment) -> bool {
     )
 }
 
-fn split_csv_line(line: &str) -> Vec<String> {
-    let mut values = Vec::new();
-    let mut current = String::new();
-    let mut quoted = false;
-    for character in line.chars() {
-        match character {
-            '"' => quoted = !quoted,
-            ',' if !quoted => {
-                values.push(std::mem::take(&mut current));
-                continue;
-            }
-            _ => {}
-        }
-        current.push(character);
-    }
-    values.push(current);
-    values
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -208,6 +190,21 @@ mod tests {
     }
 
     #[test]
+    fn parses_quoted_csv_with_bom() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("clip.csv");
+        std::fs::write(
+            &path,
+            "\u{feff}\"No\",\"Timecode In\",\"Timecode Out\",\"Frame In\",\"Frame Out\"\r\n1,\"00:00:00,000\",\"00:00:00,200\",2,7\r\n",
+        )
+        .unwrap();
+        let rows = parse_csv(&path);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].frame_in, 2.0);
+        assert_eq!(rows[0].frame_out, 7.0);
+    }
+
+    #[test]
     fn missing_csv_is_a_single_review() {
         let decisions = decide_a4(&[], &[], 25.0);
         assert_eq!(decisions.len(), 1);
@@ -224,6 +221,7 @@ mod tests {
             source: source.map(str::to_string),
             anchor: [960.0, 0.0, 0.0],
             scale: 180.0,
+            scale_y: 180.0,
             position: [540.0, 0.0, 0.0],
             position_keys: Vec::new(),
             scale_keys: Vec::new(),

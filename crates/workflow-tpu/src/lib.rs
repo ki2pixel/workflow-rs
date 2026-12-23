@@ -11,6 +11,7 @@ pub mod ffi;
 pub mod session;
 
 pub use error::TpuError;
+pub use ffi::{EdgetpuDeviceType, EDGETPU_APEX_PCI, EDGETPU_APEX_USB};
 pub use session::{verify_edgetpu_model, Session, TensorSpec};
 
 /// Marqueur présent dans la table `OperatorCodes` d'un modèle compilé pour l'Edge TPU.

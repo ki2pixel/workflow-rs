@@ -124,6 +124,9 @@ mod tests {
         assert!(pix_fmt_has_alpha("yuva420p"));
         assert!(pix_fmt_has_alpha("rgba64le"));
         assert!(pix_fmt_has_alpha("ya8"));
+        assert!(pix_fmt_has_alpha("gbrap10le"));
+        assert!(pix_fmt_has_alpha("ayuv64le"));
+        assert!(pix_fmt_has_alpha(" GBRAP10LE "));
         assert!(!pix_fmt_has_alpha("yuv420p"));
         assert!(!pix_fmt_has_alpha("gray"));
         assert!(!pix_fmt_has_alpha("pal8"));

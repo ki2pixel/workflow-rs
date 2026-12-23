@@ -11,6 +11,7 @@ pub mod download;
 pub mod email;
 pub mod error;
 pub mod history;
+mod http_safety;
 pub mod monitor;
 pub mod service;
 pub mod tracker;

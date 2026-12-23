@@ -1,4 +1,5 @@
 use crate::error::ConfigError;
+use crate::paths::ResolvedPaths;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::env;
@@ -45,10 +46,54 @@ impl Config {
     /// prioritaire.
     pub fn step1_source_dir(&self) -> PathBuf {
         if self.steps.step1.source_dir.as_os_str().is_empty() {
-            self.paths.resolve().downloads
+            self.resolved_paths().downloads
         } else {
-            self.steps.step1.source_dir.clone()
+            self.resolve_config_path(&self.steps.step1.source_dir)
         }
+    }
+
+    /// Racine de résolution des chemins relatifs du TOML : `server.workdir`
+    /// quand il est défini, sinon le répertoire courant (chemin vide).
+    fn config_root(&self) -> PathBuf {
+        let workdir = &self.server.workdir;
+        if workdir.as_os_str().is_empty() || workdir == Path::new(".") {
+            PathBuf::new()
+        } else {
+            workdir.clone()
+        }
+    }
+
+    /// Résout un chemin ou une commande configuré par rapport à
+    /// `server.workdir` sans modifier la valeur brute du TOML.
+    pub fn resolve_config_path(&self, path: &Path) -> PathBuf {
+        if path.is_absolute() || path.as_os_str().is_empty() {
+            path.to_path_buf()
+        } else {
+            let root = self.config_root();
+            if root.as_os_str().is_empty() {
+                path.to_path_buf()
+            } else {
+                root.join(path)
+            }
+        }
+    }
+
+    /// Chemins complets partagés par le serveur, la CLI et les étapes.
+    ///
+    /// Les chemins relatifs sont résolus par rapport à `server.workdir` et
+    /// `email_proxy.db` (relatif à `paths.base` quand il est configuré ainsi)
+    /// est intégré à l'isolation.
+    pub fn resolved_paths(&self) -> ResolvedPaths {
+        let mut resolved = self.paths.resolve_from(&self.config_root());
+        let configured = &self.email_proxy.db;
+        resolved.email_db = if configured.as_os_str().is_empty() {
+            resolved.base.join("email_missions.sqlite3")
+        } else if configured.is_absolute() {
+            configured.clone()
+        } else {
+            resolved.base.join(configured)
+        };
+        resolved
     }
 
     /// Surcharges d'environnement. Les secrets utilisent `WORKFLOW_*` en
@@ -195,6 +240,7 @@ impl Config {
             .as_ref()
             .filter(|path| !path.as_os_str().is_empty())
         {
+            let overlays = self.resolve_config_path(overlays);
             if !overlays.is_dir() {
                 return Err(ConfigError::Invalid(format!(
                     "paths.mission_overlays est configuré mais le répertoire est introuvable: {}",
@@ -260,8 +306,6 @@ impl Config {
         if self.steps.step3.median_filter_size == 0
             || self.steps.step3.embedding_stride == 0
             || self.steps.step3.adaptive_threshold == 0
-            || self.steps.step3.max_speakers == 0
-            || self.steps.step3.min_cluster_embeddings == 0
             || self.steps.step3.ecapa_batch_size == 0
         {
             return Err(ConfigError::Invalid(
@@ -957,10 +1001,8 @@ pub struct Step3Config {
     pub hop_overlap: f64,
     pub median_filter_size: u32,
     pub hangover_sec: f64,
-    pub max_speakers: u32,
     pub clustering_threshold: f64,
     pub min_speaker_speech_duration: f64,
-    pub min_cluster_embeddings: u32,
     pub ecapa_batch_size: u32,
 }
 
@@ -989,10 +1031,8 @@ impl Default for Step3Config {
             hop_overlap: 0.5,
             median_filter_size: 5,
             hangover_sec: 1.0,
-            max_speakers: 5,
             clustering_threshold: 0.32,
             min_speaker_speech_duration: 7.0,
-            min_cluster_embeddings: 4,
             ecapa_batch_size: 32,
         }
     }
@@ -1441,6 +1481,54 @@ mod tests {
         config.paths.mission_overlays = Some(PathBuf::new());
         assert!(config.validate_common().is_ok());
         assert_eq!(config.paths.resolve().mission_overlays, None);
+    }
+
+    #[test]
+    fn relative_config_paths_resolve_against_server_workdir() {
+        // Given: des chemins relatifs dans un TOML dont server.workdir pointe
+        //        vers une racine dédiée, indépendamment du cwd courant.
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("assets/mission_overlays")).unwrap();
+        let mut config = Config::default();
+        config.server.workdir = dir.path().to_path_buf();
+        config.paths.base = PathBuf::from("runtime");
+        config.paths.mission_overlays = Some(PathBuf::from("assets/mission_overlays"));
+        config.steps.step8.panel_jsx = PathBuf::from("assets/effectcraft/MediaSolution.jsx");
+
+        // Then: la validation et la résolution suivent workdir sans changer
+        //       les valeurs brutes du TOML.
+        config.validate_common().unwrap();
+        let resolved = config.resolved_paths();
+        assert_eq!(resolved.base, dir.path().join("runtime"));
+        assert_eq!(
+            resolved.mission_overlays,
+            Some(dir.path().join("assets/mission_overlays"))
+        );
+        assert_eq!(
+            config.resolve_config_path(&config.steps.step8.panel_jsx),
+            dir.path().join("assets/effectcraft/MediaSolution.jsx")
+        );
+        assert_eq!(
+            config.paths.mission_overlays,
+            Some(PathBuf::from("assets/mission_overlays"))
+        );
+    }
+
+    #[test]
+    fn email_db_relative_path_stays_under_base() {
+        let mut config = Config::default();
+        config.server.workdir = PathBuf::from("/srv/workflow");
+        config.paths.base = PathBuf::from("/srv/workflow/runtime");
+        config.email_proxy.db = PathBuf::from("missions.sqlite3");
+        assert_eq!(
+            config.resolved_paths().email_db,
+            PathBuf::from("/srv/workflow/runtime/missions.sqlite3")
+        );
+        config.email_proxy.db = PathBuf::from("/tmp/ailleurs.sqlite3");
+        assert_eq!(
+            config.resolved_paths().email_db,
+            PathBuf::from("/tmp/ailleurs.sqlite3")
+        );
     }
 
     #[test]

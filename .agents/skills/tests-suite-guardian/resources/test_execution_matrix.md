@@ -17,7 +17,7 @@
 | Ingestion | `cargo test -p workflow-ingest --lib` | Aucun réseau | Tests URL/SQLite/cooldown |
 | Bridge | `cargo test -p workflow-bridge` | Aucun AE | Tests cuts/manifeste |
 | CLI | `cargo test -p workflow-cli --bins` | Aucun matériel | Tests parsing/config |
-| TPU FFI | `cargo test -p workflow-tpu --lib` | Aucun `/dev/apex_0` | 2 tests de contrat ; matériel via `workflow-tpu-spike` |
+| TPU FFI | `cargo test -p workflow-tpu --lib` | Aucun `/dev/apex_0` | 4 tests de contrat ; matériel via `workflow-tpu-spike` |
 
 ## Pré-checklist
 

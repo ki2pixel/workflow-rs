@@ -14,6 +14,9 @@ __pycache__/
 !/assets/models/qa/manifest.toml
 !/assets/models/qa/dinov2_logo_probe.json
 !/assets/models/qa/source_logos.toml
+!/assets/models/native/
+/assets/models/native/*
+!/assets/models/native/manifest.toml
 
 # Banque centrale d'overlays de mission A7 : les .mov (2,2 Go) restent locaux.
 # Les PNG, le manifeste et le README sont versionnés.

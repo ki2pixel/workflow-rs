@@ -13,7 +13,7 @@ Les archives clients arrivent avec des noms arbitraires, des flux parfois entrel
 - **Assainissement (`FilenameSanitizer`)** : normalisation NFKC, suppression de `.`, `..`, NUL et caractères de contrôle, remplacement de `<>:"|?*`, préfixe `safe_` sur les noms réservés Windows, limites 255 octets/composant et 4 096/chemin.
 - **Budgets anti-zip-bomb** : `max_extracted_bytes` (100 Gio par défaut) et `max_compression_ratio` (200 par défaut). Tout dépassement supprime le `_temp_*` et laisse l'archive en place.
 - **Liens TAR** : symlinks, hardlinks et périphériques ignorés et comptés comme alertes de sécurité.
-- **Profil de normalisation (D-088)** : exactement `1920×1080` (constantes en dur dans `normalize.rs`), progressif (`yadif`), 25 fps, H.264, `yuv420p`, `scale=1920:1080:flags=lanczos` en passe unique GPU puis repli CPU.
+- **Profil de normalisation (D-088)** : exactement `1920×1080` (constantes en dur dans `normalize.rs`), progressif (`yadif`), 25 fps, H.264, `yuv420p`, `scale=1920:1080:flags=lanczos` en passe unique GPU puis repli CPU. Le fichier temporaire est unique par source (extension d’origine, PID et séquence atomique) ; le repli CPU n’est déclenché que sur un échec d’encodage GPU, jamais sur une collision de nom.
 - **`.mov` préservés** : les `.mov` à couche alpha et ceux listés dans `preserved_mov_names` (`["m6+.mov"]`) restent intacts (D-010). Si `ffprobe` ne renvoie pas de `pix_fmt`, le `.mov` est préservé par précaution.
 
 ## Entrées et sorties

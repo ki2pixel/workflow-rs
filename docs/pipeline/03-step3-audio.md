@@ -1,12 +1,12 @@
 # STEP3 — Analyse et diarisation audio
 
-**TL;DR** : STEP3 extrait l'audio PCM16 16 kHz mono via FFmpeg, détecte la parole avec YAMNet Split sur **Coral Edge TPU**, calcule les embeddings ECAPA-TDNN via ONNX Runtime CPU, regroupe les locuteurs par AHC et écrit `<stem>_audio.json` de façon atomique.
+**TL;DR** : STEP3 extrait l'audio PCM16 16 kHz mono via FFmpeg, détecte la parole avec YAMNet Split sur **Coral Edge TPU**, calcule les embeddings ECAPA-TDNN via ONNX Runtime CPU, regroupe les locuteurs par AHC (chaîne de plus proches voisins) et écrit `<stem>_audio.json` de façon atomique.
 
 ## Rôle et invariants
 
 1. **VAD YAMNet Split (Coral)** : fenêtres 15 360 échantillons (0,96 s), hop 7 680 (0,48 s), frontend log-mel CPU (400/160, FFT 512, 64 mel), quantification INT8, filtre médian 5, seuil strict `0.2`, hangover `1.0 s`.
 2. **Embeddings ECAPA-TDNN (ONNX CPU)** : segments de 3 s centrés sur chaque fenêtre de parole, log-mel `80 × 300`, CMN, batch 32, vecteurs 192D.
-3. **Clustering AHC** : distance cosinus, liaison moyenne (`average`), seuil `0.32`, puis réassignation des clusters sous `7.0 s` vers le centroïde majeur le plus proche.
+3. **Clustering AHC** : distance cosinus, liaison moyenne (`average`), seuil strict `0.32`, chaîne de plus proches voisins en `O(N²)` sur matrice condensée (même linkage que SciPy/fastcluster), puis réassignation des clusters sous `7.0 s` vers le centroïde majeur le plus proche. Le nombre de locuteurs n'est pas plafonné par une clé de configuration : `real_245` produit 6 locuteurs avec la référence legacy.
 4. **Écriture atomique** : fusion des segments adjacents, génération des frames `1..=total_frames` à 25 fps, écriture dans un temporaire voisin puis `rename`.
 5. **Verrou et garde TPU** : prend `hardware.lock_path`, exige `require_edgetpu = true` en production et vérifie la signature `edgetpu-custom-op`.
 6. **Quirk vidéo sans audio (D-002)** : en l'absence de piste audio, émet `SKIP_NO_AUDIO: <vidéo>`, n'écrit aucun JSON et sort avec le code `0`.
@@ -36,7 +36,9 @@ STEP3 émet quatre marqueurs parsés de manière monotone par `crates/workflow-s
 
 ## Configuration TOML (`[steps.step3]`)
 
-Clés principales dans `config/config.toml` : `device = "tpu"`, `yamnet_split = true`, `require_edgetpu = true`, `vad_threshold = 0.2`, `hop_overlap = 0.5`, `median_filter_size = 5`, `hangover_sec = 1.0`, `max_speakers = 5`, `clustering_threshold = 0.32`, `min_speaker_speech_duration = 7.0`, `min_cluster_embeddings = 4`, `ecapa_batch_size = 32`, `tflite`, `edgetpu`, `onnxruntime`.
+Clés principales dans `config/config.toml` : `device = "tpu"`, `yamnet_split = true`, `require_edgetpu = true`, `vad_threshold = 0.2`, `hop_overlap = 0.5`, `median_filter_size = 5`, `hangover_sec = 1.0`, `clustering_threshold = 0.32`, `min_speaker_speech_duration = 7.0`, `ecapa_batch_size = 32`, `tflite`, `edgetpu`, `onnxruntime`.
+
+Les anciennes clés `max_speakers` et `min_cluster_embeddings`, présentes dans le script Python legacy mais sans effet sur l'AHC, ont été retirées du schéma TOML (AUD-BE-30). Le nombre de locuteurs dépend uniquement du seuil de distance et de la réassignation des locuteurs mineurs, conformément aux fixtures de parité.
 
 ## Commandes
 
@@ -54,6 +56,7 @@ Options utiles : `--force`, `--yamnet`, `--yamnet-fallback`, `--ecapa`, `--mel-m
 
 - Le traitement des vidéos est séquentiel.
 - Le goulot de temps est ECAPA sur `CPUExecutionProvider` (environ 1,8× plus lent que l'ancien pipeline Python qui utilisait OpenVINO).
+- L'AHC utilise une matrice condensée `N(N-1)/2` en `f64` : environ 0,5 Mio pour les 375/378 fenêtres des références 244/245, et environ 215 Mio pour 7 500 fenêtres (une heure de parole). Le coût temps est désormais `O(N²)` au lieu de `O(N³)`.
 - Le détail des mesures et de la parité est dans `docs/lots/LOT-4-STEP3.md`.
 
 ## Références

@@ -9,6 +9,7 @@
 //! `nvidia/*/lib` voisins du runtime explicite sont découverts et préchargés
 //! avant l'initialisation des sessions CUDA.
 
+use super::native_runtime::{cuda_library_dirs, verify_runtime_once};
 use anyhow::{bail, Context, Result};
 use ort::execution_providers::CPUExecutionProvider;
 use ort::session::builder::GraphOptimizationLevel;
@@ -36,6 +37,13 @@ fn describe_runtime(runtime: Option<&Path>) -> String {
 }
 
 pub(crate) fn init_ort(onnxruntime: Option<&Path>) -> Result<()> {
+    if let Some(runtime) = onnxruntime.filter(|path| !path.as_os_str().is_empty()) {
+        verify_runtime_once(runtime, &[], false)?;
+    }
+    init_ort_initialized(onnxruntime)
+}
+
+fn init_ort_initialized(onnxruntime: Option<&Path>) -> Result<()> {
     let requested = normalized_runtime_path(onnxruntime);
     let record = ORT_INIT.get_or_init(|| {
         let result = if let Some(runtime) = onnxruntime {
@@ -67,35 +75,6 @@ pub(crate) fn init_ort(onnxruntime: Option<&Path>) -> Result<()> {
     Ok(())
 }
 
-fn cuda_library_dirs(
-    onnxruntime: Option<&Path>,
-    cuda_lib_dirs: &[PathBuf],
-    auto_cuda_libs: bool,
-) -> Vec<PathBuf> {
-    let mut dirs = Vec::new();
-    let mut seen = HashSet::new();
-    if let Some(runtime) = onnxruntime {
-        if let Some(parent) = runtime.parent() {
-            if seen.insert(parent.to_path_buf()) {
-                dirs.push(parent.to_path_buf());
-            }
-        }
-        if auto_cuda_libs {
-            for dir in discover_nvidia_libs(runtime) {
-                if seen.insert(dir.clone()) {
-                    dirs.push(dir);
-                }
-            }
-        }
-    }
-    for dir in cuda_lib_dirs {
-        if seen.insert(dir.clone()) {
-            dirs.push(dir.clone());
-        }
-    }
-    dirs
-}
-
 /// Prépare les bibliothèques CUDA puis initialise ONNX Runtime. Sans effet
 /// GPU quand `cuda == false` (chemin CPU historique).
 pub(crate) fn init_ort_with_cuda(
@@ -106,6 +85,9 @@ pub(crate) fn init_ort_with_cuda(
 ) -> Result<()> {
     if cuda {
         let dirs = cuda_library_dirs(onnxruntime, cuda_lib_dirs, auto_cuda_libs);
+        if let Some(runtime) = onnxruntime.filter(|path| !path.as_os_str().is_empty()) {
+            verify_runtime_once(runtime, &dirs, true)?;
+        }
         preload_cuda_libraries_once(&dirs);
     }
     init_ort(onnxruntime)
@@ -236,27 +218,6 @@ fn preload_cuda_libraries_once(dirs: &[PathBuf]) {
 #[cfg(not(unix))]
 fn preload_cuda_libraries_once(_dirs: &[PathBuf]) {}
 
-fn discover_nvidia_libs(runtime: &Path) -> Vec<PathBuf> {
-    let mut dirs = Vec::new();
-    for ancestor in runtime.ancestors() {
-        if ancestor.file_name().and_then(|name| name.to_str()) != Some("site-packages") {
-            continue;
-        }
-        let nvidia = ancestor.join("nvidia");
-        let Ok(entries) = std::fs::read_dir(&nvidia) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            let lib = entry.path().join("lib");
-            if lib.is_dir() {
-                dirs.push(lib);
-            }
-        }
-        break;
-    }
-    dirs
-}
-
 pub(crate) fn cpu_session(
     model: &Path,
     onnxruntime: Option<&Path>,
@@ -282,6 +243,7 @@ pub(crate) fn cpu_session(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::vision::native_runtime::discover_nvidia_libs;
 
     #[test]
     fn discover_nvidia_libs_only_reads_site_packages_siblings() {
@@ -304,6 +266,15 @@ mod tests {
         );
         assert_eq!(dirs, vec![capi, extra]);
         assert!(cuda_library_dirs(None, &[], false).is_empty());
+    }
+
+    #[test]
+    fn init_ort_rejects_tampered_runtime_before_loading() {
+        let temp = tempfile::tempdir().unwrap();
+        let runtime = temp.path().join("libonnxruntime.so.1.23.2");
+        std::fs::write(&runtime, b"not-a-runtime").unwrap();
+        let error = init_ort(Some(&runtime)).unwrap_err().to_string();
+        assert!(error.contains("taille non conforme"), "{error}");
     }
 
     #[test]

@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Instant;
 
-use workflow_tpu::Session;
+use workflow_tpu::{Session, EDGETPU_APEX_PCI, EDGETPU_APEX_USB};
 
 struct Args {
     tflite: PathBuf,
@@ -17,6 +17,7 @@ struct Args {
     iterations: usize,
     warmup: usize,
     threads: i32,
+    device: String,
 }
 
 fn main() -> ExitCode {
@@ -32,7 +33,24 @@ fn main() -> ExitCode {
 fn run() -> Result<(), Box<dyn Error>> {
     let args = parse_args()?;
 
-    let mut session = Session::open(&args.model, &args.tflite, &args.edgetpu, args.threads)?;
+    let mut session = match args.device.as_str() {
+        "auto" => Session::open(&args.model, &args.tflite, &args.edgetpu, args.threads)?,
+        "pcie" | "pci" => Session::open_with_device(
+            &args.model,
+            &args.tflite,
+            &args.edgetpu,
+            args.threads,
+            EDGETPU_APEX_PCI,
+        )?,
+        "usb" => Session::open_with_device(
+            &args.model,
+            &args.tflite,
+            &args.edgetpu,
+            args.threads,
+            EDGETPU_APEX_USB,
+        )?,
+        other => return Err(format!("--edgetpu-device invalide: {other}").into()),
+    };
 
     println!("model={}", args.model.display());
     println!(
@@ -40,6 +58,17 @@ fn run() -> Result<(), Box<dyn Error>> {
         session
             .edgetpu_version()
             .unwrap_or_else(|| "inconnue".to_string())
+    );
+    println!(
+        "edgetpu_device={}",
+        session
+            .edgetpu_device_type()
+            .map(|device| if device == EDGETPU_APEX_USB {
+                "usb"
+            } else {
+                "pcie"
+            })
+            .unwrap_or("inconnu")
     );
     println!("devices={:?}", session.device_paths());
     print_specs("input", session.input_specs());
@@ -154,6 +183,7 @@ fn parse_args() -> Result<Args, Box<dyn Error>> {
         iterations: 100,
         warmup: 5,
         threads: 1,
+        device: "auto".into(),
     };
 
     let mut iter = env::args().skip(1);
@@ -168,6 +198,7 @@ fn parse_args() -> Result<Args, Box<dyn Error>> {
             "--iterations" => args.iterations = parse_usize(&mut iter, &flag)?,
             "--warmup" => args.warmup = parse_usize(&mut iter, &flag)?,
             "--threads" => args.threads = parse_i32(&mut iter, &flag)?,
+            "--edgetpu-device" => args.device = next_value(&mut iter, &flag)?,
             "--help" | "-h" => {
                 print_usage();
                 std::process::exit(0);
@@ -220,6 +251,7 @@ fn print_usage() {
          --compare <fichier brut>           compare avec une reference\n\
          --iterations <n>                   defaut: 100\n\
          --warmup <n>                       defaut: 5\n\
-         --threads <n>                      defaut: 1"
+         --threads <n>                      defaut: 1\n\
+         --edgetpu-device <auto|pcie|usb>   defaut: auto"
     );
 }

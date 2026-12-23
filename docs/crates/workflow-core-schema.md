@@ -6,10 +6,11 @@
 
 | Module (`crates/workflow-core/src/`) | Responsabilité |
 | --- | --- |
-| `config.rs` | Structures TOML typées (`#[serde(default, deny_unknown_fields)]`), lecture des surcharges `WORKFLOW_*` et validation (`worker_token`, `allow_remote` + `reverse_proxy_auth`, bornes numériques, `step1_source_dir`) |
-| `paths.rs` | `ResolvedPaths` dérivant `projects`, `archives`, `logs`, `downloads` et `history_db` depuis `paths.base` quand omis |
-| `isolation.rs` | `validate_isolation` : canonicalise et exige que `history_db`, `projects`, `archives`, `logs` et `downloads` restent sous `paths.base` |
-| `fsutil.rs` | `write_atomic` (temporaire voisin + `sync_all` + `rename` + fsync parent) |
+| `config.rs` | Structures TOML typées (`#[serde(default, deny_unknown_fields)]`), lecture des surcharges `WORKFLOW_*`, validation (`worker_token`, `allow_remote` + `reverse_proxy_auth`, bornes numériques, `step1_source_dir`) et `resolved_paths()` : les chemins relatifs sont résolus par rapport à `server.workdir` et `email_proxy.db` est intégré aux chemins résolus |
+| `csv.rs` | `split_csv_line` partagé (RFC 4180 : guillemets, virgules et guillemets doublés) avec retrait du BOM UTF-8 |
+| `paths.rs` | `ResolvedPaths` dérivant `projects`, `archives`, `logs`, `downloads`, `history_db` et `email_db` depuis `paths.base` quand omis, avec résolution relative optionnelle depuis `server.workdir` |
+| `isolation.rs` | `validate_isolation` : canonicalise sans créer de répertoire et exige que `history_db`, `email_db`, `projects`, `archives`, `logs` et `downloads` restent sous `paths.base` |
+| `fsutil.rs` | `hidden_temp_path` (PID + séquence atomique), `create_hidden_temp` (`create_new`), `write_atomic` (`sync_all` + `rename` + fsync parent) |
 | `lock.rs` | `HardwareLock` (`flock` via `fs2` + PID inscrit pour diagnostic) |
 | `mission.rs` | `ClientMission`, `VideoInstruction`, normalisation NBSP/apostrophes/accents (`filename_key`), `SdmTemplateIndex` exigeant un match unique `(lot, titre)` sur les lots réutilisés (D-090) |
 | `error.rs` | `ConfigError` (`thiserror`) |
@@ -17,6 +18,8 @@
 ### Subtilité d'isolation (`WORKFLOW_PATHS_BASE`)
 
 `WORKFLOW_PATHS_BASE` ne remplace que `paths.base`. Les chemins laissés omis dans `config/config.toml` suivent automatiquement ; en revanche, une clé explicite (`paths.projects`, `paths.downloads`, etc.) conserve sa priorité. Pour tout test isolé, utilise un TOML temporaire complet plutôt que la seule variable d'environnement.
+
+Les chemins relatifs du TOML (`paths.mission_overlays`, `paths.models`, `steps.step8.panel_jsx`, `panel_config`, etc.) sont résolus par rapport à `server.workdir`, pas au répertoire courant : `workflow-cli --config /home/kidpixel/workflow-rs/config/config.toml ...` fonctionne depuis `/tmp`. `email_proxy.db` vide ou relatif reste sous `paths.base` ; un chemin explicite hors base est refusé par `validate_isolation`. La validation est pure : `config check` et `config show` ne créent aucun répertoire.
 
 ## `workflow-schema`
 
@@ -42,6 +45,7 @@ Le workspace active `serde_json = { version = "1", features = ["preserve_order"]
 cargo test -p workflow-core -p workflow-schema
 cargo run -p workflow-cli -- config check
 cargo run -p workflow-cli -- config show
+./target/release/workflow-cli --config config/config.toml config verify-native
 ```
 
 ## Références

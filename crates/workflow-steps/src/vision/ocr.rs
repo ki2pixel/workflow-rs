@@ -32,6 +32,9 @@ const DET_MAX_CANDIDATES: usize = 1000;
 
 const REC_HEIGHT: usize = 48;
 const REC_BASE_WIDTH: usize = 320;
+/// Plafond de largeur du tenseur CTC : borne la mémoire du lot (≈ 7 Mio pour
+/// 6 boîtes) et la latence sur les boîtes très larges et fines.
+const REC_MAX_WIDTH: usize = 2048;
 const REC_BATCH: usize = 6;
 
 #[derive(Debug, Clone, Copy)]
@@ -59,40 +62,28 @@ fn build_session(model: &Path, config: &OcrSessionConfig<'_>) -> Result<Session>
         config.cuda_lib_dirs,
         config.auto_cuda_libs,
     )?;
-    let attempt = (|| -> Result<Session> {
-        let mut builder = Session::builder()?
-            .with_optimization_level(GraphOptimizationLevel::Level3)?
-            .with_parallel_execution(false)?
-            .with_memory_pattern(false)?
-            .with_execution_providers([
-                CUDAExecutionProvider::default()
-                    .with_device_id(0)
-                    .with_conv_algorithm_search(CuDNNConvAlgorithmSearch::Heuristic)
-                    .with_tf32(false)
-                    .build()
-                    .error_on_failure(),
-                CPUExecutionProvider::default().build(),
-            ])
-            .context("enregistrement des execution providers ONNX Runtime")?;
-        if let Some(threads) = config.intra_threads {
-            builder = builder
-                .with_intra_threads(threads.max(1))
-                .context("configuration des threads intra-op ONNX")?;
-        }
-        builder
-            .commit_from_file(model)
-            .with_context(|| format!("ouverture du modèle ONNX {}", model.display()))
-    })();
-    match attempt {
-        Ok(session) => Ok(session),
-        Err(error) => {
-            tracing::warn!(
-                error = %error,
-                "OCR A2: provider CUDA indisponible, repli de la session sur le CPU"
-            );
-            cpu_session(model, config.onnxruntime, config.intra_threads)
-        }
+    let mut builder = Session::builder()?
+        .with_optimization_level(GraphOptimizationLevel::Level3)?
+        .with_parallel_execution(false)?
+        .with_memory_pattern(false)?
+        .with_execution_providers([
+            CUDAExecutionProvider::default()
+                .with_device_id(0)
+                .with_conv_algorithm_search(CuDNNConvAlgorithmSearch::Heuristic)
+                .with_tf32(false)
+                .build()
+                .error_on_failure(),
+            CPUExecutionProvider::default().build(),
+        ])
+        .context("enregistrement des execution providers ONNX Runtime")?;
+    if let Some(threads) = config.intra_threads {
+        builder = builder
+            .with_intra_threads(threads.max(1))
+            .context("configuration des threads intra-op ONNX")?;
     }
+    builder
+        .commit_from_file(model)
+        .with_context(|| format!("ouverture du modèle ONNX {}", model.display()))
 }
 
 pub(crate) struct DetEngine {
@@ -172,40 +163,71 @@ impl DetEngine {
             .collect::<Vec<_>>();
         let mask = dilate(&mask, width, height);
         let components = components(&mask, width, height);
-        let scale_x = image.width as f64 / width as f64;
-        let scale_y = image.height as f64 / height as f64;
-        let mut boxes = Vec::new();
-        for component in components.into_iter().take(DET_MAX_CANDIDATES) {
-            let box_width = component.width as f64;
-            let box_height = component.height as f64;
-            if box_width.min(box_height) < DET_MIN_SIZE {
-                continue;
-            }
-            let score = box_score(prob, width, &component);
-            if score < DET_BOX_THRESH {
-                continue;
-            }
-            let distance =
-                box_width * box_height * DET_UNCLIP_RATIO / (2.0 * (box_width + box_height));
-            let x1 = round_half_even((component.x0 as f64 - distance) * scale_x)
-                .clamp(0.0, image.width as f64 - 1.0) as i64;
-            let y1 = round_half_even((component.y0 as f64 - distance) * scale_y)
-                .clamp(0.0, image.height as f64 - 1.0) as i64;
-            let x2 = round_half_even((component.x0 as f64 + box_width + distance) * scale_x)
-                .clamp(0.0, image.width as f64 - 1.0) as i64;
-            let y2 = round_half_even((component.y0 as f64 + box_height + distance) * scale_y)
-                .clamp(0.0, image.height as f64 - 1.0) as i64;
-            // `filter_det_res` de RapidOCR écarte les boîtes scalées dont un
-            // côté fait 3 px ou moins.
-            if x2 - x1 <= 3 || y2 - y1 <= 3 {
-                continue;
-            }
-            boxes.push(DetBox {
-                bbox: [x1, y1, x2, y2],
-            });
-        }
-        Ok(boxes)
+        Ok(boxes_from_components(
+            components,
+            prob,
+            width,
+            height,
+            image.width,
+            image.height,
+        ))
     }
+}
+
+/// Filtre les composantes puis plafonne le nombre de boîtes retenues : le
+/// plafond ne doit jamais être consommé par des composantes de bruit écartées
+/// par `DET_MIN_SIZE`.
+fn boxes_from_components(
+    components: Vec<Component>,
+    prob: &[f32],
+    width: usize,
+    height: usize,
+    image_width: usize,
+    image_height: usize,
+) -> Vec<DetBox> {
+    let scale_x = image_width as f64 / width as f64;
+    let scale_y = image_height as f64 / height as f64;
+    let mut boxes = Vec::new();
+    for component in components {
+        if boxes.len() >= DET_MAX_CANDIDATES {
+            break;
+        }
+        let box_width = component.width as f64;
+        let box_height = component.height as f64;
+        if box_width.min(box_height) < DET_MIN_SIZE {
+            continue;
+        }
+        let score = box_score(prob, width, &component);
+        if score < DET_BOX_THRESH {
+            continue;
+        }
+        let distance = box_width * box_height * DET_UNCLIP_RATIO / (2.0 * (box_width + box_height));
+        let x1 = round_half_even((component.x0 as f64 - distance) * scale_x)
+            .clamp(0.0, image_width as f64 - 1.0) as i64;
+        let y1 = round_half_even((component.y0 as f64 - distance) * scale_y)
+            .clamp(0.0, image_height as f64 - 1.0) as i64;
+        let x2 = round_half_even((component.x0 as f64 + box_width + distance) * scale_x)
+            .clamp(0.0, image_width as f64 - 1.0) as i64;
+        let y2 = round_half_even((component.y0 as f64 + box_height + distance) * scale_y)
+            .clamp(0.0, image_height as f64 - 1.0) as i64;
+        // `filter_det_res` de RapidOCR écarte les boîtes scalées dont un
+        // côté fait 3 px ou moins.
+        if x2 - x1 <= 3 || y2 - y1 <= 3 {
+            continue;
+        }
+        boxes.push(DetBox {
+            bbox: [x1, y1, x2, y2],
+        });
+    }
+    boxes
+}
+
+fn rec_target_width(ratios: &[f64]) -> usize {
+    let max_ratio = ratios
+        .iter()
+        .copied()
+        .fold(REC_BASE_WIDTH as f64 / REC_HEIGHT as f64, f64::max);
+    ((REC_HEIGHT as f64 * max_ratio) as usize).clamp(REC_BASE_WIDTH, REC_MAX_WIDTH)
 }
 
 fn det_input_size(width: usize, height: usize) -> (usize, usize) {
@@ -412,11 +434,7 @@ impl RecEngine {
             // calcule par paquet de `REC_BATCH` pour borner la mémoire. Les
             // boîtes plus étroites sont complétées par des zéros, comme un
             // padding après normalisation.
-            let max_ratio = ratios
-                .iter()
-                .copied()
-                .fold(REC_BASE_WIDTH as f64 / REC_HEIGHT as f64, f64::max);
-            let target_width = (REC_HEIGHT as f64 * max_ratio) as usize;
+            let target_width = rec_target_width(&ratios);
             let mut batch = vec![0.0f32; chunk.len() * 3 * REC_HEIGHT * target_width];
             for (index, det_box) in chunk.iter().enumerate() {
                 let resized_width =
@@ -586,5 +604,51 @@ mod tests {
         mask[10] = true;
         let components = components(&mask, 4, 4);
         assert_eq!(components.len(), 2);
+    }
+
+    #[test]
+    fn det_cap_applies_after_size_filtering() {
+        let mut components = Vec::new();
+        for _ in 0..DET_MAX_CANDIDATES + 10 {
+            components.push(Component {
+                x0: 0,
+                y0: 0,
+                width: 1,
+                height: 1,
+            });
+        }
+        components.push(Component {
+            x0: 0,
+            y0: 0,
+            width: 10,
+            height: 10,
+        });
+        let prob = vec![1.0f32; 20 * 20];
+        let boxes = boxes_from_components(components, &prob, 20, 20, 20, 20);
+        assert_eq!(boxes.len(), 1);
+    }
+
+    #[test]
+    fn det_cap_limits_kept_boxes() {
+        let components = (0..DET_MAX_CANDIDATES + 5)
+            .map(|_| Component {
+                x0: 0,
+                y0: 0,
+                width: 10,
+                height: 10,
+            })
+            .collect();
+        let prob = vec![1.0f32; 20 * 20];
+        let boxes = boxes_from_components(components, &prob, 20, 20, 20, 20);
+        assert_eq!(boxes.len(), DET_MAX_CANDIDATES);
+    }
+
+    #[test]
+    fn rec_target_width_is_bounded() {
+        assert_eq!(rec_target_width(&[]), REC_BASE_WIDTH);
+        assert_eq!(rec_target_width(&[1.0]), REC_BASE_WIDTH);
+        assert_eq!(rec_target_width(&[20.0]), 960);
+        assert_eq!(rec_target_width(&[1000.0]), REC_MAX_WIDTH);
+        assert_eq!(rec_target_width(&[1000.0, 2.0]), REC_MAX_WIDTH);
     }
 }

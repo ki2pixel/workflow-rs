@@ -9,7 +9,7 @@ use crate::error::StepError;
 use crate::value::{as_i64_loose, json_number};
 use serde::de::{DeserializeSeed, Error as DeError, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
-use serde_json::{Map, Number, Value};
+use serde_json::{Map, Value};
 use std::fmt;
 use std::fs::{self, File};
 use std::io::{self, BufReader, BufWriter, Seek, SeekFrom, Write};
@@ -50,33 +50,216 @@ struct FastFrame {
     #[serde(default)]
     frame: Value,
     #[serde(default)]
-    tracked_objects: Option<Vec<FastObject>>,
+    tracked_objects: FastTrackedObjects,
 }
 
-#[derive(Debug, Default, Deserialize)]
+/// Liste d'objets suivis tolérante aux types rencontrés dans les JSON bruts,
+/// alignée sur le chemin lent (`Value`) : une valeur non tableau est ignorée
+/// et les éléments non objets sont écartés.
+#[derive(Debug, Default)]
+struct FastTrackedObjects(Vec<FastObject>);
+
+impl<'de> Deserialize<'de> for FastTrackedObjects {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        struct TrackedObjectsVisitor;
+
+        impl<'de> Visitor<'de> for TrackedObjectsVisitor {
+            type Value = FastTrackedObjects;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+                formatter.write_str("une liste d'objets suivis ou une valeur ignorée")
+            }
+
+            fn visit_seq<A>(self, mut sequence: A) -> Result<FastTrackedObjects, A::Error>
+            where
+                A: SeqAccess<'de>,
+            {
+                let mut objects = Vec::new();
+                while let Some(object) = sequence.next_element::<FastObject>()? {
+                    if object.present {
+                        objects.push(object);
+                    }
+                }
+                Ok(FastTrackedObjects(objects))
+            }
+
+            fn visit_map<A>(self, mut map: A) -> Result<FastTrackedObjects, A::Error>
+            where
+                A: MapAccess<'de>,
+            {
+                while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
+                Ok(FastTrackedObjects::default())
+            }
+
+            fn visit_unit<E>(self) -> Result<FastTrackedObjects, E> {
+                Ok(FastTrackedObjects::default())
+            }
+
+            fn visit_none<E>(self) -> Result<FastTrackedObjects, E> {
+                Ok(FastTrackedObjects::default())
+            }
+
+            fn visit_some<D>(self, deserializer: D) -> Result<FastTrackedObjects, D::Error>
+            where
+                D: Deserializer<'de>,
+            {
+                deserializer.deserialize_any(self)
+            }
+
+            fn visit_bool<E>(self, _: bool) -> Result<FastTrackedObjects, E> {
+                Ok(FastTrackedObjects::default())
+            }
+
+            fn visit_i64<E>(self, _: i64) -> Result<FastTrackedObjects, E> {
+                Ok(FastTrackedObjects::default())
+            }
+
+            fn visit_u64<E>(self, _: u64) -> Result<FastTrackedObjects, E> {
+                Ok(FastTrackedObjects::default())
+            }
+
+            fn visit_f64<E>(self, _: f64) -> Result<FastTrackedObjects, E> {
+                Ok(FastTrackedObjects::default())
+            }
+
+            fn visit_str<E>(self, _: &str) -> Result<FastTrackedObjects, E> {
+                Ok(FastTrackedObjects::default())
+            }
+
+            fn visit_borrowed_str<E>(self, _: &'de str) -> Result<FastTrackedObjects, E> {
+                Ok(FastTrackedObjects::default())
+            }
+
+            fn visit_string<E>(self, _: String) -> Result<FastTrackedObjects, E> {
+                Ok(FastTrackedObjects::default())
+            }
+        }
+
+        deserializer.deserialize_any(TrackedObjectsVisitor)
+    }
+}
+
+/// Objet suivi du chemin rapide : seuls les champs réduits sont lus, les
+/// autres (dont `blendshapes`) sont ignorés sans allocation. Les valeurs sont
+/// conservées brutes comme dans le chemin lent pour ne pas imposer de type
+/// strict (`id` numérique, nombre sous forme de chaîne, etc.).
+#[derive(Debug, Default)]
 struct FastObject {
-    #[serde(default)]
-    id: Option<String>,
-    #[serde(default)]
-    centroid_x: Option<Number>,
-    #[serde(default)]
-    source: Option<String>,
-    #[serde(default)]
-    label: Option<String>,
-    #[serde(default)]
-    confidence: Option<Number>,
-    #[serde(default)]
-    bbox_width: Option<Number>,
-    #[serde(default)]
-    bbox_height: Option<Number>,
-    #[serde(default)]
+    present: bool,
+    id: Option<Value>,
+    centroid_x: Option<Value>,
+    source: Option<Value>,
+    label: Option<Value>,
+    confidence: Option<Value>,
+    bbox_width: Option<Value>,
+    bbox_height: Option<Value>,
     active_speakers: Option<Value>,
-    #[serde(default)]
     speaking_sources: Option<Value>,
+}
+
+impl<'de> Deserialize<'de> for FastObject {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        struct FastObjectVisitor;
+
+        impl<'de> Visitor<'de> for FastObjectVisitor {
+            type Value = FastObject;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+                formatter.write_str("un objet suivi ou une valeur ignorée")
+            }
+
+            fn visit_map<A>(self, mut map: A) -> Result<FastObject, A::Error>
+            where
+                A: MapAccess<'de>,
+            {
+                let mut object = FastObject {
+                    present: true,
+                    ..FastObject::default()
+                };
+                while let Some(key) = map.next_key::<String>()? {
+                    match key.as_str() {
+                        "id" => object.id = Some(map.next_value()?),
+                        "centroid_x" => object.centroid_x = Some(map.next_value()?),
+                        "source" => object.source = Some(map.next_value()?),
+                        "label" => object.label = Some(map.next_value()?),
+                        "confidence" => object.confidence = Some(map.next_value()?),
+                        "bbox_width" => object.bbox_width = Some(map.next_value()?),
+                        "bbox_height" => object.bbox_height = Some(map.next_value()?),
+                        "active_speakers" => object.active_speakers = Some(map.next_value()?),
+                        "speaking_sources" => object.speaking_sources = Some(map.next_value()?),
+                        _ => {
+                            let _: IgnoredAny = map.next_value()?;
+                        }
+                    }
+                }
+                Ok(object)
+            }
+
+            fn visit_seq<A>(self, mut sequence: A) -> Result<FastObject, A::Error>
+            where
+                A: SeqAccess<'de>,
+            {
+                while sequence.next_element::<IgnoredAny>()?.is_some() {}
+                Ok(FastObject::default())
+            }
+
+            fn visit_unit<E>(self) -> Result<FastObject, E> {
+                Ok(FastObject::default())
+            }
+
+            fn visit_none<E>(self) -> Result<FastObject, E> {
+                Ok(FastObject::default())
+            }
+
+            fn visit_some<D>(self, deserializer: D) -> Result<FastObject, D::Error>
+            where
+                D: Deserializer<'de>,
+            {
+                deserializer.deserialize_any(self)
+            }
+
+            fn visit_bool<E>(self, _: bool) -> Result<FastObject, E> {
+                Ok(FastObject::default())
+            }
+
+            fn visit_i64<E>(self, _: i64) -> Result<FastObject, E> {
+                Ok(FastObject::default())
+            }
+
+            fn visit_u64<E>(self, _: u64) -> Result<FastObject, E> {
+                Ok(FastObject::default())
+            }
+
+            fn visit_f64<E>(self, _: f64) -> Result<FastObject, E> {
+                Ok(FastObject::default())
+            }
+
+            fn visit_str<E>(self, _: &str) -> Result<FastObject, E> {
+                Ok(FastObject::default())
+            }
+
+            fn visit_borrowed_str<E>(self, _: &'de str) -> Result<FastObject, E> {
+                Ok(FastObject::default())
+            }
+
+            fn visit_string<E>(self, _: String) -> Result<FastObject, E> {
+                Ok(FastObject::default())
+            }
+        }
+
+        deserializer.deserialize_any(FastObjectVisitor)
+    }
 }
 
 fn process_fast_object(object: FastObject) -> Value {
     let FastObject {
+        present: _,
         id,
         centroid_x,
         source,
@@ -87,46 +270,23 @@ fn process_fast_object(object: FastObject) -> Value {
         active_speakers,
         speaking_sources,
     } = object;
-
-    let mut new_object = Map::new();
-    new_object.insert("id".into(), id.map_or(Value::Null, Value::String));
-    new_object.insert(
-        "centroid_x".into(),
-        centroid_x.map_or(Value::Null, Value::Number),
-    );
-    new_object.insert("source".into(), source.map_or(Value::Null, Value::String));
-    new_object.insert("label".into(), label.map_or(Value::Null, Value::String));
-    new_object.insert(
-        "confidence".into(),
-        confidence.map_or(Value::Null, Value::Number),
-    );
-
-    let mut active = Value::Array(Vec::new());
-    if let Some(value) = active_speakers {
-        if value.is_array() {
-            active = value;
+    let mut fields = Map::new();
+    for (key, value) in [
+        ("id", id),
+        ("centroid_x", centroid_x),
+        ("source", source),
+        ("label", label),
+        ("confidence", confidence),
+        ("bbox_width", bbox_width),
+        ("bbox_height", bbox_height),
+        ("active_speakers", active_speakers),
+        ("speaking_sources", speaking_sources),
+    ] {
+        if let Some(value) = value {
+            fields.insert(key.into(), value);
         }
     }
-    if let Some(speaking_sources) = speaking_sources.as_ref().and_then(Value::as_object) {
-        if !speaking_sources.is_empty() {
-            if let Some(audio) = speaking_sources.get("audio").and_then(Value::as_object) {
-                if !audio.is_empty() {
-                    active = audio
-                        .get("active_speakers")
-                        .cloned()
-                        .unwrap_or_else(|| Value::Array(Vec::new()));
-                }
-            }
-        }
-    }
-    new_object.insert("active_speakers".into(), active);
-
-    if let (Some(width), Some(height)) = (bbox_width, bbox_height) {
-        new_object.insert("bbox_width".into(), Value::Number(width));
-        new_object.insert("bbox_height".into(), Value::Number(height));
-    }
-
-    Value::Object(new_object)
+    process_tracked_object(&fields)
 }
 
 /// Réduit un fichier vidéo STEP4. Retourne `None` si aucun tableau de frames
@@ -455,7 +615,7 @@ impl FrameSink {
     fn push_fast(&mut self, frame: FastFrame) -> Result<(), StepError> {
         let tracked_objects = frame
             .tracked_objects
-            .unwrap_or_default()
+            .0
             .into_iter()
             .map(process_fast_object)
             .collect();
@@ -532,12 +692,12 @@ fn write_output(
     expression: Option<&Value>,
     temporal: Option<&Value>,
 ) -> Result<(), StepError> {
-    let temp_path = output.with_extension("tmp");
-    let result = (|| -> Result<(), StepError> {
-        let file = File::create(&temp_path).map_err(|source| StepError::Write {
-            path: temp_path.clone(),
+    let (temp_path, file) =
+        workflow_core::fsutil::create_hidden_temp(output).map_err(|source| StepError::Write {
+            path: output.to_path_buf(),
             source,
         })?;
+    let result = (|| -> Result<(), StepError> {
         let mut writer = BufWriter::new(file);
         writer.write_all(b"{")?;
 
@@ -580,7 +740,14 @@ fn write_output(
         }
         writer.write_all(b"}\n")?;
         writer.flush()?;
-        fs::rename(&temp_path, output).map_err(|source| StepError::Write {
+        writer
+            .get_ref()
+            .sync_all()
+            .map_err(|source| StepError::Write {
+                path: temp_path.clone(),
+                source,
+            })?;
+        workflow_core::fsutil::publish(&temp_path, output).map_err(|source| StepError::Write {
             path: output.to_path_buf(),
             source,
         })?;
@@ -681,6 +848,92 @@ mod tests {
         assert_eq!(
             value["tracking_analytics"]["global"]["frames_total"],
             json!(2)
+        );
+    }
+
+    #[test]
+    fn reduce_writes_atomically_and_replaces_existing_output() {
+        let dir = tempfile::tempdir().unwrap();
+        let input = dir.path().join("input.json");
+        let output = dir.path().join("tracking.json");
+        fs::write(&output, b"ancien").unwrap();
+        let payload = json!({
+            "fps": 25.0,
+            "total_frames": 1,
+            "frames": [{"frame": 1, "tracked_objects": []}]
+        });
+        fs::write(&input, serde_json::to_vec(&payload).unwrap()).unwrap();
+
+        reduce_video_file(&input, &output, &VideoOptions::default())
+            .unwrap()
+            .expect("sortie");
+        let value: Value = serde_json::from_slice(&fs::read(&output).unwrap()).unwrap();
+        assert_eq!(value["total_frames"], json!(1));
+        for entry in fs::read_dir(dir.path()).unwrap().flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            assert!(
+                !name.ends_with(".tmp") && !name.contains(".tmp."),
+                "temporaire résiduel: {name}"
+            );
+        }
+    }
+
+    #[test]
+    fn fast_path_matches_value_path_for_loose_types_and_empty_audio() {
+        let dir = tempfile::tempdir().unwrap();
+        let input = dir.path().join("input.json");
+        let payload = json!({
+            "fps": 25.0,
+            "total_frames": 2,
+            "frames": [
+                {
+                    "frame": 1,
+                    "tracked_objects": [
+                        {
+                            "id": "obj_1",
+                            "centroid_x": "12.5",
+                            "source": 7,
+                            "label": false,
+                            "confidence": "0.9",
+                            "bbox_width": "10",
+                            "bbox_height": 20,
+                            "active_speakers": ["A"],
+                            "speaking_sources": {"audio": {}}
+                        },
+                        "pas un objet",
+                        null,
+                        {"id": 42, "centroid_x": 3.5, "confidence": 0.4}
+                    ]
+                },
+                {"frame": 2, "tracked_objects": {"inattendu": true}}
+            ]
+        });
+        fs::write(&input, serde_json::to_vec(&payload).unwrap()).unwrap();
+
+        let fast_output = dir.path().join("fast.json");
+        let slow_output = dir.path().join("slow.json");
+        let fast = VideoOptions::default();
+        let slow = VideoOptions {
+            expression_summary: true,
+            ..VideoOptions::default()
+        };
+        reduce_video_file(&input, &fast_output, &fast).unwrap();
+        reduce_video_file(&input, &slow_output, &slow).unwrap();
+
+        let fast_value: Value = serde_json::from_slice(&fs::read(&fast_output).unwrap()).unwrap();
+        let slow_value: Value = serde_json::from_slice(&fs::read(&slow_output).unwrap()).unwrap();
+        assert_eq!(fast_value, slow_value);
+        assert_eq!(
+            fast_value["frames_analysis"][0]["tracked_objects"][0]["active_speakers"],
+            json!([])
+        );
+        assert_eq!(
+            fast_value["frames_analysis"][0]["tracked_objects"][1]["id"],
+            json!(42)
+        );
+        assert_eq!(
+            fast_value["tracking_analytics"]["objects"]["obj_1"]["avg_confidence"],
+            json!(0.9)
         );
     }
 }

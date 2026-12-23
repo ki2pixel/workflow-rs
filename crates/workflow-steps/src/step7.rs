@@ -18,6 +18,7 @@ use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use tempfile::NamedTempFile;
 use walkdir::WalkDir;
+use workflow_schema::AE_SUFFIX;
 
 const SCENES_SUFFIX: &str = "_scenes.csv";
 const AUDIO_SUFFIX: &str = "_audio.json";
@@ -193,6 +194,9 @@ pub fn find_projects_to_finalize(
             projects.push(path);
         }
     }
+    // L'ordre d'itération de `read_dir` dépend du système de fichiers : le
+    // tri garantit un manifeste STEP7 et un enchaînement STEP8 déterministes.
+    projects.sort();
     Ok(projects)
 }
 
@@ -251,6 +255,23 @@ fn finalize_project(
     options: &Step7Options,
     archive_cache: &mut HashMap<String, PathBuf>,
 ) -> Result<Option<PathBuf>> {
+    // La garde doit précéder tout archivage, copie ou publication : un projet
+    // sous ARCHIVES_DIR ne doit produire aucun effet de bord.
+    let project_abs = project_dir
+        .canonicalize()
+        .unwrap_or_else(|_| project_dir.to_path_buf());
+    let archives_abs = options
+        .archives_dir
+        .canonicalize()
+        .unwrap_or_else(|_| options.archives_dir.clone());
+    if project_dir.starts_with(&options.archives_dir) || project_abs.starts_with(&archives_abs) {
+        tracing::error!(
+            "Refus de finaliser {}: sous ARCHIVES_DIR",
+            project_dir.display()
+        );
+        return Ok(None);
+    }
+
     let synthetic = synthetic_scenes(project_dir, options);
     if !synthetic.is_empty() {
         tracing::info!(
@@ -259,15 +280,19 @@ fn finalize_project(
             project_name
         );
     }
-    if let Err(error) = archive_project_analysis(
+    let archive_ok = match archive_project_analysis(
         project_dir,
         project_name,
         &options.archives_dir,
         archive_cache,
         &synthetic,
     ) {
-        tracing::warn!("Archivage des analyses ignoré pour {project_name}: {error:#}");
-    }
+        Ok(_) => true,
+        Err(error) => {
+            tracing::warn!("Archivage des analyses ignoré pour {project_name}: {error:#}");
+            false
+        }
+    };
 
     let staging = tempfile::Builder::new()
         .prefix("_temp_step7_")
@@ -289,35 +314,21 @@ fn finalize_project(
             tracing::warn!("Restauration des archives ignorée pour {project_name}: {error:#}");
         }
     }
-    write_output_synthetic_scenes(staging_path, &synthetic);
+    let synthetic_ok = write_output_synthetic_scenes(staging_path, &synthetic);
 
     let output_project_dir = publish_staged_directory(staging.keep(), output_root, project_name)?;
 
-    if project_dir.starts_with(&options.archives_dir) {
-        tracing::error!(
-            "Refus de supprimer {}: sous ARCHIVES_DIR",
-            project_dir.display()
-        );
-        return Ok(None);
-    }
-    let project_abs = project_dir
-        .canonicalize()
-        .unwrap_or_else(|_| project_dir.to_path_buf());
-    let archives_abs = options
-        .archives_dir
-        .canonicalize()
-        .unwrap_or_else(|_| options.archives_dir.clone());
-    if project_abs.starts_with(&archives_abs) {
-        tracing::error!(
-            "Refus de supprimer {}: sous ARCHIVES_DIR",
-            project_dir.display()
-        );
-        return Ok(None);
-    }
     if options.delete_source {
-        if let Err(error) = fs::remove_dir_all(project_dir) {
+        if archive_ok && synthetic_ok {
+            if let Err(error) = fs::remove_dir_all(project_dir) {
+                tracing::warn!(
+                    "Suppression de la source {} impossible: {error}",
+                    project_dir.display()
+                );
+            }
+        } else {
             tracing::warn!(
-                "Suppression de la source {} impossible: {error}",
+                "Suppression de la source {} annulée: archivage ou CSV synthétique incomplet",
                 project_dir.display()
             );
         }
@@ -519,6 +530,7 @@ fn normalize_project_docs_structure(project_dir: &Path) -> Result<()> {
             || (extension == "json"
                 && (name.ends_with(AUDIO_SUFFIX)
                     || name.ends_with(TRACKING_SUFFIX)
+                    || name.ends_with(AE_SUFFIX)
                     || video_stems.contains(stem)));
         if !should_move {
             continue;
@@ -594,9 +606,12 @@ fn synthetic_scenes(project_dir: &Path, options: &Step7Options) -> SyntheticMap 
     synthetic
 }
 
-fn write_output_synthetic_scenes(output_project_dir: &Path, synthetic: &SyntheticMap) {
+/// Écrit les CSV mono-segment dans le dossier publié. Retourne `false` dès
+/// qu'une écriture échoue, afin d'interdire la suppression de la source.
+fn write_output_synthetic_scenes(output_project_dir: &Path, synthetic: &SyntheticMap) -> bool {
+    let mut ok = true;
     if synthetic.is_empty() {
-        return;
+        return ok;
     }
     let docs = output_project_dir.join("docs");
     for (video, scenes) in synthetic {
@@ -614,8 +629,10 @@ fn write_output_synthetic_scenes(output_project_dir: &Path, synthetic: &Syntheti
                 "STEP7: écriture du CSV template impossible dans {}: {error:#}",
                 target.display()
             );
+            ok = false;
         }
     }
+    ok
 }
 
 fn archive_project_analysis(
@@ -721,8 +738,8 @@ fn archive_project_analysis(
             "scenes_origin": scenes_origin,
             "copied": {
                 "scenes": scenes_copied.is_some(),
-                "audio": audio.is_some(),
-                "tracking": tracking.is_some(),
+                "audio": audio_copied.is_some(),
+                "tracking": tracking_copied.is_some(),
                 "archived": true,
             },
             "archive_dir": video_archive.to_string_lossy(),
@@ -988,6 +1005,7 @@ mod tests {
         write(&project.join("clip.mp4"), b"video");
         write(&project.join("clip.csv"), b"csv");
         write(&project.join("clip_audio.json"), b"audio");
+        write(&project.join("clip_ae.json"), b"ae");
         write(&project.join("clip.json"), b"tracking");
         write(&project.join("notes.json"), b"notes");
 
@@ -995,8 +1013,151 @@ mod tests {
         assert!(project.join("docs/clip.mp4").exists());
         assert!(project.join("docs/clip.csv").exists());
         assert!(project.join("docs/clip_audio.json").exists());
+        assert!(project.join("docs/clip_ae.json").exists());
         assert!(project.join("docs/clip.json").exists());
         assert!(project.join("notes.json").exists());
+    }
+
+    #[test]
+    fn find_projects_is_deterministically_sorted() {
+        let dir = tempfile::tempdir().unwrap();
+        let work = dir.path().join("work");
+        project(&work, "zeta");
+        project(&work, "alpha");
+        let projects = find_projects_to_finalize(
+            &work,
+            FinalizeMode::Lenient,
+            None,
+            &template::Bypass::default(),
+            Path::new("ffprobe"),
+        )
+        .unwrap();
+        let names: Vec<&str> = projects
+            .iter()
+            .filter_map(|path| path.file_name().and_then(|name| name.to_str()))
+            .collect();
+        assert_eq!(names, vec!["alpha", "zeta"]);
+    }
+
+    #[test]
+    fn archive_details_reflect_copied_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let project = project(dir.path(), "projet");
+        let archives = dir.path().join("archives");
+        let archive_root = dir.path().join("archive-manual");
+        fs::create_dir_all(&archive_root).unwrap();
+        let hash = compute_video_hash(&project.join("clip.mp4")).unwrap();
+        let video_archive = archive_root.join(&hash);
+        // Un dossier au chemin cible fait échouer la copie des artefacts.
+        fs::create_dir_all(video_archive.join("clip_audio.json")).unwrap();
+        fs::create_dir_all(video_archive.join("clip_tracking.json")).unwrap();
+        let mut cache = HashMap::new();
+        cache.insert("projet".to_string(), archive_root);
+
+        let summary =
+            archive_project_analysis(&project, "projet", &archives, &mut cache, &HashMap::new())
+                .unwrap();
+        let copied = &summary.details[0]["copied"];
+        assert_eq!(copied["scenes"], true);
+        assert_eq!(copied["audio"], false);
+        assert_eq!(copied["tracking"], false);
+        let metadata: Value =
+            serde_json::from_slice(&fs::read(video_archive.join("metadata.json")).unwrap())
+                .unwrap();
+        assert!(metadata["copied"]["audio"].is_null());
+        assert!(metadata["copied"]["tracking"].is_null());
+    }
+
+    #[test]
+    fn refuses_project_under_archives_before_any_work() {
+        let dir = tempfile::tempdir().unwrap();
+        let archives = dir.path().join("archives");
+        let project = project(&archives, "projet");
+        let output = dir.path().join("out");
+        let options = Step7Options {
+            work_dir: archives.clone(),
+            output_dir: output.clone(),
+            archives_dir: archives,
+            logs_dir: dir.path().join("logs"),
+            fallback_output_dir: dir.path().join("fallback"),
+            mode: FinalizeMode::Lenient,
+            restore_archives: false,
+            delete_source: true,
+            project_filter: None,
+            bypass: template::Bypass::default(),
+            ffprobe: PathBuf::from("ffprobe"),
+        };
+        let report = finalize_work_dir(&options).unwrap();
+        assert!(report.projects.is_empty());
+        assert_eq!(report.failures, vec!["projet"]);
+        assert!(project.exists());
+        assert!(!output.join("projet").exists());
+    }
+
+    #[test]
+    fn archive_failure_keeps_source_even_with_delete_enabled() {
+        let dir = tempfile::tempdir().unwrap();
+        let work = dir.path().join("work");
+        let project = project(&work, "projet");
+        // Un fichier à la place du dossier d'archives force l'échec d'archivage.
+        let archives = dir.path().join("archives");
+        write(&archives, b"obstacle");
+        let options = Step7Options {
+            work_dir: work,
+            output_dir: dir.path().join("out"),
+            archives_dir: archives,
+            logs_dir: dir.path().join("logs"),
+            fallback_output_dir: dir.path().join("fallback"),
+            mode: FinalizeMode::Lenient,
+            restore_archives: false,
+            delete_source: true,
+            project_filter: None,
+            bypass: template::Bypass::default(),
+            ffprobe: PathBuf::from("ffprobe"),
+        };
+        let report = finalize_work_dir(&options).unwrap();
+        assert_eq!(report.projects.len(), 1);
+        assert!(
+            project.exists(),
+            "source supprimée malgré l'échec d'archivage"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn synthetic_csv_failure_keeps_source_even_with_delete_enabled() {
+        let dir = tempfile::tempdir().unwrap();
+        let work = dir.path().join("work");
+        let project = work.join("340 Camille");
+        let docs = project.join("docs");
+        fs::create_dir_all(docs.join("M6 - SDM - Leslie et Léo.csv")).unwrap();
+        std::fs::write(docs.join("M6 - SDM - Leslie et Léo.mp4"), b"video").unwrap();
+        let ffprobe = dir.path().join("ffprobe");
+        crate::test_support::write_executable(
+            &ffprobe,
+            r#"#!/bin/sh
+printf '%s' '{"streams":[{"codec_type":"video","codec_name":"h264","width":1920,"height":1080,"sample_aspect_ratio":"1:1","avg_frame_rate":"25/1","r_frame_rate":"25/1","nb_frames":"531","duration":"21.240000"}]}'
+"#,
+        );
+        let options = Step7Options {
+            work_dir: work,
+            output_dir: dir.path().join("out"),
+            archives_dir: dir.path().join("archives"),
+            logs_dir: dir.path().join("logs"),
+            fallback_output_dir: dir.path().join("fallback"),
+            mode: FinalizeMode::Lenient,
+            restore_archives: false,
+            delete_source: true,
+            project_filter: None,
+            bypass: template::Bypass::new(&["M6 - SDM - ".to_string()], &[]),
+            ffprobe,
+        };
+        let report = finalize_work_dir(&options).unwrap();
+        assert_eq!(report.projects.len(), 1);
+        assert!(
+            project.exists(),
+            "source supprimée malgré le CSV synthétique"
+        );
     }
 
     #[cfg(unix)]

@@ -14,7 +14,7 @@ use crate::value::{
 use crate::StepError;
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, HashMap};
-use std::fs::{self, File};
+use std::fs;
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 use workflow_schema::round::round_to;
@@ -1262,12 +1262,12 @@ fn read_json(path: &Path) -> Result<Value, StepError> {
 }
 
 fn write_json_atomically(path: &Path, payload: &Value) -> Result<(), StepError> {
-    let temp_path = workflow_core::fsutil::hidden_temp_path(path);
-    let result = (|| -> Result<(), StepError> {
-        let file = File::create(&temp_path).map_err(|source| StepError::Write {
-            path: temp_path.clone(),
+    let (temp_path, file) =
+        workflow_core::fsutil::create_hidden_temp(path).map_err(|source| StepError::Write {
+            path: path.to_path_buf(),
             source,
         })?;
+    let result = (|| -> Result<(), StepError> {
         let mut writer = BufWriter::new(file);
         serde_json::to_writer_pretty(&mut writer, payload)?;
         writer.write_all(b"\n")?;

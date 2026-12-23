@@ -17,8 +17,8 @@ Le pipeline dépend de binaires et de modèles ignorés par git (`assets/models/
 | Modèles `assets/models/` | Poids STEP2, STEP3, STEP4, OCR/DINOv2/YuNet | `assets/models/manifest.toml` |
 | `vendor/libtensorflowlite_c.so` | FFI TFLite C (STEP3/STEP4) | produit par `scripts/build-tflite-c.sh` |
 | `vendor/libedgetpu.so.1` + `/dev/apex_0` | Coral Edge TPU (STEP3/STEP4) | `ls -l /dev/apex_0` |
-| `vendor/libonnxruntime.so.1.23.2` | ECAPA (STEP3) et repli CPU de l'OCR A2 | `config/config.toml` |
-| Runtime ONNX Runtime 1.23 CUDA | STEP2 TransNetV2 et OCR A2 CUDA (D-087) | `/mnt/venv_ext4/transnet_cv5_env/lib/python3.11/...` |
+| `vendor/libonnxruntime.so.1.23.2` | ECAPA (STEP3) et repli CPU de l'OCR A2 | `assets/models/native/manifest.toml`, `config verify-native` |
+| Runtime ONNX Runtime 1.23 CUDA | STEP2 TransNetV2 et OCR A2 CUDA (D-087) | `/mnt/venv_ext4/transnet_cv5_env/lib/python3.11/...` et manifeste natif |
 | `assets/mission_overlays/` | Banque centrale de repli A7 (PNG versionnés, MOV ignorés) | `docs/lots/LOT-12.2-BANQUE-CENTRALE.md` |
 
 Sur une machine neuve, `assets/models/` peut être repeuplé en extrayant l'archive legacy `/home/kidpixel/workflow_mediapipe.zip` puis en exécutant l'outil gelé :
@@ -53,7 +53,15 @@ Sans secrets (lecture et validation du TOML et de l'isolation `paths.base`) :
 cargo run -p workflow-cli -- config check
 ```
 
-Préflight complet (secrets, outils, bibliothèques TPU, port `5019`, source STEP1) :
+Vérification des empreintes SHA-256 des bibliothèques natives ONNX Runtime/CUDA/cuDNN (runtime GPU, providers, paquets `nvidia/*`, runtime CPU) :
+
+```sh
+./target/release/workflow-cli --config config/config.toml config verify-native
+```
+
+Cette vérification est aussi exécutée par le préflight complet ; elle lit ~4 Gio et prend quelques secondes en `--release`.
+
+Préflight complet (secrets, outils, bibliothèques TPU, port `5019`, source STEP1, manifeste natif) :
 
 ```sh
 set -a; source config/launcher.env; set +a
@@ -90,6 +98,7 @@ Pour un usage poste de travail, `./scripts/start-rust.sh` (lancé par `~/Bureau/
 
 ## Pour aller plus loin
 
+- Dépendances natives, manifeste SHA-256 et politique `ort`/CI : `docs/exploitation/DEPENDANCES-NATIVES.md`
 - Architecture du workspace : `docs/guide/architecture.md`
 - Référence des commandes CLI : `docs/guide/cli.md`
 - Flux des étapes : `docs/pipeline/00-vue-ensemble.md`

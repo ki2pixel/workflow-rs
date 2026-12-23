@@ -14,7 +14,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 const FPS_TOLERANCE: f64 = 0.1;
 const TARGET_WIDTH: u32 = 1920;
@@ -23,7 +23,6 @@ const VIDEO_EXTENSIONS: [&str; 7] = ["mp4", "mov", "avi", "mkv", "webm", "flv", 
 const DEINTERLACE_FILTER: &str = "yadif";
 const INTERLACE_PROBE_SECONDS: u32 = 1;
 const AUDIO_COPY_CODECS: [&str; 3] = ["aac", "mp3", "ac3"];
-const TEMP_SUFFIX: &str = ".temp_normalize.mp4";
 const SKIP_NAME_TOKENS: [&str; 4] = [
     "_temp_conversion",
     "_converted",
@@ -31,6 +30,23 @@ const SKIP_NAME_TOKENS: [&str; 4] = [
     ".temp_normalize",
 ];
 const MAX_PROBE_WORKERS: usize = 10;
+
+static TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(0);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum NormalizeOutcome {
+    Success,
+    /// L'encodage GPU a échoué avant publication : un essai CPU est utile.
+    GpuFailed,
+    /// Échec non réessayable (collision de nom, I/O, source invalide...).
+    Failed,
+}
+
+impl NormalizeOutcome {
+    fn is_success(self) -> bool {
+        matches!(self, Self::Success)
+    }
+}
 
 #[derive(Debug, Clone)]
 pub struct VideoInfo {
@@ -410,13 +426,22 @@ pub fn normalize_video(
     use_gpu: bool,
     logger: &RunLogger,
 ) -> bool {
+    normalize_video_inner(info, options, use_gpu, logger).is_success()
+}
+
+fn normalize_video_inner(
+    info: &VideoInfo,
+    options: &Step1Options,
+    use_gpu: bool,
+    logger: &RunLogger,
+) -> NormalizeOutcome {
     let video_path = &info.path;
     if let Some(error) = &info.error {
         logger.line(format!(
             "Normalisation impossible pour {}: {error}",
             video_path.display()
         ));
-        return false;
+        return NormalizeOutcome::Failed;
     }
     if is_preserved_media_with(
         video_path,
@@ -428,13 +453,22 @@ pub fn normalize_video(
             "Média .mov préservé ignoré par le worker: {}",
             video_path.display()
         ));
-        return true;
+        return NormalizeOutcome::Success;
     }
 
     let interlaced = info.interlaced == Some(true);
     let use_gpu = use_gpu && !interlaced;
     let worker_type = if use_gpu { "GPU" } else { "CPU" };
-    let temp_output_path = with_suffix(video_path, TEMP_SUFFIX);
+    let final_destination = video_path.with_extension("mp4");
+    if final_destination != *video_path && final_destination.exists() {
+        logger.line(format!(
+            "Collision de nom pour {} : {} existe déjà, aucun écrasement (fichier laissé en échec).",
+            video_path.display(),
+            final_destination.display()
+        ));
+        return NormalizeOutcome::Failed;
+    }
+    let temp_output_path = temp_output_path(video_path);
 
     let fps_label = info
         .fps
@@ -538,7 +572,11 @@ pub fn normalize_video(
                 String::from_utf8_lossy(&output.stderr).trim()
             ));
             remove_if_exists(&temp_output_path);
-            return false;
+            return if use_gpu {
+                NormalizeOutcome::GpuFailed
+            } else {
+                NormalizeOutcome::Failed
+            };
         }
         Err(error) => {
             logger.line(format!(
@@ -546,11 +584,10 @@ pub fn normalize_video(
                 video_path.display()
             ));
             remove_if_exists(&temp_output_path);
-            return false;
+            return NormalizeOutcome::Failed;
         }
     }
 
-    let final_destination = video_path.with_extension("mp4");
     if final_destination != *video_path && final_destination.exists() {
         logger.line(format!(
             "Collision de nom pour {} : {} existe déjà, aucun écrasement (fichier laissé en échec).",
@@ -558,7 +595,7 @@ pub fn normalize_video(
             final_destination.display()
         ));
         remove_if_exists(&temp_output_path);
-        return false;
+        return NormalizeOutcome::Failed;
     }
     if let Err(error) = commit_normalized_output(video_path, &temp_output_path, &final_destination)
     {
@@ -568,7 +605,7 @@ pub fn normalize_video(
             final_destination.display()
         ));
         remove_if_exists(&temp_output_path);
-        return false;
+        return NormalizeOutcome::Failed;
     }
     logger.line(format!(
         "Succès ({worker_type}): {} normalisée (MP4/H.264/{}x{}/{:.1} fps).",
@@ -577,7 +614,7 @@ pub fn normalize_video(
         TARGET_HEIGHT,
         options.fps
     ));
-    true
+    NormalizeOutcome::Success
 }
 
 pub fn normalize_video_with_fallback(
@@ -588,14 +625,17 @@ pub fn normalize_video_with_fallback(
     if !options.use_gpu {
         return normalize_video(info, options, false, logger);
     }
-    if normalize_video(info, options, true, logger) {
-        return true;
+    match normalize_video_inner(info, options, true, logger) {
+        NormalizeOutcome::Success => true,
+        NormalizeOutcome::Failed => false,
+        NormalizeOutcome::GpuFailed => {
+            logger.line(format!(
+                "Fallback CPU déclenché pour {}",
+                info.path.display()
+            ));
+            normalize_video(info, options, false, logger)
+        }
     }
-    logger.line(format!(
-        "Fallback CPU déclenché pour {}",
-        info.path.display()
-    ));
-    normalize_video(info, options, false, logger)
 }
 
 pub fn normalize_videos_in(
@@ -728,10 +768,20 @@ fn analyze_many(paths: &[PathBuf], options: &Step1Options) -> Vec<VideoInfo> {
     }
 }
 
-fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
-    let mut candidate = path.to_path_buf();
-    candidate.set_extension(suffix.trim_start_matches('.'));
-    candidate
+fn temp_output_path(path: &Path) -> PathBuf {
+    let stem = path
+        .file_stem()
+        .map(|value| value.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "video".into());
+    let extension = path
+        .extension()
+        .map(|value| value.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "source".into());
+    let sequence = TEMP_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+    path.with_file_name(format!(
+        "{stem}.{extension}.temp_normalize.{}.{sequence}.mp4",
+        std::process::id()
+    ))
 }
 
 fn remove_if_exists(path: &Path) {
@@ -951,11 +1001,25 @@ mod tests {
     }
 
     #[test]
-    fn suffix_replaces_only_the_extension() {
-        assert_eq!(
-            with_suffix(Path::new("/tmp/clip.avi"), TEMP_SUFFIX),
-            PathBuf::from("/tmp/clip.temp_normalize.mp4")
-        );
+    fn temp_output_path_is_unique_per_source_extension_and_call() {
+        let avi = temp_output_path(Path::new("/tmp/clip.avi"));
+        let mkv = temp_output_path(Path::new("/tmp/clip.mkv"));
+        let avi_again = temp_output_path(Path::new("/tmp/clip.avi"));
+        assert_ne!(avi, mkv);
+        assert_ne!(avi, avi_again);
+        let avi_name = avi.file_name().unwrap().to_string_lossy();
+        assert!(avi_name.contains(".avi.temp_normalize."));
+        assert!(avi_name.ends_with(".mp4"));
+        assert_eq!(avi.parent(), Some(Path::new("/tmp")));
+    }
+
+    fn has_normalize_temp(dir: &Path) -> bool {
+        fs::read_dir(dir).unwrap().flatten().any(|entry| {
+            entry
+                .file_name()
+                .to_string_lossy()
+                .contains(".temp_normalize")
+        })
     }
 
     #[test]
@@ -1042,7 +1106,7 @@ mod tests {
         assert!(normalize_video(&info, &options, false, &logger));
         assert!(temp.path().join("clip.mp4").exists());
         assert!(!video.exists());
-        assert!(!temp.path().join("clip.temp_normalize.mp4").exists());
+        assert!(!has_normalize_temp(temp.path()));
     }
 
     #[cfg(unix)]
@@ -1058,7 +1122,7 @@ mod tests {
         assert!(!normalize_video(&info, &options, false, &logger));
         assert_eq!(fs::read(temp.path().join("clip.mp4")).unwrap(), b"precious");
         assert!(video.exists());
-        assert!(!temp.path().join("clip.temp_normalize.mp4").exists());
+        assert!(!has_normalize_temp(temp.path()));
     }
 
     #[cfg(unix)]
@@ -1072,7 +1136,7 @@ mod tests {
         let logger = RunLogger::new(None);
         assert!(!normalize_video(&info, &options, false, &logger));
         assert!(video.exists());
-        assert!(!temp.path().join("clip.temp_normalize.mp4").exists());
+        assert!(!has_normalize_temp(temp.path()));
     }
 
     #[cfg(unix)]
@@ -1099,7 +1163,7 @@ mod tests {
             "arguments ffmpeg: {args}"
         );
         assert!(temp.path().join("clip.mp4").exists());
-        assert!(!temp.path().join("clip.temp_normalize.mp4").exists());
+        assert!(!has_normalize_temp(temp.path()));
 
         let low = info_with_resolution(
             video.to_str().unwrap(),
@@ -1199,5 +1263,55 @@ esac
             .collect();
         assert_eq!(candidate_names, vec!["clip.avi", "ready.mp4"]);
         assert_eq!(preserved_names, vec!["logo.mov", "m6+.mov"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn collision_does_not_trigger_cpu_fallback() {
+        let temp = tempfile::tempdir().unwrap();
+        let video = temp.path().join("clip.avi");
+        fs::write(&video, b"source").unwrap();
+        fs::write(temp.path().join("clip.mp4"), b"precious").unwrap();
+        let args_file = temp.path().join("ffmpeg-args.txt");
+        let mut options = test_options(&temp, fake_ffmpeg_recording_args(&temp, &args_file));
+        options.use_gpu = true;
+        let info = info(video.to_str().unwrap(), 30.0, "mpeg4", false);
+        let logger = RunLogger::new(None);
+        assert!(!normalize_video_with_fallback(&info, &options, &logger));
+        assert!(
+            !args_file.exists(),
+            "la collision doit être détectée avant tout encodage"
+        );
+        assert_eq!(fs::read(temp.path().join("clip.mp4")).unwrap(), b"precious");
+        assert!(video.exists());
+        assert!(!has_normalize_temp(temp.path()));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn gpu_ffmpeg_failure_still_triggers_one_cpu_fallback() {
+        let temp = tempfile::tempdir().unwrap();
+        let video = temp.path().join("clip.avi");
+        fs::write(&video, b"source").unwrap();
+        let args_file = temp.path().join("ffmpeg-args.txt");
+        let ffmpeg = temp.path().join("fake-ffmpeg-gpu-fail");
+        crate::test_support::write_executable(
+            &ffmpeg,
+            &format!(
+                "#!/bin/sh\nprintf '%s\\n' \"$@\" >> '{}'\ncase \" $* \" in *\" h264_nvenc \"*) exit 1 ;; esac\nfor last; do :; done\nprintf converted > \"$last\"\nexit 0\n",
+                args_file.display()
+            ),
+        );
+        let mut options = test_options(&temp, ffmpeg);
+        options.use_gpu = true;
+        let info = info(video.to_str().unwrap(), 30.0, "mpeg4", false);
+        let logger = RunLogger::new(None);
+        assert!(normalize_video_with_fallback(&info, &options, &logger));
+        let args = fs::read_to_string(&args_file).unwrap();
+        assert_eq!(args.lines().filter(|line| *line == "h264_nvenc").count(), 1);
+        assert_eq!(args.lines().filter(|line| *line == "libx264").count(), 1);
+        assert!(temp.path().join("clip.mp4").exists());
+        assert!(!video.exists());
+        assert!(!has_normalize_temp(temp.path()));
     }
 }

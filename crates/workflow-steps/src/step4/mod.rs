@@ -78,7 +78,8 @@ impl Step4Options {
     pub fn set_device(&mut self, config: &Config, device: ExecutionDevice) {
         self.device = device;
         let step = &config.steps.step4;
-        let models_dir = &config.paths.models;
+        let resolved = config.resolved_paths();
+        let models_dir = &resolved.models;
         let resolve = |path: &Path| -> PathBuf {
             if path.is_absolute() {
                 path.to_path_buf()
@@ -118,7 +119,8 @@ impl Step4Options {
 
     pub fn from_config(config: &Config, input_dir: PathBuf) -> Result<Self> {
         let step = &config.steps.step4;
-        let models_dir = &config.paths.models;
+        let resolved = config.resolved_paths();
+        let models_dir = &resolved.models;
         let resolve = |path: &Path| -> PathBuf {
             if path.is_absolute() {
                 path.to_path_buf()
@@ -190,7 +192,7 @@ impl Step4Options {
             decode_width: step.decode_width,
             decode_height: step.decode_height,
             lock_path: Some(config.hardware.lock_path.clone()),
-            logs_dir: Some(config.paths.resolve().logs.join("step4")),
+            logs_dir: Some(resolved.logs.join("step4")),
             skip_preserved_mov: config.steps.step1.skip_preserved_mov,
             preserved_mov_names,
             allow_partial_speaking: false,

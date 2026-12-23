@@ -100,7 +100,8 @@ pub struct A2OcrOptions {
 ///
 /// Le chargement des modèles PP-OCR est coûteux ; une seule paire det/rec
 /// reste ouverte pour les projets successifs. En CUDA, le verrou matériel
-/// est conservé avec les sessions et relâché après leur destruction.
+/// est conservé avec les sessions et relâché après leur destruction, ou
+/// immédiatement en cas de repli CPU effectif.
 pub(crate) struct A2OcrRuntime {
     options: A2OcrOptions,
     det: Option<DetEngine>,
@@ -118,13 +119,29 @@ impl A2OcrRuntime {
         }
     }
 
+    fn load_engines(&self, device: ExecutionDevice) -> Result<(DetEngine, RecEngine)> {
+        let config = OcrSessionConfig {
+            onnxruntime: self.options.onnxruntime.as_deref(),
+            device,
+            intra_threads: Some(self.options.intra_threads.max(1)),
+            cuda_lib_dirs: &self.options.cuda_lib_dirs,
+            auto_cuda_libs: self.options.auto_cuda_libs,
+        };
+        let det = DetEngine::load_with(&self.options.det_model, &config)?;
+        let rec = RecEngine::load_with(&self.options.rec_model, &config)?;
+        Ok((det, rec))
+    }
+
     fn engines(&mut self) -> Result<(&mut DetEngine, &mut RecEngine)> {
         if self.det.is_none() || self.rec.is_none() {
+            self.det = None;
+            self.rec = None;
             let mut device = self.options.device;
             if device == ExecutionDevice::Cuda {
                 match HardwareLock::acquire(&self.options.hardware_lock, false) {
                     Ok(lock) => self.lock = Some(lock),
                     Err(error) => {
+                        self.lock = None;
                         tracing::warn!(
                             error = %error,
                             "OCR A2: verrou matériel indisponible, repli de la session sur le CPU"
@@ -133,17 +150,22 @@ impl A2OcrRuntime {
                     }
                 }
             }
-            let config = OcrSessionConfig {
-                onnxruntime: self.options.onnxruntime.as_deref(),
-                device,
-                intra_threads: Some(self.options.intra_threads.max(1)),
-                cuda_lib_dirs: &self.options.cuda_lib_dirs,
-                auto_cuda_libs: self.options.auto_cuda_libs,
+            let loaded = match self.load_engines(device) {
+                Ok(loaded) => loaded,
+                Err(error) if device == ExecutionDevice::Cuda => {
+                    tracing::warn!(
+                        error = %error,
+                        "OCR A2: provider CUDA indisponible, repli des sessions sur le CPU"
+                    );
+                    // Les sessions CUDA ont déjà été détruites par l'échec :
+                    // libérer le verrou matériel avant le repli CPU.
+                    self.lock = None;
+                    self.load_engines(ExecutionDevice::Cpu)?
+                }
+                Err(error) => return Err(error),
             };
-            let det = DetEngine::load_with(&self.options.det_model, &config)?;
-            let rec = RecEngine::load_with(&self.options.rec_model, &config)?;
-            self.det = Some(det);
-            self.rec = Some(rec);
+            self.det = Some(loaded.0);
+            self.rec = Some(loaded.1);
         }
         match (self.det.as_mut(), self.rec.as_mut()) {
             (Some(det), Some(rec)) => Ok((det, rec)),
@@ -1967,6 +1989,7 @@ mod tests {
             source: Some("clip.mp4".into()),
             anchor: [960.0, 0.0, 0.0],
             scale,
+            scale_y: scale,
             position: [540.0, 0.0, 0.0],
             position_keys: Vec::new(),
             scale_keys: Vec::new(),

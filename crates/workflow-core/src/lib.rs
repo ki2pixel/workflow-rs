@@ -4,6 +4,7 @@
 //! Voir aussi `docs/crates/workflow-core-schema.md`.
 
 pub mod config;
+pub mod csv;
 pub mod error;
 pub mod fsutil;
 pub mod isolation;
@@ -12,6 +13,7 @@ pub mod mission;
 pub mod paths;
 
 pub use config::{Config, DownloadConfig, EmailProxyConfig, WebhookConfig};
+pub use csv::split_csv_line;
 pub use error::ConfigError;
 pub use isolation::validate_isolation;
 pub use lock::HardwareLock;

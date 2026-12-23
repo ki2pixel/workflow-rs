@@ -3,6 +3,7 @@ use std::path::Path;
 
 use anyhow::{bail, Context, Result};
 use serde_json::{Map, Value};
+use workflow_core::split_csv_line;
 
 #[derive(Debug, Clone)]
 pub struct Segment {
@@ -206,27 +207,6 @@ fn load_segments(video_path: &Path) -> Result<Vec<Segment>> {
     Ok(segments)
 }
 
-fn split_csv_line(line: &str) -> Vec<String> {
-    // Les CSV de production n'utilisent pas de virgules dans les champs
-    // nécessaires ; on conserve néanmoins les guillemets simples.
-    let mut values = Vec::new();
-    let mut current = String::new();
-    let mut quoted = false;
-    for character in line.chars() {
-        match character {
-            '"' => quoted = !quoted,
-            ',' if !quoted => {
-                values.push(std::mem::take(&mut current));
-                continue;
-            }
-            _ => {}
-        }
-        current.push(character);
-    }
-    values.push(current);
-    values
-}
-
 fn load_audio(video_path: &Path) -> Result<Option<HashMap<u64, AudioInfo>>> {
     let stem = video_path
         .file_stem()
@@ -319,6 +299,23 @@ mod tests {
         assert!((result.confidence - 0.35).abs() < 1e-12);
         assert!(result.is_speaking);
         assert_eq!(result.method, "visual_primary");
+    }
+
+    #[test]
+    fn load_segments_accepts_quoted_csv_and_bom() {
+        let directory = tempfile::tempdir().unwrap();
+        let video = directory.path().join("video.mp4");
+        let csv = directory.path().join("video.csv");
+        std::fs::write(
+            &csv,
+            "\u{feff}\"No\",\"Frame In\",\"Frame Out\"\r\n1,\"0\",\"10\"\r\n",
+        )
+        .unwrap();
+        let segments = load_segments(&video).unwrap();
+        assert_eq!(segments.len(), 1);
+        assert_eq!(segments[0].segment_id, 1);
+        assert_eq!(segments[0].frame_start, 0);
+        assert_eq!(segments[0].frame_end, 10);
     }
 
     #[test]

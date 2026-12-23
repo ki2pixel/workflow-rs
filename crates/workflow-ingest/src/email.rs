@@ -7,10 +7,12 @@
 //! `download_history.sqlite3`.
 
 use crate::error::{IngestError, IngestResult};
+use crate::http_safety::{redirect_policy, validate_request_url, PublicOnlyResolver};
 use chrono::{DateTime, Duration, Local, Utc};
+use futures_util::StreamExt;
 use parking_lot::Mutex;
 use reqwest::Client;
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{params, params_from_iter, Connection, OptionalExtension};
 use serde::Serialize;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -23,6 +25,12 @@ use workflow_core::mission::{
 };
 
 const MAX_INDEX_LIMIT: usize = 200;
+/// Plafond d'une réponse JSON du proxy d'emails (index ou détail).
+const MAX_EMAIL_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
+/// Budget global de `sync` avant d'abandonner les détails restants.
+const SYNC_DEADLINE: StdDuration = StdDuration::from_secs(15);
+/// Nombre de timeouts consécutifs déclenchant le coupe-circuit de `sync`.
+const MAX_CONSECUTIVE_TIMEOUTS: usize = 3;
 
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct EmailSyncReport {
@@ -274,23 +282,84 @@ impl EmailMissionStore {
     }
 
     /// Purge les missions reçues avant `retention_days`. 0 désactive.
+    ///
+    /// La sélection ne charge que l'identifiant et la date (jamais les corps)
+    /// et parcourt toute la table, sans limite globale. Les suppressions sont
+    /// regroupées dans une transaction SQLite unique.
     pub fn purge_retention(&self, retention_days: u64) -> IngestResult<usize> {
         if retention_days == 0 {
             return Ok(0);
         }
         let cutoff = Utc::now() - Duration::days(retention_days as i64);
-        let missions = self.list(10_000)?;
-        let mut removed = 0;
-        for mission in missions {
-            let Some(received) = parse_timestamp(&mission.received_at) else {
-                continue;
+        let connection = self.connection.lock();
+        let result = (|| -> rusqlite::Result<usize> {
+            let expired: Vec<String> = {
+                let mut statement =
+                    connection.prepare("SELECT id, received_at FROM email_missions")?;
+                let rows = statement.query_map([], |row| {
+                    Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                })?;
+                let mut expired = Vec::new();
+                for row in rows {
+                    let (id, received_at) = row?;
+                    if parse_timestamp(&received_at).is_some_and(|received| received < cutoff) {
+                        expired.push(id);
+                    }
+                }
+                expired
             };
-            if received < cutoff {
-                self.delete(&mission.id)?;
-                removed += 1;
+            if expired.is_empty() {
+                return Ok(0);
             }
+            let transaction = connection.unchecked_transaction()?;
+            {
+                let mut delete = transaction.prepare("DELETE FROM email_missions WHERE id = ?1")?;
+                for id in &expired {
+                    delete.execute(params![id])?;
+                }
+            }
+            transaction.commit()?;
+            Ok(expired.len())
+        })();
+        result.map_err(|error| IngestError::Message(format!("SQLite email: {error}")))
+    }
+
+    /// Liste les missions hors des lots fournis, bornée par `limit`.
+    /// Utilisé par le repli global A7 pour ne pas relire une seconde fois les
+    /// corps déjà chargés pour les lots courants.
+    pub fn list_excluding_lots(
+        &self,
+        lots: &[u32],
+        limit: usize,
+    ) -> IngestResult<Vec<ClientMission>> {
+        if lots.is_empty() {
+            return self.list(limit);
         }
-        Ok(removed)
+        self.with_connection(|connection| {
+            let placeholders = (1..=lots.len())
+                .map(|index| format!("?{index}"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let limit_index = lots.len() + 1;
+            let sql = format!(
+                "SELECT id, lot, subject, received_at, stored_at, deadline, urgent,
+                        sender_masked, snippet, body_text, body_omitted,
+                        delivery_links_json
+                 FROM email_missions
+                 WHERE lot NOT IN ({placeholders})
+                 ORDER BY received_at DESC, stored_at DESC
+                 LIMIT ?{limit_index}"
+            );
+            let mut values: Vec<i64> = lots.iter().map(|lot| i64::from(*lot)).collect();
+            values.push(limit.max(1) as i64);
+            let mut statement = connection.prepare(&sql)?;
+            let rows = statement.query_map(params_from_iter(values), row_to_mission)?;
+            let mut missions = Vec::new();
+            for row in rows {
+                missions.push(row?);
+            }
+            Ok(missions)
+        })
     }
 }
 
@@ -346,22 +415,30 @@ where
 pub struct EmailProxyClient {
     url: String,
     client: Client,
-    index_cache: Mutex<Option<(Instant, Vec<MissionIndexEntry>)>>,
+    index_cache: Mutex<Option<(Instant, usize, Vec<MissionIndexEntry>)>>,
     cache_ttl: StdDuration,
+    sync_deadline: StdDuration,
 }
 
 impl EmailProxyClient {
     pub fn new(config: &EmailProxyConfig) -> IngestResult<Self> {
+        let url = config.url.trim().trim_end_matches('/').to_string();
+        validate_request_url(&url, false)
+            .map_err(|error| IngestError::Message(format!("email_proxy.url refusée: {error}")))?;
+        let timeout = StdDuration::from_secs(config.timeout_s.max(1));
         let client = Client::builder()
-            .connect_timeout(StdDuration::from_secs(config.timeout_s.max(1)))
-            .timeout(StdDuration::from_secs(config.timeout_s.max(1)))
+            .connect_timeout(timeout)
+            .timeout(timeout)
+            .redirect(redirect_policy(false))
+            .dns_resolver(Arc::new(PublicOnlyResolver))
             .build()
             .map_err(|error| IngestError::Message(format!("client email: {error}")))?;
         Ok(Self {
-            url: config.url.trim().trim_end_matches('/').to_string(),
+            url,
             client,
             index_cache: Mutex::new(None),
             cache_ttl: StdDuration::from_secs(config.cache_ttl_s),
+            sync_deadline: SYNC_DEADLINE,
         })
     }
 
@@ -369,13 +446,13 @@ impl EmailProxyClient {
         &self.url
     }
 
-    /// Index léger, avec cache TTL en mémoire.
+    /// Index léger, avec cache TTL en mémoire clé par limite demandée.
     pub async fn index(&self, limit: usize) -> IngestResult<Vec<MissionIndexEntry>> {
         let limit = limit.clamp(1, MAX_INDEX_LIMIT);
         {
             let cache = self.index_cache.lock();
-            if let Some((fetched_at, entries)) = cache.as_ref() {
-                if fetched_at.elapsed() < self.cache_ttl {
+            if let Some((fetched_at, requested_limit, entries)) = cache.as_ref() {
+                if fetched_at.elapsed() < self.cache_ttl && *requested_limit >= limit {
                     return Ok(entries.iter().take(limit).cloned().collect());
                 }
             }
@@ -387,7 +464,7 @@ impl EmailProxyClient {
             .send()
             .await?;
         let status = response.status();
-        let text = response.text().await?;
+        let text = read_limited_text(response, MAX_EMAIL_RESPONSE_BYTES).await?;
         if !status.is_success() {
             return Err(IngestError::Message(format!(
                 "email_proxy index HTTP {status}: {}",
@@ -396,7 +473,7 @@ impl EmailProxyClient {
         }
         let entries = parse_index_text(&text)?;
         let mut cache = self.index_cache.lock();
-        *cache = Some((Instant::now(), entries.clone()));
+        *cache = Some((Instant::now(), limit, entries.clone()));
         Ok(entries)
     }
 
@@ -412,7 +489,7 @@ impl EmailProxyClient {
             .send()
             .await?;
         let status = response.status();
-        let text = response.text().await?;
+        let text = read_limited_text(response, MAX_EMAIL_RESPONSE_BYTES).await?;
         if !status.is_success() {
             return Err(IngestError::Message(format!(
                 "email_proxy détail HTTP {status}: {}",
@@ -428,19 +505,31 @@ impl EmailProxyClient {
     }
 
     /// Synchronise l'index et les détails absents ou modifiés.
+    ///
+    /// Le parcours est borné par une deadline globale et un coupe-circuit de
+    /// timeouts consécutifs : un proxy dégradé ne bloque pas STEP2/STEP8.
     pub async fn sync(
         &self,
         store: &EmailMissionStore,
         limit: usize,
         force: bool,
     ) -> IngestResult<EmailSyncReport> {
+        let deadline = Instant::now() + self.sync_deadline;
         let entries = self.index(limit).await?;
         let mut report = EmailSyncReport {
             index_entries: entries.len(),
             ..EmailSyncReport::default()
         };
         let now = Local::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, false);
+        let mut consecutive_timeouts = 0usize;
         for entry in &entries {
+            if Instant::now() >= deadline {
+                report.errors.push(format!(
+                    "email: deadline de synchronisation dépassée ({} s)",
+                    self.sync_deadline.as_secs()
+                ));
+                break;
+            }
             if entry.id.trim().is_empty() {
                 report.skipped += 1;
                 continue;
@@ -460,6 +549,7 @@ impl EmailProxyClient {
             }
             match self.detail(&entry.id).await {
                 Ok(mut mission) => {
+                    consecutive_timeouts = 0;
                     if mission.stored_at.is_empty() {
                         mission.stored_at = entry.stored_at.clone();
                     }
@@ -486,7 +576,24 @@ impl EmailProxyClient {
                         }
                     }
                 }
-                Err(error) => report.errors.push(format!("{}: {error}", entry.id)),
+                Err(error) => {
+                    let timed_out = matches!(
+                        &error,
+                        IngestError::Http(http_error) if http_error.is_timeout()
+                    );
+                    report.errors.push(format!("{}: {error}", entry.id));
+                    if timed_out {
+                        consecutive_timeouts += 1;
+                        if consecutive_timeouts >= MAX_CONSECUTIVE_TIMEOUTS {
+                            report.errors.push(format!(
+                                "email: coupe-circuit après {MAX_CONSECUTIVE_TIMEOUTS} timeouts consécutifs"
+                            ));
+                            break;
+                        }
+                    } else {
+                        consecutive_timeouts = 0;
+                    }
+                }
             }
         }
         Ok(report)
@@ -502,6 +609,31 @@ impl EmailProxyClient {
             count => MissionLookup::Ambiguous(count),
         })
     }
+}
+
+/// Lit le corps d'une réponse HTTP en refusant tout dépassement du plafond.
+async fn read_limited_text(response: reqwest::Response, max_bytes: usize) -> IngestResult<String> {
+    if let Some(length) = response.content_length() {
+        if length > max_bytes as u64 {
+            return Err(response_too_large(max_bytes));
+        }
+    }
+    let mut stream = response.bytes_stream();
+    let mut bytes = Vec::new();
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk?;
+        if bytes.len().saturating_add(chunk.len()) > max_bytes {
+            return Err(response_too_large(max_bytes));
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    Ok(String::from_utf8_lossy(&bytes).to_string())
+}
+
+fn response_too_large(max_bytes: usize) -> IngestError {
+    IngestError::Message(format!(
+        "email_proxy: réponse trop volumineuse (> {max_bytes} octets)"
+    ))
 }
 
 pub fn parse_index_text(text: &str) -> IngestResult<Vec<MissionIndexEntry>> {
@@ -690,19 +822,39 @@ fn body_after_headers(text: &str) -> &str {
         .unwrap_or("")
 }
 
+#[derive(Default)]
+struct ExtractedParts {
+    plain: Option<String>,
+    html: Option<String>,
+}
+
+impl ExtractedParts {
+    fn into_text(self) -> String {
+        self.plain
+            .or_else(|| self.html.map(|html| html_to_text(&html)))
+            .unwrap_or_default()
+    }
+}
+
 fn extract_text(content_type: &str, transfer: &str, body: &str) -> String {
-    let lower = content_type.to_lowercase();
+    extract_text_parts(content_type, transfer, body).into_text()
+}
+
+/// Extrait récursivement les feuilles `text/plain` / `text/html`, en
+/// conservant le résultat des sous-parties `multipart/*` imbriquées et la
+/// priorité au texte brut sur le HTML.
+fn extract_text_parts(content_type: &str, transfer: &str, body: &str) -> ExtractedParts {
+    let lower = content_type.to_ascii_lowercase();
     if lower.starts_with("multipart/") {
         let Some(boundary) = content_type
             .split(';')
             .find_map(|part| part.trim().strip_prefix("boundary="))
             .map(|value| value.trim_matches('"'))
         else {
-            return String::new();
+            return ExtractedParts::default();
         };
         let marker = format!("--{boundary}");
-        let mut plain = None;
-        let mut html = None;
+        let mut result = ExtractedParts::default();
         for part in body.split(&marker) {
             let part = part.trim_start_matches(['\r', '\n']);
             if part.is_empty() || part.starts_with("--") {
@@ -717,31 +869,34 @@ fn extract_text(content_type: &str, transfer: &str, body: &str) -> String {
                 .get("content-transfer-encoding")
                 .cloned()
                 .unwrap_or_default();
-            let text = extract_text(&content_type, &transfer, body_after_headers(part));
-            if text.trim().is_empty() {
-                continue;
+            let child = extract_text_parts(&content_type, &transfer, body_after_headers(part));
+            if result.plain.is_none() {
+                result.plain = child.plain.filter(|text| !text.trim().is_empty());
             }
-            if content_type.to_lowercase().starts_with("text/plain") {
-                plain = Some(text);
+            if result.html.is_none() {
+                result.html = child.html.filter(|text| !text.trim().is_empty());
+            }
+            if result.plain.is_some() {
                 break;
             }
-            if content_type.to_lowercase().starts_with("text/html") && html.is_none() {
-                html = Some(text);
-            }
         }
-        return plain
-            .or_else(|| html.map(|html| html_to_text(&html)))
-            .unwrap_or_default();
+        return result;
     }
-    let decoded = match transfer.trim().to_lowercase().as_str() {
+    let decoded = match transfer.trim().to_ascii_lowercase().as_str() {
         "quoted-printable" => decode_quoted_printable(body),
         "base64" => decode_base64(body).unwrap_or_else(|| body.to_string()),
         _ => body.to_string(),
     };
     if lower.starts_with("text/html") {
-        html_to_text(&decoded)
+        ExtractedParts {
+            plain: None,
+            html: Some(decoded),
+        }
     } else {
-        decoded
+        ExtractedParts {
+            plain: Some(decoded),
+            html: None,
+        }
     }
 }
 
@@ -967,5 +1122,355 @@ Recadrage 9:16 standard =C3=A0 faire pour 13h45 :\r\n\
             ),
             MissionResolution::NotFound
         );
+    }
+
+    #[test]
+    fn purge_retention_removes_expired_rows_beyond_ten_thousand() {
+        let (_dir, store) = store();
+        store
+            .with_connection(|connection| {
+                connection.execute_batch("BEGIN IMMEDIATE")?;
+                {
+                    let mut insert = connection.prepare(
+                        "INSERT INTO email_missions(id, lot, received_at, body_text)
+                         VALUES (?1, 0, ?2, '')",
+                    )?;
+                    for index in 0..10_001 {
+                        insert.execute(rusqlite::params![
+                            format!("ancienne-{index}"),
+                            "2020-01-01T00:00:00+00:00"
+                        ])?;
+                    }
+                }
+                connection.execute_batch("COMMIT")?;
+                Ok(())
+            })
+            .unwrap();
+        let mut recent = mission();
+        recent.id = "recente".into();
+        recent.received_at = Utc::now().to_rfc3339();
+        store.upsert(&recent, "2026-12-23T00:00:00+00:00").unwrap();
+
+        let removed = store.purge_retention(90).unwrap();
+
+        assert_eq!(removed, 10_001);
+        assert_eq!(store.count().unwrap(), 1);
+        assert!(store.get("recente").unwrap().is_some());
+    }
+
+    #[test]
+    fn list_excluding_lots_skips_already_loaded_lots() {
+        let (_dir, store) = store();
+        let mut mission_80 = mission();
+        mission_80.id = "recadrage_lot_80_20261110".into();
+        mission_80.lot = 80;
+        store
+            .upsert(&mission(), "2026-11-11T21:00:00+01:00")
+            .unwrap();
+        store
+            .upsert(&mission_80, "2026-11-11T21:00:00+01:00")
+            .unwrap();
+
+        let others = store.list_excluding_lots(&[136], 2_000).unwrap();
+
+        assert_eq!(others.len(), 1);
+        assert_eq!(others[0].lot, 80);
+        assert_eq!(store.list_excluding_lots(&[], 2_000).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn parses_nested_multipart_alternative_inside_mixed() {
+        let eml = "Subject: Lot 136\r\n\
+Content-Type: multipart/mixed; boundary=\"mix\"\r\n\
+\r\n\
+--mix\r\n\
+Content-Type: multipart/alternative; boundary=\"alt\"\r\n\
+\r\n\
+--alt\r\n\
+Content-Type: text/plain; charset=UTF-8\r\n\
+\r\n\
+Texte brut du lot 136\r\n\
+--alt\r\n\
+Content-Type: text/html; charset=UTF-8\r\n\
+\r\n\
+<html><body>Texte HTML</body></html>\r\n\
+--alt--\r\n\
+--mix\r\n\
+Content-Type: application/octet-stream\r\n\
+Content-Transfer-Encoding: base64\r\n\
+\r\n\
+AA==\r\n\
+--mix--\r\n";
+        let message = parse_eml(eml.as_bytes()).unwrap();
+        assert_eq!(message.body_text.trim(), "Texte brut du lot 136");
+    }
+
+    #[test]
+    fn parses_nested_html_only_multipart_fallback() {
+        let eml = "Subject: Lot 136\r\n\
+Content-Type: multipart/mixed; boundary=\"mix\"\r\n\
+\r\n\
+--mix\r\n\
+Content-Type: multipart/alternative; boundary=\"alt\"\r\n\
+\r\n\
+--alt\r\n\
+Content-Type: text/html; charset=UTF-8\r\n\
+\r\n\
+<html><body>Texte <b>HTML</b></body></html>\r\n\
+--alt--\r\n\
+--mix--\r\n";
+        let message = parse_eml(eml.as_bytes()).unwrap();
+        assert!(message.body_text.contains("Texte HTML"));
+    }
+
+    #[test]
+    fn email_proxy_client_rejects_private_literal_ip() {
+        let mut config = EmailProxyConfig {
+            url: "http://127.0.0.1:5003/email_proxy.php".into(),
+            ..EmailProxyConfig::default()
+        };
+        assert!(EmailProxyClient::new(&config).is_err());
+        config.url = "https://webhook.kidpixel.fr/email_proxy.php".into();
+        assert!(EmailProxyClient::new(&config).is_ok());
+    }
+
+    #[tokio::test]
+    async fn index_cache_is_keyed_by_requested_limit() {
+        use axum::extract::{Query, State};
+        use axum::routing::get;
+        use axum::{Json, Router};
+        use std::collections::HashMap;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        struct Mock {
+            calls: AtomicUsize,
+        }
+
+        async fn handler(
+            State(state): State<Arc<Mock>>,
+            Query(query): Query<HashMap<String, String>>,
+        ) -> Json<Value> {
+            state.calls.fetch_add(1, Ordering::SeqCst);
+            let limit: usize = query
+                .get("limit")
+                .and_then(|value| value.parse().ok())
+                .unwrap_or(0);
+            let entries: Vec<Value> = (0..limit)
+                .map(|index| {
+                    serde_json::json!({
+                        "id": format!("m{index}"),
+                        "lot": 136,
+                        "received_at": "2026-11-10T12:00:00+01:00",
+                        "stored_at": "2026-11-10T12:00:00+01:00",
+                    })
+                })
+                .collect();
+            Json(Value::Array(entries))
+        }
+
+        let state = Arc::new(Mock {
+            calls: AtomicUsize::new(0),
+        });
+        let app = Router::new()
+            .route("/index", get(handler))
+            .with_state(state.clone());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let handle = tokio::spawn(async move {
+            axum::serve(listener, app).await.unwrap();
+        });
+        let proxy = EmailProxyClient {
+            url: format!("http://{address}/index"),
+            client: reqwest::Client::builder().build().unwrap(),
+            index_cache: Mutex::new(None),
+            cache_ttl: StdDuration::from_secs(300),
+            sync_deadline: SYNC_DEADLINE,
+        };
+
+        assert_eq!(proxy.index(5).await.unwrap().len(), 5);
+        assert_eq!(state.calls.load(Ordering::SeqCst), 1);
+        assert_eq!(proxy.index(3).await.unwrap().len(), 3);
+        assert_eq!(state.calls.load(Ordering::SeqCst), 1);
+        assert_eq!(proxy.index(50).await.unwrap().len(), 50);
+        assert_eq!(state.calls.load(Ordering::SeqCst), 2);
+        handle.abort();
+    }
+
+    #[tokio::test]
+    async fn read_limited_text_rejects_oversized_chunked_response() {
+        use axum::body::{Body, Bytes};
+        use axum::http::Response as AxumResponse;
+        use axum::routing::get;
+        use axum::Router;
+        use futures_util::stream;
+
+        let app = Router::new().route(
+            "/big",
+            get(|| async {
+                let stream =
+                    stream::iter(vec![Ok::<_, std::io::Error>(Bytes::from(vec![b'x'; 64]))]);
+                AxumResponse::builder()
+                    .status(200)
+                    .body(Body::from_stream(stream))
+                    .unwrap()
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let handle = tokio::spawn(async move {
+            axum::serve(listener, app).await.unwrap();
+        });
+        let response = reqwest::Client::new()
+            .get(format!("http://{address}/big"))
+            .send()
+            .await
+            .unwrap();
+        let result = read_limited_text(response, 16).await;
+        handle.abort();
+        assert!(result.is_err());
+    }
+
+    #[tokio::test]
+    async fn sync_opens_circuit_after_three_consecutive_timeouts() {
+        use axum::extract::{Query, State};
+        use axum::routing::get;
+        use axum::{Json, Router};
+        use std::collections::HashMap;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        struct Mock {
+            detail_calls: AtomicUsize,
+        }
+
+        async fn handler(
+            State(state): State<Arc<Mock>>,
+            Query(query): Query<HashMap<String, String>>,
+        ) -> Json<Value> {
+            if query.contains_key("limit") {
+                let entries: Vec<Value> = (0..5)
+                    .map(|index| {
+                        serde_json::json!({
+                            "id": format!("m{index}"),
+                            "lot": 136,
+                            "received_at": "2026-11-10T12:00:00+01:00",
+                            "stored_at": "2026-11-10T12:00:00+01:00",
+                        })
+                    })
+                    .collect();
+                return Json(Value::Array(entries));
+            }
+            state.detail_calls.fetch_add(1, Ordering::SeqCst);
+            tokio::time::sleep(StdDuration::from_millis(200)).await;
+            Json(serde_json::json!({
+                "id": query.get("id").cloned().unwrap_or_default(),
+                "lot": 136,
+            }))
+        }
+
+        let state = Arc::new(Mock {
+            detail_calls: AtomicUsize::new(0),
+        });
+        let app = Router::new()
+            .route("/email_proxy.php", get(handler))
+            .with_state(state.clone());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let handle = tokio::spawn(async move {
+            axum::serve(listener, app).await.unwrap();
+        });
+        let proxy = EmailProxyClient {
+            url: format!("http://{address}/email_proxy.php"),
+            client: reqwest::Client::builder()
+                .timeout(StdDuration::from_millis(50))
+                .build()
+                .unwrap(),
+            index_cache: Mutex::new(None),
+            cache_ttl: StdDuration::from_secs(300),
+            sync_deadline: StdDuration::from_secs(15),
+        };
+        let (_dir, store) = store();
+
+        let report = proxy.sync(&store, 5, false).await.unwrap();
+        handle.abort();
+
+        assert_eq!(report.index_entries, 5);
+        assert_eq!(report.fetched, 0);
+        assert_eq!(state.detail_calls.load(Ordering::SeqCst), 3);
+        assert!(report
+            .errors
+            .iter()
+            .any(|error| error.contains("coupe-circuit")));
+    }
+
+    #[tokio::test]
+    async fn sync_stops_at_global_deadline() {
+        use axum::extract::{Query, State};
+        use axum::routing::get;
+        use axum::{Json, Router};
+        use std::collections::HashMap;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        struct Mock {
+            detail_calls: AtomicUsize,
+        }
+
+        async fn handler(
+            State(state): State<Arc<Mock>>,
+            Query(query): Query<HashMap<String, String>>,
+        ) -> Json<Value> {
+            if query.contains_key("limit") {
+                let entries: Vec<Value> = (0..20)
+                    .map(|index| {
+                        serde_json::json!({
+                            "id": format!("m{index}"),
+                            "lot": 136,
+                            "received_at": "2026-11-10T12:00:00+01:00",
+                            "stored_at": "2026-11-10T12:00:00+01:00",
+                        })
+                    })
+                    .collect();
+                return Json(Value::Array(entries));
+            }
+            state.detail_calls.fetch_add(1, Ordering::SeqCst);
+            tokio::time::sleep(StdDuration::from_millis(30)).await;
+            Json(serde_json::json!({
+                "id": query.get("id").cloned().unwrap_or_default(),
+                "lot": 136,
+                "body_text": "",
+            }))
+        }
+
+        let state = Arc::new(Mock {
+            detail_calls: AtomicUsize::new(0),
+        });
+        let app = Router::new()
+            .route("/email_proxy.php", get(handler))
+            .with_state(state.clone());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let handle = tokio::spawn(async move {
+            axum::serve(listener, app).await.unwrap();
+        });
+        let proxy = EmailProxyClient {
+            url: format!("http://{address}/email_proxy.php"),
+            client: reqwest::Client::builder()
+                .timeout(StdDuration::from_secs(5))
+                .build()
+                .unwrap(),
+            index_cache: Mutex::new(None),
+            cache_ttl: StdDuration::from_secs(300),
+            sync_deadline: StdDuration::from_millis(70),
+        };
+        let (_dir, store) = store();
+
+        let report = proxy.sync(&store, 20, false).await.unwrap();
+        handle.abort();
+
+        assert_eq!(report.index_entries, 20);
+        assert!(report.fetched < 20);
+        assert!(report
+            .errors
+            .iter()
+            .any(|error| error.contains("deadline de synchronisation")));
     }
 }

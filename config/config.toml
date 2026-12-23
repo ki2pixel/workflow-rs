@@ -147,10 +147,8 @@ vad_threshold = 0.2
 hop_overlap = 0.5
 median_filter_size = 5
 hangover_sec = 1.0
-max_speakers = 5
 clustering_threshold = 0.32
 min_speaker_speech_duration = 7.0
-min_cluster_embeddings = 4
 ecapa_batch_size = 32
 
 [steps.step4]

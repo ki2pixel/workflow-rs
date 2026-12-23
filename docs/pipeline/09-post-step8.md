@@ -12,6 +12,10 @@
 - **Artefacts structurés** : `post.json`, `review.json` et `audit.json` sont écrits sous `<docs>/post/<projet_assisté>/` ; l'ordre des clés JSON est contractuel (`mission` est ajouté après `summary` si des missions sont chargées).
 - **Sidecar A7 (`schema: 2`)** : `<docs>/<stem>_mission.json` expose `requested`, `source` (`local_docs` ou `central_fallback`) et `known_absent` additifs (D-065, D-066).
 - **Dégradation gracieuse** : un proxy email injoignable, lent ou vide ne casse jamais le pipeline.
+- **Correspondance exacte** : les fichiers `docs/` sont résolus sur le nom exact `<stem><suffixe>` (`_ae.json`, `.csv`) sans repli par préfixe ; `Extrait 1` ne peut pas hériter de `Extrait 10.csv`.
+- **Cohérence de durée** : les audits `duration_coherent` et `mission_tail` comparent `main_s = max(segment.end) + tail_s` à la durée de composition (pas la somme des durées de segments, qui produit de faux avertissements en cas de chevauchement).
+- **Résilience du lot** : une panique dans un worker projet est convertie en échec local (`audit_verdict: "fail"`), le reste du lot continue et `POST_DONE` est toujours émis.
+- **Lecture `.ecproj`** : `keys()` et `vec3()` acceptent les vecteurs/keyframes 2D (`[x, y]` complété par `z = 0`), la projection et les offsets parents utilisent `Scale` X et Y, et `null_parent` reflète le type réel du parent même sans groupe `Transform`.
 
 ## Les modules A1 à A7
 
@@ -29,6 +33,7 @@
 - **Lots réutilisés (D-090)** : lorsque deux missions partagent le même numéro de lot, A7 et `SdmTemplateIndex` exigent une correspondance par titre de vidéo (avec fenêtre temporelle en filtre secondaire) ; sans match unique, la décision reste `review` (`ambiguous_lot`), jamais « la plus récente ».
 - **`tail_overlay` (D-065)** : ne prolonge jamais la composition (`tail_s = 0`) et coupe l'audio du MOV ; `d > main + 1 ms` passe en `review` (`short_video_for_tail_overlay`), sans rognage silencieux.
 - **Asset local corrompu (D-069)** : re-sonde la banque centrale ; si saine, insère en `central_fallback` avec `local_asset_corrupted_fallback_used`.
+- **Sonde MOV et insertion A7** : `probe_mov` effectue une seule sonde `ffprobe` (vidéo, audio, durée) et partage `media::pix_fmt_has_alpha` avec overlay ; une end-card déjà présente (`skipped`) n'étend ni `comp.duration` ni `work_area`, et `next_id` tient compte des IDs d'items les plus élevés.
 
 ## Accélération parallèle et OCR CUDA (D-087)
 
@@ -36,7 +41,7 @@ Activée dans `config/config.toml` (défauts historiques conservés dans `PostCo
 
 - `workers = 24` : `parallel_map` déterministe (réassemblage dans l'ordre d'entrée) pour `cropdetect` A1 et extraction OCR ;
 - `a2_band_threads = 64` et `overlap_stages = true` : scan A2 préalable puis recouvrement A1/OCR ;
-- `a2_ocr_device = "cuda"` (`a2_ocr_onnxruntime` vers le runtime GPU TransNet `python3.11`, `a2_ocr_cpu_onnxruntime` vers `vendor/libonnxruntime.so.1.23.2` en repli CPU) avec sessions `A2OcrRuntime` persistantes sur le lot ; l'initialisation ONNX Runtime et le préchargement CUDA passent par le `OnceLock` et le `dlopen` uniques de `vision/inference.rs` (aucun `LD_LIBRARY_PATH` modifié à chaud) ;
+- `a2_ocr_device = "cuda"` (`a2_ocr_onnxruntime` vers le runtime GPU TransNet `python3.11`, `a2_ocr_cpu_onnxruntime` vers `vendor/libonnxruntime.so.1.23.2` en repli CPU) avec sessions `A2OcrRuntime` persistantes sur le lot ; l'initialisation ONNX Runtime et le préchargement CUDA passent par le `OnceLock` et le `dlopen` uniques de `vision/inference.rs` (aucun `LD_LIBRARY_PATH` modifié à chaud). Le runtime GPU, ses providers et les bibliothèques CUDA/cuDNN sont vérifiés (taille + SHA-256) contre `assets/models/native/manifest.toml` avant chargement (`docs/exploitation/DEPENDANCES-NATIVES.md`). Un échec du provider CUDA déclenche un repli CPU explicite qui libère le verrou matériel avant de recharger les deux sessions ; le détecteur OCR plafonne les boîtes retenues après filtrage `DET_MIN_SIZE` et la largeur CTC est bornée (`REC_MAX_WIDTH`) ;
 - `project_concurrency = 1`.
 
 ## Bypass direct (SDM / LPHDF)

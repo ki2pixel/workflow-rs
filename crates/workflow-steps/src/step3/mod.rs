@@ -86,13 +86,11 @@ pub struct Step3Options {
     pub hop_overlap: f64,
     pub median_filter_size: usize,
     pub hangover_sec: f64,
-    pub max_speakers: usize,
     pub embedding_stride: usize,
     pub adaptive_stride: bool,
     pub adaptive_threshold: usize,
     pub clustering_threshold: f64,
     pub min_speaker_speech_duration: f64,
-    pub min_cluster_embeddings: usize,
     pub ecapa_batch_size: usize,
     pub lock_path: Option<PathBuf>,
     pub logs_dir: Option<PathBuf>,
@@ -105,7 +103,8 @@ pub struct Step3Options {
 impl Step3Options {
     pub fn from_config(config: &Config, input_dir: PathBuf) -> Result<Self> {
         let step = &config.steps.step3;
-        let models = &config.paths.models;
+        let resolved = config.resolved_paths();
+        let models = &resolved.models;
         let resolve_model = |path: &PathBuf| -> PathBuf {
             if path.is_absolute() {
                 path.clone()
@@ -142,16 +141,14 @@ impl Step3Options {
             hop_overlap: step.hop_overlap,
             median_filter_size: step.median_filter_size as usize,
             hangover_sec: step.hangover_sec,
-            max_speakers: step.max_speakers as usize,
             embedding_stride: step.embedding_stride as usize,
             adaptive_stride: step.adaptive_stride,
             adaptive_threshold: step.adaptive_threshold as usize,
             clustering_threshold: step.clustering_threshold,
             min_speaker_speech_duration: step.min_speaker_speech_duration,
-            min_cluster_embeddings: step.min_cluster_embeddings as usize,
             ecapa_batch_size: step.ecapa_batch_size as usize,
             lock_path: Some(config.hardware.lock_path.clone()),
-            logs_dir: Some(config.paths.resolve().logs.join("step3")),
+            logs_dir: Some(resolved.logs.join("step3")),
             skip_preserved_mov: config.steps.step1.skip_preserved_mov,
             preserved_mov_names,
             bypass: if config.steps.step8.post.direct {
@@ -235,12 +232,11 @@ pub fn run_step3(options: &Step3Options) -> Result<Step3Report> {
     validate_options(options)?;
     let logger = Step3Logger::new(options.logs_dir.as_deref())?;
     logger.line(format_args!(
-        "CONFIG: vad_threshold={}, hop_overlap={}, median_filter={}, hangover_sec={}, max_speakers={}",
+        "CONFIG: vad_threshold={}, hop_overlap={}, median_filter={}, hangover_sec={}",
         options.vad_threshold,
         options.hop_overlap,
         options.median_filter_size,
-        options.hangover_sec,
-        options.max_speakers
+        options.hangover_sec
     ));
     logger.line(format_args!(
         "--- Démarrage de l'analyse Audio TPU (YAMNet INT8 - Audit Camille) ---"
@@ -564,7 +560,6 @@ fn process_video(
         ClusterConfig {
             threshold: options.clustering_threshold,
             min_speaker_speech_duration: options.min_speaker_speech_duration,
-            max_speakers: options.max_speakers,
         },
     )?;
     log_stage(logger, "clustering", clustering_started, video);
@@ -890,10 +885,9 @@ fn write_audio_json(
         }
     }
     let speaker_stats = speaker_stats(diarization);
-    let temp = workflow_core::fsutil::hidden_temp_path(output);
+    let (temp, file) = workflow_core::fsutil::create_hidden_temp(output)
+        .with_context(|| format!("création du JSON audio près de {}", output.display()))?;
     let result = (|| -> Result<()> {
-        let file = File::create(&temp)
-            .with_context(|| format!("création du JSON audio {}", temp.display()))?;
         let mut writer = BufWriter::new(file);
         write!(writer, "{{\n  \"video_filename\": ")?;
         serde_json::to_writer(&mut writer, &Value::String(video_filename.to_string()))?;

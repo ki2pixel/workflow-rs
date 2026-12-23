@@ -2,9 +2,49 @@
 
 use crate::catalog::StepKey;
 use crate::runner::Runner;
-use crate::state::now_iso;
+use crate::state::{now_iso, SequenceId, WorkflowState};
 use std::sync::Arc;
 use std::time::Instant;
+
+/// Garde RAII : si `run_sequence` panique ou est annulée avant la fin, la
+/// séquence est clôturée en erreur pour libérer `sequence_running`.
+struct SequenceGuard {
+    state: Arc<WorkflowState>,
+    sequence_id: SequenceId,
+    sequence_type: String,
+    completed: bool,
+}
+
+impl SequenceGuard {
+    fn new(state: Arc<WorkflowState>, sequence_id: SequenceId, sequence_type: String) -> Self {
+        Self {
+            state,
+            sequence_id,
+            sequence_type,
+            completed: false,
+        }
+    }
+
+    fn complete(&mut self, success: bool, message: String) {
+        self.state
+            .complete_sequence(self.sequence_id, success, message, &self.sequence_type);
+        self.completed = true;
+    }
+}
+
+impl Drop for SequenceGuard {
+    fn drop(&mut self) {
+        if self.completed {
+            return;
+        }
+        let message = format!(
+            "Séquence {} interrompue (panique ou annulation)",
+            self.sequence_type
+        );
+        self.state
+            .complete_sequence(self.sequence_id, false, message, &self.sequence_type);
+    }
+}
 
 pub async fn run_sequence(
     runner: Arc<Runner>,
@@ -14,6 +54,8 @@ pub async fn run_sequence(
 ) {
     let started_at = now_iso();
     let started = Instant::now();
+    let mut sequence_guard =
+        SequenceGuard::new(runner.state().clone(), sequence_id, sequence_type.clone());
     let step_keys = steps.iter().map(|step| step.as_str()).collect::<Vec<_>>();
     tracing::info!(
         sequence_type = %sequence_type,
@@ -25,11 +67,9 @@ pub async fn run_sequence(
     let mut success = true;
 
     if steps.is_empty() {
-        runner.state().complete_sequence(
-            sequence_id,
+        sequence_guard.complete(
             true,
             format!("Séquence {sequence_type} Terminée avec succès. Détails: "),
-            &sequence_type,
         );
     } else {
         for step in &steps {
@@ -79,9 +119,7 @@ pub async fn run_sequence(
             "Terminée avec erreurs"
         };
         let message = format!("Séquence {sequence_type} {overall}. Détails: {details}");
-        runner
-            .state()
-            .complete_sequence(sequence_id, success, message, &sequence_type);
+        sequence_guard.complete(success, message);
     }
 
     let manual_stop = runner.state().sequence_stop_requested();
@@ -91,14 +129,25 @@ pub async fn run_sequence(
         .sequence_outcome()
         .message
         .unwrap_or_else(|| format!("Séquence {sequence_type} terminée"));
-    if let Err(error) = runner.db().record_sequence(
-        &sequence_type,
-        &started_at,
-        &now_iso(),
-        final_success,
-        &message,
-    ) {
-        tracing::warn!("enregistrement de la séquence impossible: {error:#}");
+    let db = runner.db().clone();
+    let db_sequence_type = sequence_type.clone();
+    let db_started_at = started_at.clone();
+    let db_finished_at = now_iso();
+    let db_message = message.clone();
+    match tokio::task::spawn_blocking(move || {
+        db.record_sequence(
+            &db_sequence_type,
+            &db_started_at,
+            &db_finished_at,
+            final_success,
+            &db_message,
+        )
+    })
+    .await
+    {
+        Ok(Ok(())) => {}
+        Ok(Err(error)) => tracing::warn!("enregistrement de la séquence impossible: {error:#}"),
+        Err(error) => tracing::warn!("enregistrement de la séquence interrompu: {error}"),
     }
     tracing::info!(
         sequence_type = %sequence_type,
@@ -126,7 +175,6 @@ pub async fn execute_steps(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::state::WorkflowState;
     use std::fs;
     use std::os::unix::fs::PermissionsExt;
     use std::path::Path;
@@ -187,5 +235,32 @@ mod tests {
             "idle"
         );
         assert_eq!(runner.db().sequence_run_count().unwrap(), 1);
+    }
+
+    #[test]
+    fn sequence_guard_releases_running_flag_when_dropped() {
+        let state = Arc::new(WorkflowState::new());
+        let sequence_id = state
+            .start_sequence(vec![StepKey::Step5], "Custom")
+            .unwrap();
+        {
+            let _guard = SequenceGuard::new(state.clone(), sequence_id, "Custom".into());
+        }
+        assert!(!state.sequence_running());
+        assert_eq!(state.sequence_outcome().status, "error");
+    }
+
+    #[test]
+    fn sequence_guard_complete_publishes_outcome() {
+        let state = Arc::new(WorkflowState::new());
+        let sequence_id = state
+            .start_sequence(vec![StepKey::Step5], "Custom")
+            .unwrap();
+        let mut guard = SequenceGuard::new(state.clone(), sequence_id, "Custom".into());
+        guard.complete(true, "ok".into());
+        drop(guard);
+        assert!(!state.sequence_running());
+        assert_eq!(state.sequence_outcome().status, "success");
+        assert_eq!(state.sequence_outcome().message.as_deref(), Some("ok"));
     }
 }

@@ -4,7 +4,7 @@ Ce document enregistre les décisions architecturales et techniques durables de
 workflow-rs. Les écarts de comportement legacy sont détaillés dans
 `parity/DRIFT.md`.
 
-> **Politique de conservation** : les décisions actives D-041 → D-090 restent
+> **Politique de conservation** : les décisions actives D-041 → D-091 restent
 > en texte intégral. L'historique de bootstrap, les audits d'octobre 2026, les
 > décisions fondatrices D-028 → D-040 et les brouillons D-058 sont conservés
 > dans
@@ -17,13 +17,41 @@ workflow-rs. Les écarts de comportement legacy sont détaillés dans
 
 | Bloc | Décisions | Emplacement |
 | --- | --- | --- |
-| Journal actif récent | D-090 → D-060 | ci-dessous |
+| Journal actif récent | D-091 → D-060 | ci-dessous |
 | Journal actif consolidé | D-058 → D-041 | ci-dessous |
 | Numéro réservé | D-059 (option C A1, non ouverte) | voir D-058 |
 | Fondations, QA et bypass | D-040 → D-028 | [archive](file:///home/kidpixel/workflow-rs/memory-bank/archives/decisionLog-archive-2026-10.md) |
 | Écarts legacy | D-027 → D-001 | tableau ci-dessous ; détail `parity/DRIFT.md` |
 | Bootstrap, migration et audits | 2026-10-22 → 2026-10-24 | archive |
 | Brouillons D-058 | calibration v2, proposition | archive |
+
+## 2026-12-23 — D-091 : manifeste des bibliothèques natives et gouvernance CI/`ort`
+
+- **Contexte** : l'audit `AUD-BE-07` a confirmé le couplage au venv TransNet
+  (`/mnt/venv_ext4/.../onnxruntime/capi/libonnxruntime.so.1.23.2` et paquets
+  `nvidia/*`) sans empreinte SHA-256, ainsi que l'épingle `ort =
+  "=2.0.0-rc.10"`. La contre-analyse a rappelé que l'absence de CI est une
+  politique documentée dans `AGENTS.md`, pas un oubli.
+- **Décision** :
+  1. Versionner `assets/models/native/manifest.toml` (rôle, groupe, fichier,
+     provenance, taille, SHA-256, usage) pour le runtime CPU, le runtime GPU,
+     ses providers et les bibliothèques CUDA/cuDNN ; les binaires restent
+     locaux et gitignorés. Le manifeste est embarqué dans le binaire et vérifié
+     avant tout chargement par `vision::native_runtime` (fail-closed, cache
+     process-limité), avec `workflow-cli config verify-native` et le préflight
+     `scripts/switch-rust.sh check`. `scripts/hash-native-libs.py --write|--check`
+     régénère/contrôle le manifeste depuis la configuration.
+  2. Conserver l'épingle exacte `ort = "=2.0.0-rc.10"` et documenter la sortie
+     de RC comme un lot dédié (montée de version, adaptation API, validation
+     STEP2 CUDA, OCR A2 CUDA/CPU, ECAPA, QA et build release).
+  3. Maintenir l'absence de CI distante comme choix de gouvernance : porte de
+     sortie manuelle `fmt` + `clippy` + tests + build release + manifeste natif,
+     `cargo audit` exécuté manuellement lorsqu'il est disponible (non installé
+     sur la machine de référence au 2026-12-23), hook local optionnel non
+     imposé.
+- **Documentation** : `docs/exploitation/DEPENDANCES-NATIVES.md`,
+  `docs/guide/{demarrage,cli}.md`, `docs/exploitation/{TESTS-ET-PARITE,MONITORING}.md`,
+  `docs/crates/workflow-tpu.md`, `AGENTS.md`, `memory-bank/activeContext.md`.
 
 ## 2026-12-22 — D-090 : missions A7/A6 sur numéro de lot réutilisé
 

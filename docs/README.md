@@ -109,6 +109,7 @@ Ce répertoire sépare volontairement deux couches :
 | [`exploitation/SECURITE.md`](exploitation/SECURITE.md) | Consolidation : tokens, `allow_remote`, CSP/XSS, anti-SSRF, sanitisation archives, symlinks et commandes destructives. | Actif |
 | [`exploitation/MONITORING.md`](exploitation/MONITORING.md) | Préflight `switch-rust.sh`, endpoints de télémétrie, accès aux logs et diagnostic du verrou matériel. | Actif |
 | [`exploitation/TESTS-ET-PARITE.md`](exploitation/TESTS-ET-PARITE.md) | Matrice de tests (unitaires inline, release, shadow, `parity/` gelé), isolation `/tmp` et contrats à préserver. | Actif |
+| [`exploitation/DEPENDANCES-NATIVES.md`](exploitation/DEPENDANCES-NATIVES.md) | Manifeste SHA-256 ONNX Runtime/CUDA/cuDNN, vérification `config verify-native`, politique `ort` RC et gouvernance CI/audit. | Actif |
 | [`exploitation/RETENTION.md`](exploitation/RETENTION.md) | Politique de rétention des données de travail du runtime Rust ; `/mnt/cache` hors-scope. | Actif |
 | [`exploitation/SWITCH-PUBLIC.md`](exploitation/SWITCH-PUBLIC.md) | Exploitation locale Rust et exposition publique par reverse proxy Nginx ; compatible backend unique (D-086). | Prêt |
 | [`exploitation/SYNC-BACKENDS.md`](exploitation/SYNC-BACKENDS.md) | Fusion historique de l'historique, de la liste STEP1 et des archives STEP7 avant une bascule Python ↔ Rust ; outil retiré par D-086. | Historique |
@@ -158,7 +159,7 @@ La numérotation des lots ne suit pas celle des étapes : `LOT-3-STEP4` et `LOT-
 | [`decisions/DECISION-GROUNDING-DINO-A2.md`](decisions/DECISION-GROUNDING-DINO-A2.md) | D-060 : Grounding DINO hors production A2, laboratoire seulement, backend local 480 px, Replicate écarté, ONNX non prêt. | Acceptée |
 | [`decisions/DECISION-A2-LOGO-PRIOR.md`](decisions/DECISION-A2-LOGO-PRIOR.md) | D-062 : activation pilote de `a2_logo_prior`, détecteur YOLOX maintenu `false`. | Acceptée |
 
-Toute nouvelle décision durable suit la convention `decisions/DECISION-<SUJET>.md`, avec une entrée datée dans [`../memory-bank/decisionLog.md`](../memory-bank/decisionLog.md). Les décisions D-063 à D-090 sont consignées dans le journal des décisions et dans les fiches `lots/` ou `validation/audits/` correspondantes ; elles n'ont pas d'ADR séparé.
+Toute nouvelle décision durable suit la convention `decisions/DECISION-<SUJET>.md`, avec une entrée datée dans [`../memory-bank/decisionLog.md`](../memory-bank/decisionLog.md). Les décisions D-063 à D-091 sont consignées dans le journal des décisions et dans les fiches `lots/` ou `validation/audits/` correspondantes ; elles n'ont pas d'ADR séparé.
 
 ### 4.4 Études (`etudes/`)
 

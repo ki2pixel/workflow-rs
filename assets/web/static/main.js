@@ -15,14 +15,6 @@ import { appState } from './state/AppState.js';
 import { initializeCSVDownloadMonitor } from './csvDownloadMonitor.js';
 import { themeManager } from './themeManager.js';
 
-globalThis.addEventListener('unhandledrejection', (event) => {
-    console.error('[MAIN] Unhandled promise rejection:', event.reason);
-    if (event.reason && event.reason.message &&
-        event.reason.message.includes('message channel closed')) {
-        event.preventDefault();
-    }
-});
-
 function setupLocalDownloadsToggle() {
     const section = document.querySelector('.local-downloads-section');
     const btn = document.getElementById('toggle-local-downloads');
@@ -119,11 +111,6 @@ function updateDownloadsToggleAlert(downloads) {
         }
     }
 }
-
-globalThis.addEventListener('error', (event) => {
-    console.error('[MAIN] Uncaught error:', event.error);
-    errorHandler.handleApiError('uncaught-error', event.error);
-});
 
 let stepsConfigData = {};
 try {

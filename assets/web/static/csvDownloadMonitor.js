@@ -21,7 +21,7 @@ const processedDownloads = new Set();
  */
 const handleDownloadStatusUpdate = (newDownloads, oldDownloads) => {
     if (!isMonitoringEnabled) {
-        console.log('[CSV_MONITOR] Monitoring disabled, skipping update');
+        console.debug('[CSV_MONITOR] Monitoring disabled, skipping update');
         return;
     }
 
@@ -31,17 +31,9 @@ const handleDownloadStatusUpdate = (newDownloads, oldDownloads) => {
     }
 
     try {
-        const csvDownloads = newDownloads.filter(download => isCSVTriggeredDownload(download));
-
-        if (csvDownloads.length > 0) {
-            console.log('[CSV_MONITOR] CSV downloads found:', csvDownloads.length, csvDownloads.map(d => ({ id: d.id, status: d.status })));
-        }
-
         const newlyCompletedDownloads = detectNewlyCompletedCSVDownloads(newDownloads);
-        console.log('[CSV_MONITOR] Newly completed CSV downloads:', newlyCompletedDownloads.length);
 
         newlyCompletedDownloads.forEach(download => {
-            console.log('[CSV_MONITOR] Processing completion for:', download.id, download.filename);
             handleCSVDownloadCompletion(download);
         });
 
@@ -71,14 +63,6 @@ function detectNewlyCompletedCSVDownloads(currentDownloads) {
 
             if (!alreadyProcessed && (!previousDownload || previousDownload.status !== 'completed')) {
                 newlyCompleted.push(download);
-                console.log('[CSV_MONITOR] Detected newly completed CSV download:', {
-                    id: downloadId,
-                    filename: download.filename,
-                    previousStatus: previousDownload?.status || 'unknown',
-                    alreadyProcessed: false
-                });
-            } else if (alreadyProcessed) {
-                console.log('[CSV_MONITOR] Skipping already processed download:', downloadId);
             }
         }
     });
@@ -104,11 +88,11 @@ function isCSVTriggeredDownload(download) {
  * @param {Object} download - Completed download object
  */
 function handleCSVDownloadCompletion(download) {
-    console.log('[CSV_MONITOR] Processing completed CSV download:', download.filename);
+    console.info('[CSV_MONITOR] Processing completed CSV download:', download.filename);
 
     try {
         processedDownloads.add(download.id);
-        console.log('[CSV_MONITOR] Marked download as processed:', download.id);
+        console.debug('[CSV_MONITOR] Marked download as processed:', download.id);
 
         soundEvents.csvDownloadCompletion();
 
@@ -160,11 +144,6 @@ function updateDownloadTrackingState(currentDownloads) {
  * Initialize CSV download monitoring
  */
 export function initializeCSVDownloadMonitor() {
-    console.log('[CSV_MONITOR] CSV download completion monitor initializing...');
-
-    console.log('[CSV_MONITOR] handleDownloadStatusUpdate type:', typeof handleDownloadStatusUpdate);
-    console.log('[CSV_MONITOR] handleDownloadStatusUpdate function:', handleDownloadStatusUpdate);
-
     if (typeof handleDownloadStatusUpdate !== 'function') {
         console.error('[CSV_MONITOR] ERROR: handleDownloadStatusUpdate is not a function!');
         return;
@@ -172,13 +151,12 @@ export function initializeCSVDownloadMonitor() {
 
     try {
         appState.subscribeToProperty('csvDownloads', handleDownloadStatusUpdate);
-        console.log('[CSV_MONITOR] Successfully subscribed to csvDownloads state changes');
     } catch (error) {
         console.error('[CSV_MONITOR] Failed to subscribe to appState:', error);
         return;
     }
 
-    console.log('[CSV_MONITOR] CSV download completion monitor initialized successfully');
+    console.debug('[CSV_MONITOR] CSV download completion monitor initialized');
 }
 
 /**
@@ -187,7 +165,7 @@ export function initializeCSVDownloadMonitor() {
  */
 export function setCSVMonitoringEnabled(enabled) {
     isMonitoringEnabled = enabled;
-    console.log(`[CSV_MONITOR] CSV download monitoring ${enabled ? 'enabled' : 'disabled'}`);
+    console.debug(`[CSV_MONITOR] CSV download monitoring ${enabled ? 'enabled' : 'disabled'}`);
 }
 
 /**

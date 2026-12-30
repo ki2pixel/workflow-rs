@@ -318,7 +318,9 @@ downloads_days = 0
 reports_days = 90
 
 [hardware]
-lock_path = "/tmp/workflow-rs-hw.lock"
+# Omis : hérite du défaut XDG ($XDG_RUNTIME_DIR/workflow-rs-hw.lock, sinon
+# /run/user/$UID/workflow-rs-hw.lock, repli /tmp/workflow-rs-hw.lock) pour
+# éviter les nettoyages de /tmp pendant flock (AUD-BE-11).
 
 [steps.step2]
 cudnn_algo_search = true

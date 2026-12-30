@@ -72,9 +72,22 @@ export function showNotification(message, type = 'info', duration = 5000) {
             autohide: true,
             delay: duration
         });
+        // Bootstrap 5.3.5 n'empêche pas deux hide() concurrents : chacun
+        // programme un callback de transition. Le premier déclenche
+        // hidden.bs.toast et dispose l'instance (_element = null), puis le
+        // second échoue sur this._element.classList. On bloque donc toute
+        // fermeture supplémentaire pendant la transition en cours.
+        let hiding = false;
+        toastEl.addEventListener('hide.bs.toast', (event) => {
+            if (hiding) {
+                event.preventDefault();
+                return;
+            }
+            hiding = true;
+        });
         toastEl.addEventListener('hidden.bs.toast', () => {
-            instance.dispose();
             toastEl.remove();
+            instance.dispose();
         }, { once: true });
         instance.show();
     } else {

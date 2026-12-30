@@ -7,6 +7,23 @@
 
 import { showNotification } from '../utils.js';
 
+function describeError(error) {
+    if (error && typeof error === 'object') {
+        if (typeof error.message === 'string' && error.message) {
+            return error.message;
+        }
+        try {
+            const text = String(error);
+            if (text) return text;
+        } catch (_) {
+            // Objet non convertible : on retombe sur le libellé générique.
+        }
+    } else if (error !== undefined && error !== null) {
+        return String(error);
+    }
+    return 'Erreur inconnue';
+}
+
 class ErrorHandler {
     constructor() {
         this.consecutiveErrors = new Map();
@@ -38,7 +55,7 @@ class ErrorHandler {
         
         this._addToHistory({
             operation,
-            error: error.message || error.toString(),
+            error: describeError(error),
             context,
             count: newCount,
             timestamp: new Date().toISOString()
@@ -102,12 +119,15 @@ class ErrorHandler {
      * @param {Object} context - Additional context information
      */
     handleApiError(endpoint, error, context = {}) {
+        const errorText = describeError(error);
+        const errorName = error && typeof error === 'object' ? error.name : '';
+
         console.error(`API error for ${endpoint}:`, error);
         
         this._addToHistory({
             type: 'api',
             endpoint,
-            error: error.message || error.toString(),
+            error: errorText,
             context,
             timestamp: new Date().toISOString()
         });
@@ -115,20 +135,20 @@ class ErrorHandler {
         let message = 'Une erreur inattendue est survenue';
         let type = 'error';
         
-        if (error.name === 'TypeError' && error.message.includes('fetch')) {
+        if (errorName === 'TypeError' && errorText.includes('fetch')) {
             message = 'Erreur de connexion réseau. Veuillez vérifier votre connexion Internet.';
             type = 'warning';
-        } else if (error.message.includes('401')) {
+        } else if (errorText.includes('401')) {
             message = 'Erreur d\'authentification. Veuillez rafraîchir la page.';
             type = 'error';
-        } else if (error.message.includes('404')) {
+        } else if (errorText.includes('404')) {
             message = 'Service non trouvé. Veuillez contacter le support.';
             type = 'error';
-        } else if (error.message.includes('500')) {
+        } else if (errorText.includes('500')) {
             message = 'Erreur serveur. Veuillez réessayer plus tard.';
             type = 'error';
-        } else if (error.message) {
-            message = error.message;
+        } else if (errorText) {
+            message = errorText;
         }
         
         this._showErrorNotification(
@@ -281,7 +301,7 @@ class ErrorHandler {
         const event = new CustomEvent('applicationError', {
             detail: {
                 operation,
-                error: error.message || error.toString(),
+                error: describeError(error),
                 count,
                 delay,
                 timestamp: new Date().toISOString()
@@ -315,15 +335,29 @@ class ErrorHandler {
      */
     _bindGlobalErrorHandlers() {
         globalThis.addEventListener('unhandledrejection', (event) => {
+            const message = describeError(event.reason);
+            // Rejet émis par une extension navigateur (Floto, etc.) : on
+            // l'ignore sans le journaliser ni le remonter.
+            if (message.includes('message channel closed')) {
+                event.preventDefault();
+                return;
+            }
             console.error('Unhandled promise rejection:', event.reason);
-            this.handleApiError('unhandled-promise', event.reason);
+            this._addToHistory({
+                type: 'javascript',
+                source: 'unhandledrejection',
+                error: message,
+                timestamp: new Date().toISOString()
+            });
         });
         
         globalThis.addEventListener('error', (event) => {
-            console.error('Global JavaScript error:', event.error);
+            const error = event.error || event.message;
+            console.error('Global JavaScript error:', error);
             this._addToHistory({
                 type: 'javascript',
-                error: event.error?.message || event.message,
+                source: 'error',
+                error: describeError(error),
                 filename: event.filename,
                 lineno: event.lineno,
                 colno: event.colno,

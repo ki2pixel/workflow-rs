@@ -41,7 +41,7 @@ export function initializeSoundManager() {
     // Preload audio files
     preloadAudioFiles();
 
-    console.log('[SOUND] Sound manager initialized', {
+    console.debug('[SOUND] Sound manager initialized', {
         soundEnabled,
         masterVolume,
         availableSounds: Object.keys(SOUND_EVENTS)
@@ -52,6 +52,7 @@ export function initializeSoundManager() {
  * Preload all audio files for better performance
  */
 function preloadAudioFiles() {
+    const loggedPreloads = new Set();
     Object.entries(SOUND_EVENTS).forEach(([eventType, filename]) => {
         try {
             const audio = new Audio(`/sound-design/${filename}`);
@@ -60,7 +61,9 @@ function preloadAudioFiles() {
             
             // Handle loading events
             audio.addEventListener('canplaythrough', () => {
-                console.log(`[SOUND] Preloaded: ${filename}`);
+                if (loggedPreloads.has(filename)) return;
+                loggedPreloads.add(filename);
+                console.debug(`[SOUND] Preloaded: ${filename}`);
             });
             
             audio.addEventListener('error', (e) => {
@@ -122,7 +125,7 @@ export function playSound(eventType, options = {}) {
                 .then(() => {
                     // Reduced logging - only log success once per audio element
                     if (!audio.hasLoggedSuccess) {
-                        console.log(`[SOUND] Audio system working for ${eventType}`);
+                        console.debug(`[SOUND] Audio system working for ${eventType}`);
                         audio.hasLoggedSuccess = true;
                     }
                 })
@@ -130,7 +133,7 @@ export function playSound(eventType, options = {}) {
                     // Handle autoplay restrictions gracefully with reduced logging
                     if (error.name === 'NotAllowedError') {
                         if (!audio.hasLoggedAutoplayBlock) {
-                            console.log(`[SOUND] Autoplay blocked - user interaction required`);
+                            console.debug(`[SOUND] Autoplay blocked - user interaction required`);
                             audio.hasLoggedAutoplayBlock = true;
                         }
                     } else {
@@ -151,7 +154,7 @@ export function setSoundEnabled(enabled) {
     soundEnabled = !!enabled;
     const currentUI = appState.getStateProperty('ui') || {};
     appState.setState({ ui: { ...currentUI, soundEnabled: soundEnabled } }, 'setSoundEnabled');
-    console.log(`[SOUND] Sound ${enabled ? 'enabled' : 'disabled'}`);
+    console.debug(`[SOUND] Sound ${enabled ? 'enabled' : 'disabled'}`);
 }
 
 /**
@@ -176,7 +179,7 @@ export function setMasterVolume(volume) {
         audio.volume = masterVolume;
     });
     
-    console.log(`[SOUND] Master volume set to: ${masterVolume}`);
+    console.debug(`[SOUND] Master volume set to: ${masterVolume}`);
 }
 
 /**

@@ -514,7 +514,7 @@ fn normalize_video_inner(
 
     let filters = build_filters(info, options);
     let mut command = Command::new(&options.ffmpeg);
-    command.args(["-y", "-hide_banner"]);
+    command.args(["-nostdin", "-y", "-hide_banner"]);
     if use_gpu {
         command.args(["-hwaccel", "cuda"]);
     }
@@ -558,7 +558,10 @@ fn normalize_video_inner(
     }
     command.arg(&temp_output_path);
 
-    command.stdout(Stdio::piped()).stderr(Stdio::piped());
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
@@ -1065,7 +1068,7 @@ mod tests {
         crate::test_support::write_executable(
             &path,
             &format!(
-                "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{}'\nfor last; do :; done\nprintf converted > \"$last\"\nexit 0\n",
+                "#!/bin/sh\nif [ -t 0 ]; then echo stdin-tty >&2; exit 2; fi\nif IFS= read -r _line; then echo unexpected-stdin >&2; exit 4; fi\nprintf '%s\\n' \"$@\" > '{}'\nfor last; do :; done\nprintf converted > \"$last\"\nexit 0\n",
                 args_file.display()
             ),
         );
@@ -1162,6 +1165,10 @@ mod tests {
         let logger = RunLogger::new(None);
         assert!(normalize_video(&source, &options, false, &logger));
         let args = fs::read_to_string(&args_file).unwrap();
+        assert!(
+            args.lines().any(|line| line == "-nostdin"),
+            "arguments ffmpeg sans -nostdin: {args}"
+        );
         assert!(
             args.lines()
                 .any(|line| line == "scale=1920:1080:flags=lanczos"),

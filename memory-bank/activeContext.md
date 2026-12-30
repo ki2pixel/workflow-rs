@@ -5,6 +5,12 @@
 
 ## Dernière session
 
+- [2026-12-30 12:34:30] - **Isolation stdin des sous-processus `process_group(0)` (`SIGTTIN`)** :
+  - `post/overlay.rs` (`sample_mov_bounds`), `post/detect.rs` (`band_candidates_with_options`, `native_letterbox`) et `step1/normalize.rs` (`normalize_video`) : ajout de `-nostdin` et `.stdin(Stdio::null())` pour empêcher `ffmpeg` de se bloquer en `SIGTTIN` (`TL`) quand les tests ou le CLI tournent sous un PTY.
+  - `step3/mod.rs` et `step8.rs` : ajout de `.stdin(Stdio::null())` par cohérence avec `step2`, `step4`, `step1/archive` et `workflow-server/runner` (tous les `process_group(0)` non-test isolent désormais stdin).
+  - Tests : `sample_mov_bounds_passes_nostdin_and_detaches_stdin`, `ffmpeg_scans_pass_nostdin_and_detach_stdin` et assertions `[ ! -t 0 ]` / `-nostdin` / EOF dans `step1/normalize.rs`.
+  - Validation : `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` directement sur PTY (906 listés : 904 passés, 2 ignorés, 0 échec) et `cargo build --release -p workflow-server -p workflow-cli` verts.
+
 - [2026-12-30] - **Correctifs console frontend** :
   - `assets/web/static/utils.js` : verrou `hide.bs.toast` dans `showNotification` pour empêcher deux `hide()` Bootstrap 5.3.5 concurrents (double-clic croix ou course autohide) ; `hidden.bs.toast` retire le toast puis libère l'instance une seule fois, supprimant le `TypeError: Cannot read properties of null (reading 'classList')`.
   - `assets/web/static/utils/ErrorHandler.js` + `assets/web/static/main.js` : listeners globaux `error`/`unhandledrejection` centralisés dans `ErrorHandler` (suppression des logs triplés et de l'appel `handleApiError('uncaught-error')`) ; `describeError` durcit les messages (`error` nul/chaîne/objet) ; le bruit `message channel closed` des extensions reste filtré.

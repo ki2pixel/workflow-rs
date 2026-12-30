@@ -291,7 +291,7 @@ pub fn band_candidates_with_options(
     let frame_size = width * height;
 
     let mut command = Command::new(ffmpeg);
-    command.args(["-v", "error"]);
+    command.args(["-nostdin", "-v", "error"]);
     if decode_threads > 0 {
         command.args(["-threads", &decode_threads.to_string()]);
     }
@@ -305,6 +305,7 @@ pub fn band_candidates_with_options(
         .arg("-i")
         .arg(video)
         .args(["-vf", &filter, "-f", "rawvideo", "-pix_fmt", "gray", "-"])
+        .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
@@ -921,7 +922,14 @@ pub fn native_letterbox(
     let fps = fps.max(1.0);
     let mut command = Command::new(ffmpeg);
     command
-        .args(["-v", "error", "-ss", &format!("{start:.3}"), "-i"])
+        .args([
+            "-nostdin",
+            "-v",
+            "error",
+            "-ss",
+            &format!("{start:.3}"),
+            "-i",
+        ])
         .arg(video)
         .args([
             "-t",
@@ -934,6 +942,7 @@ pub fn native_letterbox(
             "gray",
             "-",
         ])
+        .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     #[cfg(unix)]
@@ -1315,5 +1324,46 @@ mod tests {
         )
         .unwrap_err();
         assert!(error.to_string().contains("dimensions"), "{error}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn ffmpeg_scans_pass_nostdin_and_detach_stdin() {
+        let dir = tempfile::tempdir().unwrap();
+        let ffmpeg = dir.path().join("ffmpeg-stdin-check");
+        crate::test_support::write_executable(
+            &ffmpeg,
+            "#!/bin/sh\nif [ -t 0 ]; then echo stdin-tty >&2; exit 2; fi\nhas_nostdin=0\nfor arg in \"$@\"; do [ \"$arg\" = \"-nostdin\" ] && has_nostdin=1; done\nif [ \"$has_nostdin\" -ne 1 ]; then echo missing-nostdin >&2; exit 3; fi\nif IFS= read -r _line; then echo unexpected-stdin >&2; exit 4; fi\necho stdin-isolated >&2\nexit 1\n",
+        );
+        let specs = VideoSpecs {
+            width: 64,
+            height: 64,
+            fps: 25.0,
+            codec: "h264".into(),
+            duration_s: 2.0,
+            bit_rate: 0,
+            size_bytes: 0,
+        };
+        let band_err =
+            band_candidates_with_options(&ffmpeg, Path::new("clip.mp4"), &specs, 0).unwrap_err();
+        assert!(
+            band_err.to_string().contains("stdin-isolated"),
+            "{band_err:#}"
+        );
+        let native_err = native_letterbox(
+            &ffmpeg,
+            Path::new("clip.mp4"),
+            0.0,
+            1.0,
+            2.0,
+            16,
+            16,
+            &NativeParams::default(),
+        )
+        .unwrap_err();
+        assert!(
+            native_err.to_string().contains("stdin-isolated"),
+            "{native_err:#}"
+        );
     }
 }

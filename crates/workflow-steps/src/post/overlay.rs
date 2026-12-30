@@ -491,7 +491,14 @@ fn sample_mov_bounds(
     let filter = format!("fps={fps:.6},format=rgba");
     let mut command = Command::new(ffmpeg);
     command
-        .args(["-v", "error", "-ss", &format!("{start:.3}"), "-i"])
+        .args([
+            "-nostdin",
+            "-v",
+            "error",
+            "-ss",
+            &format!("{start:.3}"),
+            "-i",
+        ])
         .arg(path)
         .args([
             "-t",
@@ -505,6 +512,7 @@ fn sample_mov_bounds(
             "rgba",
             "-",
         ])
+        .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     #[cfg(unix)]
@@ -1224,6 +1232,25 @@ mod tests {
         let error =
             sample_mov_bounds(&ffmpeg, Path::new("overlay.mov"), info, 0.0, 2.0).unwrap_err();
         assert!(error.to_string().contains("ffmpeg a échoué"), "{error:#}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn sample_mov_bounds_passes_nostdin_and_detaches_stdin() {
+        let dir = tempdir().unwrap();
+        let ffmpeg = dir.path().join("ffmpeg-stdin-check");
+        crate::test_support::write_executable(
+            &ffmpeg,
+            "#!/bin/sh\nif [ -t 0 ]; then echo stdin-tty >&2; exit 2; fi\nhas_nostdin=0\nfor arg in \"$@\"; do [ \"$arg\" = \"-nostdin\" ] && has_nostdin=1; done\nif [ \"$has_nostdin\" -ne 1 ]; then echo missing-nostdin >&2; exit 3; fi\nif IFS= read -r _line; then echo unexpected-stdin >&2; exit 4; fi\necho stdin-isolated >&2\nexit 1\n",
+        );
+        let info = MovInfo {
+            width: 10,
+            height: 10,
+            duration: 2.0,
+        };
+        let error =
+            sample_mov_bounds(&ffmpeg, Path::new("overlay.mov"), info, 0.0, 2.0).unwrap_err();
+        assert!(error.to_string().contains("stdin-isolated"), "{error:#}");
     }
 
     #[test]

@@ -860,6 +860,7 @@ fn run_cli(
         .current_dir(cwd)
         .env("NO_COLOR", "1")
         .env("TERM", "dumb")
+        .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     #[cfg(unix)]

@@ -749,6 +749,7 @@ fn extract_audio(video: &Path, options: &Step3Options) -> Result<Option<AudioDat
     let mut command = Command::new(&options.ffmpeg);
     command
         .args(["-nostdin", "-v", "error"])
+        .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     if options.ffmpeg_threads > 0 {
